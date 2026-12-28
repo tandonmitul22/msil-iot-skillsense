@@ -1,8 +1,7 @@
 """Shared test set-up for the W2-1 modules (auth, org, people).
 
-DB tests need DATABASE_URL (CI postgres service, or a local throwaway server); they are skipped without it.
-The schema is migrated once per run (TEST_DB_REVISION, default head). Each test runs in a transaction that is
-rolled back, so tests never see each other's rows and leave nothing behind.
+DB tests use the shared test database of tests/pg.py (migrated to head once per run). Each test runs in a
+transaction that is rolled back, so tests never see each other's rows and leave nothing behind.
 """
 
 from __future__ import annotations
@@ -15,13 +14,14 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.db import get_session
 from app.modules.auth import service as auth_service
 from app.modules.org.models import AppUser, Plant, Role, RolePermission, Shop, UserRole
+from tests import pg
 
 TEST_SECRET = "test-only-jwt-secret-for-pytest-runs-not-used-anywhere-else"  # noqa: S105 - not a real secret
 PASSWORD = "correct-horse-1"  # noqa: S105 - test user password
@@ -40,34 +40,13 @@ def _settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]
     monkeypatch.setenv("JWT_SECRET", TEST_SECRET)
     monkeypatch.setenv("SKILLSENSE_UPLOAD_DIR", str(tmp_path / "uploads"))
     get_settings.cache_clear()
-    auth_service.limiter.clear()
     yield
     get_settings.cache_clear()
-    auth_service.limiter.clear()
 
 
 @pytest.fixture(scope="session")
-def engine() -> Iterator[Engine]:
-    url = _url()
-    if not url:
-        pytest.skip("needs DATABASE_URL (PostgreSQL 16)")
-    from alembic import command
-    from alembic.config import Config
-
-    cfg = Config(str(DB_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(DB_ROOT / "migrations"))
-    old = os.environ.get("DATABASE_URL")
-    os.environ["DATABASE_URL"] = url
-    revision = os.environ.get("TEST_DB_REVISION", "head")  # "none": the database is migrated already
-    try:
-        if revision != "none":
-            command.upgrade(cfg, revision)
-    finally:
-        if old is not None:
-            os.environ["DATABASE_URL"] = old
-    eng = create_engine(url)
-    yield eng
-    eng.dispose()
+def engine(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Engine]:
+    yield pg.database("main", tmp_path_factory)
 
 
 @pytest.fixture

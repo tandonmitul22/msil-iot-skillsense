@@ -1,7 +1,11 @@
 name: Release
 
-# Tag vX.Y.Z -> per-arch image tars + packaged chart -> offline bundle(s) on the GitHub release (ADR-8).
-# EC2 dev (k3s) is arm64; plant LAN (MicroK8s) is amd64. Images are never pushed to a registry.
+# Tag vX.Y.Z -> per-arch image tars + packaged chart -> offline bundles on the GitHub release (ADR-8).
+# Bundles (built by bundle.yml):
+#   skillsense-bundle-vX.Y.Z-arm64       dev EC2: k3s air-gap + app + postgres images
+#   skillsense-bundle-vX.Y.Z-amd64       amd64 k3s (rehearsal box)
+#   skillsense-bundle-vX.Y.Z-lan-amd64   plant LAN: MicroK8s snaps + add-on images, no k3s
+# Images are never pushed to a registry.
 
 on:
   push:
@@ -14,108 +18,45 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
-env:
-  HELM_VERSION: "v3.22.2"
-
 jobs:
-  images:
-    name: Image ${{ matrix.component }} (${{ matrix.arch }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    strategy:
-      fail-fast: true
-      matrix:
-        component: [frontend, backend]
-        arch: [amd64, arm64]
-    steps:
-      - name: Names (image tag = tag without the leading "v", matching the chart's image.tag)
-        run: |
-          VER="${GITHUB_REF_NAME#v}"
-          {
-            echo "VER=$VER"
-            echo "IMAGE=skillsense/${{ matrix.component }}:$VER"
-            echo "TAR=skillsense-${{ matrix.component }}-$VER-linux-${{ matrix.arch }}.tar"
-          } >> "$GITHUB_ENV"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-        with:
-          platforms: arm64
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Build (buildx, one platform, loaded into the local daemon)
-        run: |
-          docker buildx build \
-            --platform "linux/${{ matrix.arch }}" \
-            --file "deploy/docker/${{ matrix.component }}.Dockerfile" \
-            --build-arg "VERSION=$VER" \
-            --label "org.opencontainers.image.revision=${{ github.sha }}" \
-            --label "org.opencontainers.image.version=$VER" \
-            --provenance=false \
-            --tag "$IMAGE" \
-            --load \
-            .
-      - name: docker save
-        run: |
-          mkdir -p out
-          docker save "$IMAGE" -o "out/$TAR"
-          sha256sum "out/$TAR" > "out/$TAR.sha256"
-      - name: Trivy image scan (fail on CRITICAL)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          scan-type: image
-          input: out/${{ env.TAR }}
-          severity: CRITICAL
-          ignore-unfixed: true
-          exit-code: "1"
-          format: table
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: image-${{ matrix.component }}-${{ matrix.arch }}
-          path: out/
-          retention-days: 7
-          compression-level: 0
+  build:
+    name: Build
+    uses: ./.github/workflows/bundle.yml
+    with:
+      version: ${{ github.ref_name }}
+      arches: '["amd64", "arm64"]'
+      bundles: '[{"arch": "arm64", "variant": ""}, {"arch": "amd64", "variant": ""}, {"arch": "amd64", "variant": "lan"}]'
+      trivy-exit-code: "1"
+      retention-days: 7
 
-  bundle:
-    name: Chart + offline bundle + GitHub release
-    needs: images
+  publish:
+    name: GitHub release
+    needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
     permissions:
       contents: write # create the release and upload assets
     env:
       VERSION: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: image-*
-          path: out/images-all
+          pattern: bundle-*
+          path: out/bundle
           merge-multiple: true
-      - name: helm package
+      - name: Check bundles and write SHA256SUMS
         run: |
           set -euo pipefail
-          helm lint deploy/helm/skillsense --strict
-          helm package deploy/helm/skillsense \
-            --version "${VERSION#v}" --app-version "${VERSION#v}" \
-            --destination out/chart
-          cp deploy/values-*.yaml out/chart/
-      - name: make-bundle.sh (one bundle per architecture)
-        run: |
-          set -euo pipefail
-          for ARCH in amd64 arm64; do
-            mkdir -p "out/images-$ARCH"
-            cp out/images-all/*-linux-"$ARCH".tar* "out/images-$ARCH/"
-            VERSION="$VERSION" ARCH="$ARCH" \
-            IMAGES_DIR="out/images-$ARCH" CHART_DIR="out/chart" OUT_DIR="out/bundle" \
-              bash deploy/offline/make-bundle.sh
-          done
-          ls -l out/bundle
-          (cd out/bundle && sha256sum -- * > SHA256SUMS)
-      - name: Upload bundle as release assets
+          cd out/bundle
+          ls -l
+          n="$(find . -maxdepth 1 -name 'skillsense-bundle-*.tar.gz' | wc -l)"
+          [[ "$n" == 3 ]] || { echo "::error::expected 3 bundles, found $n"; exit 1; }
+          sha256sum -c -- *.tar.gz.sha256
+          sha256sum -- *.tar.gz > SHA256SUMS
+      - name: Upload bundles as release assets
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           if gh release view "$VERSION" > /dev/null 2>&1; then

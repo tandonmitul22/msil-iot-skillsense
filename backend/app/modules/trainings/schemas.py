@@ -93,6 +93,17 @@ class VersionMeta(BaseModel):
     updated_at: datetime | None = None
 
 
+class FailRule(BaseModel):
+    """When a trainee does not pass: re-train / retest the failed sub-topics or all, rounds, what comes after."""
+
+    model_config = ConfigDict(extra="allow")
+    retrain: Literal["failed", "all"] = "failed"
+    retest: Literal["failed", "all"] = "failed"
+    tries: int = Field(default=2, ge=0, le=10)
+    after: Literal["decide", "whole", "stop"] = "decide"
+    decide_role_code: str | None = None
+
+
 class ResultFlow(BaseModel):
     model_config = ConfigDict(extra="allow")
     conduct_role_code: str | None = None
@@ -100,6 +111,8 @@ class ResultFlow(BaseModel):
     steps: list[StepDef] | None = None
     second_test: bool | None = None
     due: dict[str, Any] | None = None
+    retest: list[StepDef] | None = None  # W2-8: steps after a second test (prototype ResultFlow.retest)
+    on_fail: FailRule | None = None
 
 
 class TrainingSummary(BaseModel):

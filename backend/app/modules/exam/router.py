@@ -14,11 +14,9 @@ from sqlalchemy.orm import Session
 
 from app.auth.deps import CurrentUser, get_current_user
 from app.core.db import get_session
-from app.core.errors import ProblemError
 from app.core.idempotency import REPLAY_HEADER
 from app.modules.exam import schemas as sch
 from app.modules.exam import service
-from app.modules.org.access import plant_of
 from app.modules.org.schemas import Page
 
 router = APIRouter(tags=["Exam"])
@@ -47,11 +45,9 @@ def open_batch_session(
     status_code=status.HTTP_201_CREATED,
 )
 def open_assessment_session(
-    plant_id: uuid.UUID, run_id: uuid.UUID, body: sch.ExamSessionCreate, user: User
+    plant_id: uuid.UUID, run_id: uuid.UUID, body: sch.ExamSessionCreate, session: DB, user: User
 ) -> dict[str, Any]:
-    plant_of(user, plant_id)
-    # TODO(W2-4): assessment runs own their sittings (assessment_sitting); wire this to its service.
-    raise ProblemError(503, "not-ready", "Assessment run tests open from the Assessments module (not wired yet)")
+    return service.open_run_session(session, user, plant_id, run_id, body.share_mode, body.limit_min)
 
 
 @router.get(ES, response_model=sch.ExamSession)
@@ -169,3 +165,11 @@ def set_marks(
     user: User,
 ) -> dict[str, Any]:
     return service.set_marks(session, user, plant_id, session_id, attempt_id, question_key, body.marks)
+
+
+@router.post(ES + "/sign-in-codes", response_model=sch.SignInCodes)
+def issue_sign_in_codes(
+    plant_id: uuid.UUID, session_id: uuid.UUID, session: DB, user: User, body: sch.SignInCodesRequest | None = None
+) -> dict[str, Any]:
+    """issueSignInCodes: one-time codes on the trainer's Test monitor (no SMS in the plant)."""
+    return service.sign_in_codes(session, user, plant_id, session_id, body.employee_ids if body else None)

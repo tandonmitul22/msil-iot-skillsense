@@ -15,5 +15,10 @@ URL: https://{{ default "<node address>" .Values.ingress.host }}/  (API under /a
 Check:
   kubectl -n {{ .Release.Namespace }} get pods,pvc,ingress
   kubectl -n {{ .Release.Namespace }} logs job/{{ include "skillsense.fullname" . }}-migrate   (the Job is kept only when it fails)
+  kubectl -n {{ .Release.Namespace }} get cronjobs,jobs   (exam-sweep every minute, result-deadlines every 15 min, hr-sync nightly{{ if .Values.hrSync.suspend }}, suspended{{ end }})
+{{- if .Values.hrSyncFull.enabled }}
+  kubectl -n {{ .Release.Namespace }} logs -f job/{{ include "skillsense.fullname" . }}-hr-sync-full-{{ .Release.Revision }}
+  Full HR sync started. Set hrSyncFull.enabled=false on the next upgrade.
+{{- end }}
 Rollback:
   helm -n {{ .Release.Namespace }} rollback {{ .Release.Name }} <revision>

@@ -734,6 +734,18 @@ def approve_papers(
         write_version(
             session, p, p.draft, kind="approved", note=note or "Paper updated", request_id=request_id, user_id=user_id
         )
+        close_requests(session, p)
+
+
+def close_requests(session: Session, p: Paper) -> int:
+    """The paper is live: open "write this paper" asks for it close (RF-16e). Paper requests are keyed by the
+    shop's uuid in the inbox (inbox.paper_key), papers by the shop code, so the key is rebuilt from its parts."""
+    from app.modules.inbox import service as inbox  # late import: inbox imports trainings, which imports papers
+
+    if p.training_id is None:
+        return 0
+    _shop, code, station, variant = parse_key(p.paper_key)
+    return inbox.close_paper_requests(session, p.plant_id, inbox.paper_key(p.shop_id, code, station, variant))
 
 
 def send_back_papers(

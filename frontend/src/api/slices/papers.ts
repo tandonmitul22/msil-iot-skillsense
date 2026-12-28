@@ -1,8 +1,7 @@
 /* Papers slice: question banks, OK/NG papers and station checklists, versioned like trainings.
    Store key is the paper key "<shop>#<training or assessment code>#<station>#<variant>"; paperKeys holds the uuid.
-   shortcut: the wire Question has no answer key, OK/NG answer, input kind, media, voice, evidence, must-answer or
-   translations per language beyond an open object, and groups/settings/draw are open objects; the fields the wire
-   lacks fall back to blankQuestion's defaults on reload (see the W2-6 report: spec gap for W1-B / W2-4). */
+   Every editor field of a question (answer key, OK/NG answer, input kind, media, voice, evidence, must-answer) and of
+   a checklist step (key point, check) is on the wire since W2-8; groups, settings and draw stay open objects. */
 
 import type { Lang, WisKind } from "@/data/org";
 import type { QType } from "@/store/ai";
@@ -25,24 +24,26 @@ const splitKey = (key: string) => {
 
 /* ---------- wire to store ---------- */
 
-const QTYPES: Record<S.Question["type"], QType> = { single: "single", multi: "multi", truefalse: "single", text: "subjective", okng: "okng", photo: "subjective" };
+const QTYPES: Record<S.Question["type"], QType> = { single: "single", multi: "multi", truefalse: "single", text: "subjective", okng: "okng", photo: "subjective", subjective: "subjective" };
 const toQuestion = (q: S.Question): Question => ({
   id: q.question_key,
   type: QTYPES[q.type],
-  input: q.type === "photo" ? "Image" : "Text",
+  input: q.input ?? (q.type === "photo" ? "Image" : "Text"),
   text: q.text,
   lang: (q.lang ?? "Hinglish") as Lang,
   opText: q.op_text ?? "",
+  image: q.image ?? undefined,
+  audio: q.audio ?? undefined,
   options: q.options ?? [],
   correct: q.correct ?? [],
-  okng: "OK",
-  key: "",
-  written: true,
-  voice: false,
-  voiceEval: "OK/NG",
-  evidence: "None",
+  okng: q.okng ?? "OK",
+  key: q.answer_key ?? "",
+  written: q.written ?? true,
+  voice: q.voice ?? false,
+  voiceEval: q.voice_eval ?? "OK/NG",
+  evidence: q.evidence ?? "None",
   marks: q.marks ?? 2,
-  mandatory: false,
+  mandatory: q.mandatory ?? false,
   skill: (q.skill ?? undefined) as Question["skill"],
   subtopic: q.subtopic ?? undefined,
   group: q.group_key ?? undefined,
@@ -54,7 +55,7 @@ export const toPaper = (c: S.PaperContent): PaperDoc => ({
   overallPass: c.overall_pass,
   settings: { attempt: "Written", shuffle: true, outLang: "Hinglish", ...(c.settings as Partial<Settings> | undefined) },
   checklist: c.checklist
-    ? { station: c.checklist.station_code, wisRev: c.checklist.wis_rev ?? 1, steps: c.checklist.steps.map((s) => ({ id: s.step_key, title: s.text, keyPoint: "", check: "", kind: (s.kind ?? "normal") as WisKind })) }
+    ? { station: c.checklist.station_code, wisRev: c.checklist.wis_rev ?? 1, steps: c.checklist.steps.map((s) => ({ id: s.step_key, title: s.text, keyPoint: s.key_point ?? "", check: s.check ?? "", kind: (s.kind ?? "normal") as WisKind })) }
     : null,
   copiedFrom: c.copied_from ?? undefined,
   draw: (c.draw ?? undefined) as Draw | undefined,
@@ -87,8 +88,18 @@ const questionBody = (q: Question): S.Question => ({
   text: q.text,
   lang: q.lang,
   op_text: q.opText,
+  input: q.input,
+  image: q.image ?? null,
+  audio: q.audio ?? null,
   options: q.options,
   correct: q.correct,
+  okng: q.okng,
+  answer_key: q.key,
+  written: q.written,
+  voice: q.voice,
+  voice_eval: q.voiceEval,
+  evidence: q.evidence,
+  mandatory: q.mandatory,
   marks: q.marks,
   subtopic: q.subtopic ?? null,
   skill: q.skill ?? null,
@@ -98,7 +109,7 @@ const questionBody = (q: Question): S.Question => ({
 const checklistBody = (c: Checklist): NonNullable<S.PaperContent["checklist"]> => ({
   station_code: c.station,
   wis_rev: c.wisRev,
-  steps: c.steps.map((s) => ({ step_key: s.id, text: s.title, kind: s.kind })),
+  steps: c.steps.map((s) => ({ step_key: s.id, text: s.title, kind: s.kind, key_point: s.keyPoint || null, check: s.check || null })),
 });
 export const paperBody = (p: PaperDoc): S.PaperContent => ({
   questions: p.questions.map(questionBody),

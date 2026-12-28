@@ -15,7 +15,9 @@
 #      (metrics-server off, Traefik + local-path kept, kubelet memory reservations, secrets encryption)
 #      and a Traefik HelmChartConfig: memory cap, HTTP -> HTTPS redirect
 #   6. runs the pinned install.sh with INSTALL_K3S_SKIP_DOWNLOAD=true, only when something changed
-#   7. waits for the node, CoreDNS and Traefik
+#   7. waits for the node, CoreDNS and Traefik, then checks that plain HTTP gets a redirect
+#
+# Also caps the journal at 300 MB and container logs at 3 x 5 MiB each (30 GB disk).
 #
 # Options:
 #   --bundle-dir DIR          bundle root (default: the folder above this script)
@@ -153,6 +155,15 @@ if [[ "$NO_SWAP" == 0 ]]; then
   sysctl -q -p /etc/sysctl.d/90-skillsense-swap.conf
 fi
 
+# The journal defaults to 10 % of the disk (3 GB here); the box keeps 300 MB of it.
+JOURNALD_CONF=/etc/systemd/journald.conf.d/90-skillsense.conf
+if [[ "$(cat "$JOURNALD_CONF" 2>/dev/null || true)" != $'[Journal]\nSystemMaxUse=300M' ]]; then
+  mkdir -p "$(dirname "$JOURNALD_CONF")"
+  printf '[Journal]\nSystemMaxUse=300M\n' > "$JOURNALD_CONF"
+  systemctl restart systemd-journald 2>/dev/null || true
+  log "journal capped at 300 MB (${JOURNALD_CONF})"
+fi
+
 # --- 3. network prerequisites -------------------------------------------------------------------
 if systemctl is-enabled nm-cloud-setup.service >/dev/null 2>&1 || systemctl is-enabled nm-cloud-setup.timer >/dev/null 2>&1; then
   log "disabling nm-cloud-setup (k3s docs: it breaks pod routing on RHEL)"
@@ -262,6 +273,8 @@ tmp_cfg="$(mktemp)"
   echo "  - \"eviction-hard=${K3S_EVICTION_HARD}\""
   echo '  - "image-gc-high-threshold=85"'
   echo '  - "image-gc-low-threshold=70"'
+  echo '  - "container-log-max-size=5Mi"'
+  echo '  - "container-log-max-files=3"'
   echo "  - \"max-pods=${K3S_MAX_PODS}\""
 } > "$tmp_cfg"
 if [[ ! -f "$K3S_CONFIG" ]] || ! cmp -s "$tmp_cfg" "$K3S_CONFIG"; then
@@ -339,6 +352,22 @@ deadline=$(( $(date +%s) + WAIT_SECS ))
 wait_deploy kube-system coredns
 wait_deploy kube-system local-path-provisioner
 wait_deploy kube-system traefik
+
+# The HelmChartConfig above makes Traefik answer plain HTTP with a redirect to HTTPS. k3s
+# applies it by re-running the Traefik chart, which can take a minute after the rollout.
+if [[ "$TRAEFIK_TUNE" == 1 ]]; then
+  node_ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  code=""
+  for _ in $(seq 1 24); do
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://${node_ip:-127.0.0.1}/" || true)"
+    [[ "$code" == 301 || "$code" == 308 ]] && break
+    sleep 5
+  done
+  case "$code" in
+    301|308) log "HTTP -> HTTPS redirect active (http://${node_ip}/ answers ${code})" ;;
+    *) warn "http://${node_ip}/ answered '${code}', not a redirect. Check: ${K3S_BIN} kubectl -n kube-system get helmchartconfig traefik -o yaml" ;;
+  esac
+fi
 
 # helm (and kubectl under "sudo -i") read ~/.kube/config; point root's at the k3s kubeconfig.
 if [[ ! -e /root/.kube/config ]]; then

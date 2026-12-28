@@ -663,7 +663,7 @@ def run_view(session: Session, run: AssessmentRun) -> dict[str, Any]:
             }
             for s in sorted(sc.values(), key=lambda x: (str(x.employee_id), x.test_index))
         ],
-        "open_session_id": None,
+        "open_session_id": open_session_id(session, run),
         "done": run.is_done,
         "approvals": [
             {"role_code": s["code"], "status": s["status"], "by_id": s["acted_by"], "at": s["acted_at"]}
@@ -944,6 +944,32 @@ def submit_sitting(
     )
     session.flush()
     return True
+
+
+def results_sent(session: Session, run: AssessmentRun) -> bool:
+    """Scores are fixed once the results went for approval (or are final)."""
+    return _results_sent(session, run)
+
+
+def update_sitting_score(
+    session: Session, run: AssessmentRun, employee_id: uuid.UUID, test_index: int, subs: Mapping[str, float]
+) -> bool:
+    """The evaluator changed marks of an in-app attempt: its score follows, until the results are sent.
+    A score typed on the sheet (answers set) or marked absent is left alone."""
+    sc = scores(session, run).get((employee_id, test_index))
+    if sc is None or sc.absent or sc.answers is not None or _results_sent(session, run):
+        return False
+    sc.subs = dict(subs)
+    session.flush()
+    return True
+
+
+def open_session_id(session: Session, run: AssessmentRun) -> uuid.UUID | None:
+    """The run's open exam session (exam engine, W2-5), if a test is being held in the app now."""
+    sid = session.execute(
+        text("SELECT id FROM exam_session WHERE run_id = :r AND status = 'open' LIMIT 1"), {"r": run.id}
+    ).scalar()
+    return uuid.UUID(str(sid)) if sid is not None else None
 
 
 def sitting_subs(

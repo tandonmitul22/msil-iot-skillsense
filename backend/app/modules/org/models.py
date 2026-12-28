@@ -100,3 +100,5 @@ class JobRun(PlantScoped, Base):
     summary: Mapped[str | None] = mapped_column(Text)
     pending: Mapped[int | None] = mapped_column(Integer)
     error: Mapped[str | None] = mapped_column(Text)
+    mode: Mapped[str | None] = mapped_column(Text)  # 0007: HR sync full | delta
+    watermark: Mapped[datetime | None] = mapped_column(TSTZ)  # 0007: HR sync max updated_at of a good run

@@ -54,6 +54,16 @@ def test_import_column_checks() -> None:
     assert errors[0]["message"] == "No employee rows in the file"
 
 
+def test_import_accepts_the_web_clients_employeeinput_headers() -> None:
+    """W2-8 (W2-6 hand-off): the browser sends parsed rows back as emp_no,name,category,shift,intake_batch_id,source."""
+    rows = [
+        ["emp_no", "name", "category", "shift", "intake_batch_id", "source"],
+        ["emp-9", "Ravi", "FTE", "B", "", "Upload"],
+    ]
+    good, errors = check_import(rows, CATS)
+    assert errors == [] and [(g.emp_no, g.name, g.category_id, g.shift) for g in good] == [("EMP-9", "Ravi", FTE, "B")]
+
+
 def test_batch_code_from_start_date() -> None:
     assert next_batch_code(date(2026, 12, 7), set()) == "B-1207"
     assert next_batch_code(date(2026, 12, 7), {"B-1207", "B-1207-2"}) == "B-1207-3"

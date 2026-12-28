@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import jwt
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.core import idempotency
+from app.core.config import get_settings
 from app.core.errors import ProblemError
 from app.modules.auth import service
 from app.modules.auth.models import RefreshToken
@@ -39,6 +41,13 @@ def _emp(w: World, emp_no: str = "EMP-4101") -> Employee:
     w.db.add(e)
     w.db.flush()
     return e
+
+
+def _pair(client: TestClient, login: str) -> dict[str, Any]:
+    """Sign in; the refresh token comes back only in the httpOnly cookie (W2-8)."""
+    r = client.post("/api/v1/auth/login", json={"login": login, "password": PASSWORD})
+    assert r.status_code == 200, r.text
+    return {**r.json(), "refresh_token": r.cookies["ss_refresh"]}
 
 
 def test_login_gives_contract_claims(client: TestClient, w: World) -> None:
@@ -84,10 +93,10 @@ def test_me_requires_token(client: TestClient) -> None:
 
 
 def test_refresh_rotates_and_reuse_revokes_family(client: TestClient, w: World, db: Session) -> None:
-    first = client.post("/api/v1/auth/login", json={"login": "anil", "password": PASSWORD}).json()
+    first = _pair(client, "anil")
     second = client.post("/api/v1/auth/refresh", json={"refresh_token": first["refresh_token"]})
     assert second.status_code == 200
-    new = second.json()
+    new = {**second.json(), "refresh_token": second.cookies["ss_refresh"]}
     assert new["refresh_token"] != first["refresh_token"]
     # the spent token shown again: reuse -> 401 and the whole family is revoked
     again = client.post("/api/v1/auth/refresh", json={"refresh_token": first["refresh_token"]})
@@ -109,7 +118,7 @@ def test_refresh_keeps_absolute_expiry_and_rejects_expired(db: Session, w: World
 
 
 def test_logout_revokes(client: TestClient, w: World) -> None:
-    pair = client.post("/api/v1/auth/login", json={"login": "anil", "password": PASSWORD}).json()
+    pair = _pair(client, "anil")
     h = {"Authorization": f"Bearer {pair['access_token']}"}
     assert (
         client.post("/api/v1/auth/logout", json={"refresh_token": pair["refresh_token"]}, headers=h).status_code == 204
@@ -118,8 +127,8 @@ def test_logout_revokes(client: TestClient, w: World) -> None:
 
 
 def test_logout_cannot_revoke_someone_else(client: TestClient, w: World) -> None:
-    mine = client.post("/api/v1/auth/login", json={"login": "anil", "password": PASSWORD}).json()
-    other = client.post("/api/v1/auth/login", json={"login": "ravi", "password": PASSWORD}).json()
+    mine = _pair(client, "anil")
+    other = _pair(client, "ravi")
     h = {"Authorization": f"Bearer {mine['access_token']}"}
     assert (
         client.post("/api/v1/auth/logout", json={"refresh_token": other["refresh_token"]}, headers=h).status_code == 204
@@ -230,3 +239,74 @@ def test_idempotency_store(db: Session, w: World) -> None:
     later = datetime.now(UTC) + timedelta(hours=25)
     assert idempotency.begin(db, plant_id=w.plant.id, user_id=user, key=key, request_hash="other", now=later) is None
     assert idempotency.purge_expired(db, now=later + timedelta(hours=25)) >= 1
+
+
+# ---------------------------------------------------------------- W2-8 defaults
+def test_refresh_token_is_an_httponly_cookie_not_in_the_body(client: TestClient, w: World) -> None:
+    r = client.post("/api/v1/auth/login", json={"login": "anil", "password": PASSWORD})
+    assert "refresh_token" not in r.json()
+    cookie = r.headers["set-cookie"].lower()
+    assert "ss_refresh=" in cookie and "httponly" in cookie and "samesite=strict" in cookie and "secure" in cookie
+    assert "path=/api/v1/auth" in cookie
+    tok = r.cookies["ss_refresh"]
+    client.cookies.clear()
+    again = client.post("/api/v1/auth/refresh", cookies={"ss_refresh": tok})  # cookie only, no body
+    assert again.status_code == 200 and "refresh_token" not in again.json()
+    new = again.cookies["ss_refresh"]
+    assert new != tok
+    client.cookies.clear()
+    assert client.post("/api/v1/auth/refresh").status_code == 401  # nothing sent
+    h = {"Authorization": f"Bearer {again.json()['access_token']}"}
+    out = client.post("/api/v1/auth/logout", cookies={"ss_refresh": new}, headers=h)
+    assert (
+        out.status_code == 204
+        and "ss_refresh=" in out.headers["set-cookie"]
+        and "max-age=0" in out.headers["set-cookie"].lower()
+    )
+    client.cookies.clear()
+    assert client.post("/api/v1/auth/refresh", cookies={"ss_refresh": new}).status_code == 401
+
+
+def test_tablet_plant_defaults_to_the_install_plant(client: TestClient, w: World, db: Session) -> None:
+    _emp(w)
+    monkey = pytest.MonkeyPatch()
+    try:
+        monkey.setenv("SKILLSENSE_INSTALL_PLANT_CODE", w.plant.code)
+        get_settings.cache_clear()
+        assert service.install_plant_id(db) == w.plant.id
+        assert client.post("/api/v1/auth/employee-otps", json={"emp_no": "EMP-4101"}).status_code == 202
+        code = service.request_otp(db, w.plant.id, "EMP-4101")
+        r = client.post("/api/v1/auth/employee-login", json={"emp_no": "EMP-4101", "otp": code})
+        assert r.status_code == 200, r.text
+        monkey.setenv("SKILLSENSE_INSTALL_PLANT_CODE", "NO-SUCH-PLANT")
+        get_settings.cache_clear()
+        r = client.post("/api/v1/auth/employee-otps", json={"emp_no": "EMP-4101"})
+        assert r.status_code == 422 and problem(r)["code"] == "validation-failed"
+    finally:
+        monkey.undo()
+        get_settings.cache_clear()
+
+
+def test_trainer_codes_sign_a_trainee_in(client: TestClient, w: World, db: Session) -> None:
+    e = _emp(w)
+    rows = service.issue_codes(db, w.plant.id, [e])
+    assert [(r["emp_no"], len(r["code"])) for r in rows] == [("EMP-4101", 6)]
+    again = service.issue_codes(db, w.plant.id, [e])  # a new code replaces the old one
+    body = {"plant_id": str(w.plant.id), "emp_no": "EMP-4101", "otp": rows[0]["code"]}
+    if rows[0]["code"] != again[0]["code"]:
+        assert client.post("/api/v1/auth/employee-login", json=body).status_code == 401
+    body["otp"] = again[0]["code"]
+    assert client.post("/api/v1/auth/employee-login", json=body).status_code == 200
+
+
+def test_rate_limit_is_shared_through_the_database(client: TestClient, w: World, db: Session) -> None:
+    """Failures recorded by another replica (rows in login_failure) count here too."""
+    for _ in range(5):
+        service.limiter.hit(db, "login:anil")
+    r = client.post("/api/v1/auth/login", json={"login": "anil", "password": PASSWORD})
+    assert r.status_code == 429 and int(r.headers["retry-after"]) > 0
+    n = db.execute(text("SELECT count(*) FROM login_failure WHERE key = 'login:anil'")).scalar()
+    assert n == 5
+    old = datetime.now(UTC) - timedelta(days=2)
+    service.limiter.hit(db, "login:old", now=old)
+    assert service.purge_login_failures(db) >= 1

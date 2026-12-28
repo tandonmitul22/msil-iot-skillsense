@@ -12,10 +12,8 @@ import hashlib
 import hmac
 import logging
 import secrets
-import threading
-import time
 import uuid
-from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
@@ -24,15 +22,15 @@ from typing import Any
 import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app.auth.deps import CurrentUser
 from app.core.config import Settings, get_settings
 from app.core.errors import ProblemError
-from app.modules.auth.models import EmployeeOtp, RefreshToken
+from app.modules.auth.models import EmployeeOtp, LoginFailure, RefreshToken
 from app.modules.org.access import TRAINEE, caps_for, role_rows, shop_roles
-from app.modules.org.models import AppUser, Shop
+from app.modules.org.models import AppUser, Plant, Shop
 from app.modules.people.models import Employee
 
 log = logging.getLogger(__name__)
@@ -80,50 +78,56 @@ def _verify(stored: str | None, password: str) -> bool:
 
 
 # ---------------------------------------------------------------- rate limit
-class FailureLimiter:
-    """Failures per key in a sliding window (in process).
-
-    shortcut: counts per backend process; with N replicas the real limit is N x max. Move to a shared table
-    when the LAN runs more than one backend replica behind the ingress.
-    """
-
-    def __init__(self) -> None:
-        self._hits: dict[str, deque[float]] = {}
-        self._lock = threading.Lock()
-
-    def retry_after(self, key: str, max_hits: int, window_s: int, now: float | None = None) -> int | None:
-        now = time.monotonic() if now is None else now
-        with self._lock:
-            q = self._hits.get(key)
-            if not q:
-                return None
-            while q and q[0] <= now - window_s:
-                q.popleft()
-            if len(q) < max_hits:
-                return None
-            return max(1, int(q[0] + window_s - now) + 1)
-
-    def hit(self, key: str, now: float | None = None) -> None:
-        now = time.monotonic() if now is None else now
-        with self._lock:
-            self._hits.setdefault(key, deque()).append(now)
-            if len(self._hits) > 50_000:  # bound memory under a spray of random logins
-                self._hits.pop(next(iter(self._hits)))
-
-    def reset(self, key: str) -> None:
-        with self._lock:
-            self._hits.pop(key, None)
-
-    def clear(self) -> None:
-        with self._lock:
-            self._hits.clear()
+def retry_after_of(times: list[datetime], max_hits: int, window_s: int, now: datetime) -> int | None:
+    """Seconds to wait when `max_hits` failures fall in the sliding window ending now, else None."""
+    recent = sorted(t for t in times if t > now - timedelta(seconds=window_s))
+    if len(recent) < max_hits:
+        return None
+    oldest = recent[-max_hits]
+    return max(1, int((oldest + timedelta(seconds=window_s) - now).total_seconds()) + 1)
 
 
-limiter = FailureLimiter()
+class DbLimiter:
+    """Failures per key in a sliding window, kept in the shared table login_failure (0007), so the limit holds
+    with N backend replicas. Writes go in the request transaction: a failed sign-in answers through
+    CommitThenFail so its row is kept."""
+
+    def retry_after(
+        self, session: Session, key: str, max_hits: int, window_s: int, now: datetime | None = None
+    ) -> int | None:
+        now = now or datetime.now(UTC)
+        times = session.scalars(
+            select(LoginFailure.failed_at).where(
+                LoginFailure.key == key, LoginFailure.failed_at > now - timedelta(seconds=window_s)
+            )
+        ).all()
+        return retry_after_of(list(times), max_hits, window_s, now)
+
+    def hit(self, session: Session, key: str, now: datetime | None = None) -> None:
+        now = now or datetime.now(UTC)
+        # Old rows of this key are dropped as it goes; purge_login_failures clears the rest.
+        session.execute(
+            delete(LoginFailure).where(LoginFailure.key == key, LoginFailure.failed_at < now - timedelta(days=1))
+        )
+        session.add(LoginFailure(id=uuid.uuid4(), key=key, failed_at=now))
+        session.flush()
+
+    def reset(self, session: Session, key: str) -> None:
+        session.execute(delete(LoginFailure).where(LoginFailure.key == key))
 
 
-def _guard(key: str, max_hits: int, window_s: int) -> None:
-    wait = limiter.retry_after(key, max_hits, window_s)
+limiter = DbLimiter()
+
+
+def purge_login_failures(session: Session, now: datetime | None = None) -> int:
+    """Drop failures older than a day (the window is minutes; nothing reads older rows)."""
+    now = now or datetime.now(UTC)
+    res = session.execute(delete(LoginFailure).where(LoginFailure.failed_at < now - timedelta(days=1)))
+    return int(getattr(res, "rowcount", 0) or 0)
+
+
+def _guard(session: Session, key: str, max_hits: int, window_s: int) -> None:
+    wait = limiter.retry_after(session, key, max_hits, window_s)
     if wait is not None:
         log.warning("sign-in rate limit hit key=%s", key.split(":", 1)[0])
         raise ProblemError(
@@ -227,7 +231,7 @@ def login(session: Session, login_name: str, password: str, *, now: datetime | N
     now = now or datetime.now(UTC)
     login_name = login_name.strip()
     key = f"login:{login_name.lower()}"
-    _guard(key, s.login_max_failures, s.login_window_s)
+    _guard(session, key, s.login_max_failures, s.login_window_s)
     users = session.scalars(
         select(AppUser).where(AppUser.login == login_name, AppUser.deleted_at.is_(None), AppUser.is_active.is_(True))
     ).all()
@@ -239,10 +243,10 @@ def login(session: Session, login_name: str, password: str, *, now: datetime | N
     if not users or all(not u.password_hash for u in users):
         _verify(None, password)
     if found is None:
-        limiter.hit(key)
+        limiter.hit(session, key)
         log.info("login failed")
-        raise ProblemError(401, "unauthorized", BAD_LOGIN, headers={"WWW-Authenticate": "Bearer"})
-    limiter.reset(key)
+        raise CommitThenFail(ProblemError(401, "unauthorized", BAD_LOGIN, headers={"WWW-Authenticate": "Bearer"}))
+    limiter.reset(session, key)
     if found.password_hash and _hasher(s).check_needs_rehash(found.password_hash):
         found.password_hash = hash_password(password)
     found.last_login_at = now
@@ -264,6 +268,45 @@ def _employee(session: Session, plant_id: uuid.UUID, emp_no: str) -> Employee | 
     ).first()
 
 
+def install_plant_id(session: Session) -> uuid.UUID:
+    """The install's plant for tablets that send none: SKILLSENSE_INSTALL_PLANT_CODE, else the only plant."""
+    code = get_settings().install_plant_code
+    stmt = select(Plant.id)
+    if code:
+        stmt = stmt.where(Plant.code == code)
+    ids = session.scalars(stmt.limit(2)).all()
+    if len(ids) != 1:
+        raise ProblemError(
+            422,
+            "validation-failed",
+            "Send plant_id: this install has more than one plant",
+            errors=[{"field": "plant_id", "message": "required on a multi-plant install"}],
+        )
+    return ids[0]
+
+
+def issue_codes(
+    session: Session, plant_id: uuid.UUID, employees: Sequence[Employee], *, now: datetime | None = None
+) -> list[dict[str, Any]]:
+    """One-time sign-in codes for the trainer's Test monitor (no SMS in the plant): a fresh code per person,
+    shown to the trainer once and read out or shown in a supervised room. Only the hash is stored."""
+    s = get_settings()
+    now = now or datetime.now(UTC)
+    out: list[dict[str, Any]] = []
+    for emp in employees:
+        code = _new_otp(session, plant_id, emp, now, s)
+        out.append(
+            {
+                "employee_id": emp.id,
+                "emp_no": emp.emp_no,
+                "name": emp.name,
+                "code": code,
+                "expires_at": now + timedelta(seconds=s.otp_ttl_s),
+            }
+        )
+    return out
+
+
 def _otp_hash(otp_id: uuid.UUID, code: str, s: Settings) -> str:
     return hmac.new(_secret(s).encode(), f"{otp_id}:{code}".encode(), hashlib.sha256).hexdigest()
 
@@ -273,11 +316,18 @@ def request_otp(session: Session, plant_id: uuid.UUID, emp_no: str, *, now: date
     s = get_settings()
     now = now or datetime.now(UTC)
     key = f"otp-req:{plant_id}:{normalise_emp_no(emp_no)}"
-    _guard(key, s.otp_max_requests, s.login_window_s)
-    limiter.hit(key)
+    _guard(session, key, s.otp_max_requests, s.login_window_s)
+    limiter.hit(session, key)
     emp = _employee(session, plant_id, emp_no)
     if emp is None:
         return None
+    code = _new_otp(session, plant_id, emp, now, s)
+    _deliver_otp(emp, code, s)
+    return code
+
+
+def _new_otp(session: Session, plant_id: uuid.UUID, emp: Employee, now: datetime, s: Settings) -> str:
+    """A fresh 6-digit code for one person; any code still open for them stops working."""
     session.execute(
         update(EmployeeOtp).where(EmployeeOtp.employee_id == emp.id, EmployeeOtp.used_at.is_(None)).values(used_at=now)
     )
@@ -294,7 +344,6 @@ def request_otp(session: Session, plant_id: uuid.UUID, emp_no: str, *, now: date
         )
     )
     session.flush()
-    _deliver_otp(emp, code, s)
     return code
 
 
@@ -343,7 +392,7 @@ def employee_login(
     s = get_settings()
     now = now or datetime.now(UTC)
     key = f"emp:{plant_id}:{normalise_emp_no(emp_no)}"
-    _guard(key, s.otp_max_attempts, s.login_window_s)
+    _guard(session, key, s.otp_max_attempts, s.login_window_s)
     emp = _employee(session, plant_id, emp_no)
     session_id: uuid.UUID | None = None
     ok = False
@@ -367,10 +416,10 @@ def employee_login(
                 if row.attempts >= s.otp_max_attempts:
                     row.used_at = now
     if not ok or emp is None:
-        limiter.hit(key)
+        limiter.hit(session, key)
         log.info("employee sign-in failed")
         raise CommitThenFail(ProblemError(401, "unauthorized", BAD_CODE, headers={"WWW-Authenticate": "Bearer"}))
-    limiter.reset(key)
+    limiter.reset(session, key)
     access = encode_access(trainee_claims(emp, session_id), now, s)
     refresh = _new_refresh(session, Subject(plant_id, employee_id=emp.id), now)
     return _pair(access, refresh)

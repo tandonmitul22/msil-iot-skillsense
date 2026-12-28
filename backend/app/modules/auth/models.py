@@ -35,3 +35,13 @@ class EmployeeOtp(PlantScoped, Base):
     expires_at: Mapped[datetime] = mapped_column(TSTZ)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     used_at: Mapped[datetime | None] = mapped_column(TSTZ)
+
+
+class LoginFailure(Base):
+    """One failed sign-in (0007). Shared by every backend replica, so the limit holds with N replicas."""
+
+    __tablename__ = "login_failure"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUIDT, primary_key=True, default=uuid.uuid4)
+    key: Mapped[str] = mapped_column(Text)
+    failed_at: Mapped[datetime] = mapped_column(TSTZ)

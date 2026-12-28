@@ -256,3 +256,26 @@ def test_training_workflow_is_not_versioned(api: Api) -> None:
     flow = {"conduct_role_code": "ct", "steps": [{"role_code": "sup", "action": "Approve"}], "second_test": False}
     r = api.as_("priya").put(f"/trainings/{doc['id']}/workflow", json={"flow": flow})
     assert r.status_code == 200 and r.json()["flow"]["conduct_role_code"] == "ct" and r.json()["draft"] is None
+
+
+def test_result_flow_keeps_retest_steps_fail_rule_and_conditions_w28(api: Api) -> None:
+    """W2-6 gap: retest steps, the fail rule and step conditions survive a reload."""
+    doc = live_one(api)
+    flow = {
+        "conduct_role_code": "ct",
+        "steps": [
+            {"role_code": "sup", "action": "Approve", "when": "low", "low": 60},
+            {"role_code": "mgr", "action": "Approve", "when": "any_fail"},
+        ],
+        "retest": [{"role_code": "mgr", "action": "Approve"}],
+        "second_test": False,
+        "on_fail": {"retrain": "all", "retest": "failed", "tries": 3, "after": "stop", "decide_role_code": "mgr"},
+    }
+    r = api.as_("priya").put(f"/trainings/{doc['id']}/workflow", json={"flow": flow})
+    assert r.status_code == 200, r.text
+    got = api.get(f"/trainings/{doc['id']}").json()["flow"]
+    assert [(s["role_code"], s.get("when"), s.get("low")) for s in got["steps"]] == [
+        ("sup", "low", 60),
+        ("mgr", "any_fail", None),
+    ]
+    assert got["retest"][0]["role_code"] == "mgr" and got["on_fail"] == flow["on_fail"]

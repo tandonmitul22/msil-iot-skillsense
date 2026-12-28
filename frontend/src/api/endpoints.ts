@@ -24,10 +24,10 @@ export const requestEmployeeOtp = (body: S.EmployeeOtpRequest, opts?: CallOption
 export const employeeLogin = (body: S.EmployeeLoginRequest, opts?: CallOptions): Promise<S.TokenPair> =>
   call<S.TokenPair>("POST", `/auth/employee-login`, { body, auth: false, ...opts });
 /** POST /auth/refresh: Swap a refresh token for a new pair (the old one is revoked). Roles: public. */
-export const refreshToken = (body: S.RefreshRequest, opts?: CallOptions): Promise<S.TokenPair> =>
+export const refreshToken = (body?: S.RefreshRequest, opts?: CallOptions): Promise<S.TokenPair> =>
   call<S.TokenPair>("POST", `/auth/refresh`, { body, auth: false, ...opts });
 /** POST /auth/logout: Revoke the refresh token of this session. Roles: @any, self. */
-export const logout = (body: S.RefreshRequest, opts?: CallOptions): Promise<void> =>
+export const logout = (body?: S.RefreshRequest, opts?: CallOptions): Promise<void> =>
   call<void>("POST", `/auth/logout`, { body, ...opts });
 /** GET /me: Who is signed in, their shops, roles and capabilities per shop. Roles: @any, self. */
 export const getMe = (opts?: CallOptions): Promise<S.Me> =>
@@ -485,6 +485,9 @@ export const closeExamSession = (plantId: string, sessionId: string, opts?: Call
 /** GET /plants/{plant_id}/exam-sessions/{session_id}/join-code: QR join token for trainee devices. Roles: central, ct, cc, sup, lic, @evaluator. */
 export const getJoinCode = (plantId: string, sessionId: string, opts?: CallOptions): Promise<S.JoinCode> =>
   call<S.JoinCode>("GET", `/plants/${e(plantId)}/exam-sessions/${e(sessionId)}/join-code`, { ...opts });
+/** POST /plants/{plant_id}/exam-sessions/{session_id}/sign-in-codes: One-time sign-in codes for the trainer's Test monitor. Roles: central, ct, cc, sup, lic, @evaluator. */
+export const issueSignInCodes = (plantId: string, sessionId: string, body?: S.SignInCodesRequest, opts?: CallOptions): Promise<S.SignInCodes> =>
+  call<S.SignInCodes>("POST", `/plants/${e(plantId)}/exam-sessions/${e(sessionId)}/sign-in-codes`, { body, ...opts });
 /** GET /plants/{plant_id}/exam-sessions/{session_id}/attempts: Live view of every attempt (test monitor). Roles: central, ct, cc, sup, lic, @evaluator. */
 export const listAttempts = (plantId: string, sessionId: string, query?: { cursor?: string; limit?: number; }, opts?: CallOptions): Promise<S.Page<S.AttemptSummary>> =>
   call<S.Page<S.AttemptSummary>>("GET", `/plants/${e(plantId)}/exam-sessions/${e(sessionId)}/attempts`, { query, ...opts });

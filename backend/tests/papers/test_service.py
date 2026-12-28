@@ -162,6 +162,19 @@ def test_blocking_issue_stops_submit(db: Session, world: World) -> None:
     assert "pick its sub-topic" in err.detail
 
 
+def test_paper_going_live_closes_its_paper_request_rf16e(db: Session, world: World) -> None:
+    """W2-8 (W2-3 hand-off): the inbox's open "write this paper" ask closes when the paper goes live."""
+    from app.modules.inbox import service as inbox
+
+    asked = inbox.request_paper(db, world.plant, world.user, world.shop, world.training, "first", None, None)
+    assert asked["status"] == "open"
+    p = start(db, world)
+    svc.save_draft(db, author(world), p.id, good(), versioning.etag(p))
+    assert svc.submit_papers(db, author(world), [p.id], "First release")["status"] == "done"
+    closed = db.execute(text("SELECT closed_at FROM notice WHERE id = :i"), {"i": asked["id"]}).scalar()
+    assert closed is not None
+
+
 def test_no_workflow_goes_live_at_once_and_round_trips(db: Session, world: World) -> None:
     p = start(db, world)
     svc.save_draft(db, author(world), p.id, good(), versioning.etag(p))

@@ -18,12 +18,12 @@ class LoginRequest(In):
 
 
 class EmployeeOtpRequest(In):
-    plant_id: uuid.UUID
+    plant_id: uuid.UUID | None = None  # default: the install's plant (one plant per install)
     emp_no: str = Field(min_length=1, max_length=32)
 
 
 class EmployeeLoginRequest(In):
-    plant_id: uuid.UUID
+    plant_id: uuid.UUID | None = None  # default: the install's plant (one plant per install)
     emp_no: str = Field(min_length=1, max_length=32)
     otp: str | None = Field(default=None, pattern=r"^[0-9]{6}$")
     qr_token: str | None = Field(default=None, max_length=512)
@@ -41,7 +41,7 @@ class RefreshRequest(In):
 
 class TokenPair(BaseModel):
     access_token: str
-    refresh_token: str
+    refresh_token: str | None = None  # sent in the httpOnly ss_refresh cookie, not in the body
     token_type: Literal["Bearer"] = "Bearer"  # noqa: S105 - the OAuth token type, not a secret
     expires_in: int
 

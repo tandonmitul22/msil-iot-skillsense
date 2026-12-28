@@ -1,15 +1,12 @@
 """Database fixtures for the papers and assessments service tests (PostgreSQL 16).
 
-Uses SKILLSENSE_TEST_DATABASE_URL when set (an empty throwaway database), otherwise an embedded `pgserver` in a
-pytest temp folder; skips when neither is available. The schema is the real migration chain (`alembic upgrade
-head`, so 0005_papers is applied between W2-3's 0004 and W2-5's 0006); every test runs in a rolled-back
-transaction.
+The database is the shared one of tests/pg.py (alembic upgrade head once per run); every test runs in a
+rolled-back transaction.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -18,49 +15,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
+from tests import pg
+
 ROOT = Path(__file__).resolve().parents[3]
-_STATE: dict[str, Any] = {}
-
-
-def _url(tmp: Path) -> str:
-    url = os.environ.get("SKILLSENSE_TEST_DATABASE_URL")
-    if url:
-        return url
-    try:
-        import pgserver
-    except ImportError:
-        pytest.skip("no PostgreSQL: set SKILLSENSE_TEST_DATABASE_URL or install pgserver")
-    srv = pgserver.get_server(str(tmp), cleanup_mode="delete")  # type: ignore[attr-defined]
-    _STATE["server"] = srv
-    srv.psql("CREATE DATABASE w24test;")
-    uri: str = srv.get_uri("w24test")
-    return uri.replace("postgresql://", "postgresql+psycopg://", 1)
 
 
 def engine_for(tmp_factory: pytest.TempPathFactory) -> Engine:
-    if "engine" in _STATE:
-        return _STATE["engine"]  # type: ignore[no-any-return]
-    url = _url(tmp_factory.mktemp("pg"))
-    from alembic import command
-    from alembic.config import Config
-
-    cfg = Config(str(ROOT / "db" / "alembic.ini"))
-    cfg.set_main_option("script_location", str(ROOT / "db" / "migrations"))
-    old = os.environ.get("DATABASE_URL")
-    os.environ["DATABASE_URL"] = url
-    try:
-        command.upgrade(cfg, "head")
-    finally:
-        if old is None:
-            os.environ.pop("DATABASE_URL", None)
-        else:
-            os.environ["DATABASE_URL"] = old
-    eng = create_engine(url)
-    _STATE["engine"] = eng
-    return eng
+    return pg.database("main", tmp_factory)
 
 
 @pytest.fixture(scope="session")

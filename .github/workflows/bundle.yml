@@ -1,0 +1,207 @@
+name: Offline bundle
+
+# Reusable: build the app images per architecture, package the chart and make the offline
+# bundle(s) with deploy/offline/make-bundle.sh. Everything ends up as workflow artifacts:
+#   image-<component>-<arch>     docker-save tars (+ .sha256)
+#   bundle-<arch>[-<variant>]    skillsense-bundle-<name>[-<variant>]-<arch>.tar.gz + .sha256
+# Callers: release.yml (tag, all bundles, then a GitHub release) and ci.yml (push to main,
+# arm64 only, so wave 3 can deploy the dev EC2 without a tag).
+# Images are never pushed to a registry (ADR-8).
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: >-
+          Release tag such as v1.2.3. Empty = a main-branch build named
+          <Chart.yaml version>-main.<run number>.g<short sha>.
+        type: string
+        default: ""
+      arches:
+        description: JSON list of architectures to build images for.
+        type: string
+        default: '["amd64", "arm64"]'
+      bundles:
+        description: >-
+          JSON list of bundles: {"arch": "arm64|amd64", "variant": "" | "lan"}.
+          variant "lan" = MicroK8s snaps + add-on images instead of k3s (amd64 only).
+        type: string
+        default: '[{"arch": "arm64", "variant": ""}, {"arch": "amd64", "variant": ""}, {"arch": "amd64", "variant": "lan"}]'
+      trivy-exit-code:
+        description: '"1" fails the build on a CRITICAL image finding, "0" only reports it.'
+        type: string
+        default: "1"
+      retention-days:
+        type: number
+        default: 7
+    outputs:
+      version:
+        description: Image tag and chart version (no leading v).
+        value: ${{ jobs.meta.outputs.version }}
+      name:
+        description: Version part of the bundle file names.
+        value: ${{ jobs.meta.outputs.name }}
+
+permissions:
+  contents: read
+
+env:
+  HELM_VERSION: "v3.22.2"
+
+jobs:
+  meta:
+    name: Version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      name: ${{ steps.v.outputs.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: v
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          RUN_NUMBER: ${{ github.run_number }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$INPUT_VERSION" ]]; then
+            name="$INPUT_VERSION"
+            version="${INPUT_VERSION#v}"
+          else
+            base="$(sed -n -E 's/^version:[[:space:]]*"?([0-9]+\.[0-9]+\.[0-9]+)"?.*$/\1/p' deploy/helm/skillsense/Chart.yaml)"
+            [[ -n "$base" ]] || { echo "::error::no version in Chart.yaml"; exit 1; }
+            # SemVer pre-release, valid as a chart version, an image tag and a label value.
+            version="${base}-main.${RUN_NUMBER}.g${SHA:0:7}"
+            name="$version"
+          fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::bad version '$version'"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "Bundle version: $name (images and chart: $version)" >> "$GITHUB_STEP_SUMMARY"
+
+  images:
+    name: Image ${{ matrix.component }} (${{ matrix.arch }})
+    needs: meta
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: true
+      matrix:
+        component: [frontend, backend]
+        arch: ${{ fromJSON(inputs.arches) }}
+    env:
+      VER: ${{ needs.meta.outputs.version }}
+    steps:
+      - name: Names (image tag = chart appVersion)
+        run: |
+          {
+            echo "IMAGE=skillsense/${{ matrix.component }}:$VER"
+            echo "TAR=skillsense-${{ matrix.component }}-$VER-linux-${{ matrix.arch }}.tar"
+          } >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build (buildx, one platform, loaded into the local daemon)
+        run: |
+          docker buildx build \
+            --platform "linux/${{ matrix.arch }}" \
+            --file "deploy/docker/${{ matrix.component }}.Dockerfile" \
+            --build-arg "VERSION=$VER" \
+            --label "org.opencontainers.image.revision=${{ github.sha }}" \
+            --label "org.opencontainers.image.version=$VER" \
+            --provenance=false \
+            --tag "$IMAGE" \
+            --load \
+            .
+      - name: docker save
+        run: |
+          mkdir -p out
+          docker save "$IMAGE" -o "out/$TAR"
+          (cd out && sha256sum "$TAR" > "$TAR.sha256")
+      - name: Trivy image scan (CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          input: out/${{ env.TAR }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: ${{ inputs.trivy-exit-code }}
+          format: table
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.component }}-${{ matrix.arch }}
+          path: out/
+          retention-days: ${{ inputs.retention-days }}
+          compression-level: 0
+
+  bundle:
+    name: Bundle ${{ matrix.bundle.arch }}${{ matrix.bundle.variant != '' && format(' ({0})', matrix.bundle.variant) || '' }}
+    needs: [meta, images]
+    runs-on: ubuntu-24.04
+    # The lan variant installs MicroK8s on the runner to export its add-on images.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: true
+      matrix:
+        bundle: ${{ fromJSON(inputs.bundles) }}
+    env:
+      VER: ${{ needs.meta.outputs.version }}
+      NAME: ${{ needs.meta.outputs.name }}
+      ARCH: ${{ matrix.bundle.arch }}
+      VARIANT: ${{ matrix.bundle.variant }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-*-${{ matrix.bundle.arch }}
+          path: out/images-${{ matrix.bundle.arch }}
+          merge-multiple: true
+      - name: Check image tars
+        run: |
+          set -euo pipefail
+          cd "out/images-$ARCH"
+          sha256sum -c -- *.sha256
+          ls -l
+      - name: helm package (chart version = appVersion = image tag)
+        run: |
+          set -euo pipefail
+          helm lint deploy/helm/skillsense --strict
+          helm package deploy/helm/skillsense --version "$VER" --app-version "$VER" --destination out/chart
+          cp deploy/values-*.yaml out/chart/
+      - name: make-bundle.sh
+        # CI=true (set by GitHub): deps are fetched from deps.lock and every chart image no tar
+        # carries (postgres) is pulled for this arch. --strict fails on any image still missing.
+        run: |
+          set -euo pipefail
+          declare -a extra=(--strict)
+          case "$VARIANT" in
+            "") ;;
+            lan)
+              [[ "$ARCH" == amd64 ]] || { echo "::error::the lan bundle is amd64 only"; exit 1; }
+              extra+=(--variant lan --no-k3s --with-microk8s-images)
+              ;;
+            *) echo "::error::unknown variant '$VARIANT'"; exit 1 ;;
+          esac
+          VERSION="$NAME" IMAGES_DIR="out/images-$ARCH" CHART_DIR="out/chart" OUT_DIR="out/bundle" \
+            bash deploy/offline/make-bundle.sh "${extra[@]}"
+          ls -l out/bundle
+          {
+            echo "### Bundle $ARCH${VARIANT:+ ($VARIANT)}"
+            echo '```'
+            (cd out/bundle && cat -- *.sha256)
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundle-${{ matrix.bundle.arch }}${{ matrix.bundle.variant != '' && format('-{0}', matrix.bundle.variant) || '' }}
+          path: out/bundle/
+          retention-days: ${{ inputs.retention-days }}
+          # The bundle is already gzip.
+          compression-level: 0
+          if-no-files-found: error

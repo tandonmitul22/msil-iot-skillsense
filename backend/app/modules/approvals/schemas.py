@@ -124,6 +124,9 @@ class StepDef(BaseModel):
     due: Due | None = None
     back_to: Literal["sender", "previous"] | None = None
     with_roles: list[WithRole] | None = None
+    # Result workflows only (W2-8): when the step applies, and the score below which "low" applies.
+    when: Literal["always", "any_fail", "all_pass", "low"] | None = None
+    low: float | None = Field(default=None, ge=0, le=100)
 
 
 class SubmissionPreview(BaseModel):

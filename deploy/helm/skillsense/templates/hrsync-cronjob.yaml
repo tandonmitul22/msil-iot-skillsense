@@ -1,4 +1,5 @@
 {{- if .Values.hrSync.enabled }}
+# Nightly HR delta sync (python -m app.jobs.hr_sync --mode delta).
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -20,39 +21,26 @@ spec:
       backoffLimit: 1
       activeDeadlineSeconds: {{ .Values.hrSync.activeDeadlineSeconds }}
       template:
-        metadata:
-          labels:
-            {{- include "skillsense.componentLabels" (dict "root" . "component" "hr-sync") | nindent 12 }}
-        spec:
-          restartPolicy: Never
-          serviceAccountName: {{ include "skillsense.serviceAccountName" . }}
-          automountServiceAccountToken: false
-          securityContext:
-            {{- include "skillsense.podSecurityContext" (dict "root" . "uid" 10001) | nindent 12 }}
-          containers:
-            - name: hr-sync
-              image: {{ include "skillsense.image" (dict "root" . "image" .Values.backend.image) }}
-              imagePullPolicy: {{ .Values.imagePullPolicy }}
-              command:
-                {{- toYaml .Values.hrSync.command | nindent 16 }}
-              env:
-                {{- include "skillsense.dbEnv" . | nindent 16 }}
-                {{- range $key, $value := .Values.backend.env }}
-                - name: {{ $key }}
-                  value: {{ $value | quote }}
-                {{- end }}
-              envFrom:
-                - secretRef:
-                    name: {{ .Values.app.existingSecret }}
-              resources:
-                {{- toYaml .Values.hrSync.resources | nindent 16 }}
-              securityContext:
-                {{- include "skillsense.containerSecurityContext" . | nindent 16 }}
-              volumeMounts:
-                - name: tmp
-                  mountPath: /tmp
-          volumes:
-            - name: tmp
-              emptyDir:
-                sizeLimit: 64Mi
+        {{- include "skillsense.backendJobPod" (dict "root" . "component" "hr-sync" "command" .Values.hrSync.command "resources" .Values.hrSync.resources) | nindent 8 }}
+{{- end }}
+{{- if .Values.hrSyncFull.enabled }}
+---
+# One-off full HR sync (python -m app.jobs.hr_sync --mode full). Off by default. Turn it on
+# for one upgrade, then off again:
+#   helm upgrade skillsense <chart> -n skillsense --reuse-values --set hrSyncFull.enabled=true
+#   helm upgrade skillsense <chart> -n skillsense --reuse-values --set hrSyncFull.enabled=false
+# The name carries the release revision, so every upgrade with enabled=true starts a new Job
+# (a Job's pod template cannot be changed in place).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "skillsense.fullname" . }}-hr-sync-full-{{ .Release.Revision }}
+  labels:
+    {{- include "skillsense.componentLabels" (dict "root" . "component" "hr-sync") | nindent 4 }}
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: {{ .Values.hrSyncFull.activeDeadlineSeconds }}
+  ttlSecondsAfterFinished: {{ .Values.hrSyncFull.ttlSecondsAfterFinished }}
+  template:
+    {{- include "skillsense.backendJobPod" (dict "root" . "component" "hr-sync" "command" .Values.hrSyncFull.command "resources" .Values.hrSyncFull.resources) | nindent 4 }}
 {{- end }}

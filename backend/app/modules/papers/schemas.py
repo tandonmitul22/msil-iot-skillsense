@@ -70,6 +70,8 @@ class ChecklistStep(BaseModel):
     text: str = Field(max_length=2000)
     kind: str | None = None
     marks: float | None = None
+    key_point: str | None = Field(default=None, max_length=2000)  # what to watch for (prototype keyPoint)
+    check: str | None = Field(default=None, max_length=2000)  # how the evaluator checks it
 
 
 class Checklist(BaseModel):

@@ -109,6 +109,7 @@ paths:
     post:
       tags: [Auth]
       summary: "Staff sign in with login and password"
+      description: "The refresh token is set as the httpOnly cookie ss_refresh (W2-8); the body has the access token only."
       operationId: login
       security: []
       x-roles: []
@@ -120,6 +121,11 @@ paths:
       responses:
         "200":
           description: OK
+          headers:
+            Set-Cookie:
+              description: "ss_refresh=<refresh token>; Path=/api/v1/auth; HttpOnly; Secure; SameSite=Strict; Max-Age=43200"
+              schema:
+                type: string
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TokenPair" }
@@ -149,6 +155,7 @@ paths:
     post:
       tags: [Auth]
       summary: "Trainee sign in with employee number and OTP or QR join token"
+      description: "plant_id may be left out: one plant per install (SKILLSENSE_INSTALL_PLANT_CODE, else the only plant). The refresh token is set as the httpOnly cookie ss_refresh."
       operationId: employeeLogin
       security: []
       x-roles: []
@@ -160,6 +167,11 @@ paths:
       responses:
         "200":
           description: OK
+          headers:
+            Set-Cookie:
+              description: "ss_refresh=<refresh token>; Path=/api/v1/auth; HttpOnly; Secure; SameSite=Strict; Max-Age=43200"
+              schema:
+                type: string
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TokenPair" }
@@ -171,17 +183,25 @@ paths:
     post:
       tags: [Auth]
       summary: "Swap a refresh token for a new pair (the old one is revoked)"
+      description: "Browsers send the ss_refresh cookie and no body; scripts may send the token in the body instead. The new refresh token is set as the cookie."
       operationId: refreshToken
       security: []
       x-roles: []
+      parameters:
+        - $ref: "#/components/parameters/RefreshCookie"
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema: { $ref: "#/components/schemas/RefreshRequest" }
       responses:
         "200":
           description: OK
+          headers:
+            Set-Cookie:
+              description: "ss_refresh=<refresh token>; Path=/api/v1/auth; HttpOnly; Secure; SameSite=Strict; Max-Age=43200"
+              schema:
+                type: string
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TokenPair" }
@@ -192,10 +212,13 @@ paths:
     post:
       tags: [Auth]
       summary: "Revoke the refresh token of this session"
+      description: "The token comes from the ss_refresh cookie (or the body); the cookie is cleared."
       operationId: logout
       x-roles: ["@any", self]
+      parameters:
+        - $ref: "#/components/parameters/RefreshCookie"
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema: { $ref: "#/components/schemas/RefreshRequest" }
@@ -4250,6 +4273,36 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         default: { $ref: "#/components/responses/Error" }
+  "/plants/{plant_id}/exam-sessions/{session_id}/sign-in-codes":
+    parameters:
+      - $ref: "#/components/parameters/PlantId"
+      - $ref: "#/components/parameters/SessionId"
+    post:
+      tags: [Exam]
+      summary: "One-time sign-in codes for the trainer's Test monitor"
+      description: |-
+        The plant has no SMS: the trainer's Test monitor shows each trainee a fresh one-time code (6 digits,
+        SKILLSENSE_OTP_TTL_S), read out or shown in the supervised room. Each code replaces the person's earlier
+        open code; only its hash is stored. Open sessions on trainee devices only. QR join tokens stay allowed.
+      operationId: issueSignInCodes
+      x-roles: [central, ct, cc, sup, lic, "@evaluator"]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SignInCodesRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignInCodes" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        default: { $ref: "#/components/responses/Error" }
   "/plants/{plant_id}/exam-sessions/{session_id}/attempts":
     parameters:
       - $ref: "#/components/parameters/PlantId"
@@ -5920,6 +5973,14 @@ components:
       schema:
         type: string
         format: uuid
+    RefreshCookie:
+      name: ss_refresh
+      in: cookie
+      required: false
+      description: "httpOnly refresh token cookie (Path=/api/v1/auth, SameSite=Strict, Secure)"
+      schema:
+        type: string
+        maxLength: 512
   headers:
     ETag:
       description: "Version tag of the document; send it back in If-Match"
@@ -6030,6 +6091,7 @@ components:
         - request-waiting (409): A change of this kind is already waiting for approval
         - in-use (409): Master row still used (category with people or pathway, outcome on a training)
         - etag-mismatch (412): If-Match does not match the current ETag; reload and retry
+        - precondition-required (428): If-Match is required on this write and was not sent
         - validation-failed (422): Body failed validation; see errors[]
         - idempotency-key-reuse (422): Same Idempotency-Key sent with another body
         - rate-limited (429): Too many requests; see Retry-After
@@ -6108,21 +6170,23 @@ components:
           writeOnly: true
     EmployeeOtpRequest:
       type: object
-      required: [plant_id, emp_no]
+      required: [emp_no]
       properties:
         plant_id:
           type: string
           format: uuid
+          description: "Optional: the install's plant when left out (one plant per install)"
         emp_no:
           type: string
           maxLength: 32
     EmployeeLoginRequest:
       type: object
-      required: [plant_id, emp_no]
+      required: [emp_no]
       properties:
         plant_id:
           type: string
           format: uuid
+          description: "Optional: the install's plant when left out (one plant per install)"
         emp_no:
           type: string
           maxLength: 32
@@ -6147,12 +6211,15 @@ components:
           writeOnly: true
     TokenPair:
       type: object
-      required: [access_token, refresh_token, token_type, expires_in]
+      description: "The refresh token is not in the body: it is the httpOnly cookie ss_refresh (W2-8)."
+      required: [access_token, token_type, expires_in]
       properties:
         access_token:
           type: string
         refresh_token:
           type: string
+          deprecated: true
+          description: "Not sent any more; kept so older clients still parse the body"
         token_type:
           type: string
           const: Bearer
@@ -7211,6 +7278,15 @@ components:
                 items:
                   type: string
                   format: uuid
+        when:
+          type: [string, "null"]
+          enum: [always, any_fail, all_pass, low, null]
+          description: "Result workflows only: the step applies always, when someone fails, when all pass, or when a score is below `low`"
+        low:
+          type: [number, "null"]
+          minimum: 0
+          maximum: 100
+          description: "Result workflows only: score (%) below which a `low` step applies"
     Due:
       type: object
       required: [days, then]
@@ -7420,7 +7496,36 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Due"
             - type: "null"
+        retest:
+          type: array
+          description: "Steps after a second test"
+          items: { $ref: "#/components/schemas/StepDef" }
+        on_fail:
+          oneOf:
+            - $ref: "#/components/schemas/FailRule"
+            - type: "null"
       additionalProperties: true
+    FailRule:
+      type: object
+      description: "When a trainee does not pass: re-train and retest the failed sub-topics or all, how many rounds, and what comes after the last one"
+      properties:
+        retrain:
+          type: string
+          enum: [failed, all]
+        retest:
+          type: string
+          enum: [failed, all]
+        tries:
+          type: integer
+          minimum: 0
+          maximum: 10
+        after:
+          type: string
+          enum: [decide, whole, stop]
+        decide_role_code:
+          oneOf:
+            - $ref: "#/components/schemas/RoleCode"
+            - type: "null"
     TrainingDocument:
       type: object
       required: [id, plant_id, shop_id, code, meta, live, draft]
@@ -7668,6 +7773,11 @@ components:
           type: integer
         order:
           type: integer
+        assignees:
+          type: [array, "null"]
+          description: "Chosen person per evaluator / approver step"
+          items:
+            type: string
       additionalProperties: true
     PathwayStage:
       type: object
@@ -7695,9 +7805,54 @@ components:
         eval_mode:
           type: string
           enum: ["Pass / Fail", Score, "Record only"]
+          description: "Not stored per stage (each evaluator has its own mode in `evaluators`)"
         attempts:
           type: [object, "null"]
+          description: "{max: n}; an integer n is accepted on input"
           additionalProperties: true
+        paper_by:
+          oneOf:
+            - $ref: "#/components/schemas/RoleCode"
+            - type: "null"
+        sections:
+          type: array
+          description: "Parts of the paper owned by another role ({id, name, roleId})"
+          items:
+            type: object
+            additionalProperties: true
+        evaluators:
+          type: array
+          description: "In order ({id, roleId, mode})"
+          items:
+            type: object
+            additionalProperties: true
+        min_days:
+          type: integer
+          minimum: 0
+        on_fail:
+          type: string
+          enum: [Retest, Escalate]
+        escalate_to:
+          oneOf:
+            - $ref: "#/components/schemas/RoleCode"
+            - type: "null"
+        decisions:
+          type: array
+          items:
+            type: string
+        in_order:
+          type: boolean
+          description: "Trainings of this stage in order (each after the one above it is passed)"
+        retriggers:
+          type: array
+          items:
+            type: string
+        on_refresher_fail:
+          type: string
+          enum: ["Drop one level", "Remove qualification", "No change"]
+        batch_workflow_id:
+          type: [string, "null"]
+          format: uuid
       additionalProperties: true
     PathwayContent:
       type: object
@@ -8044,7 +8199,8 @@ components:
           type: string
         type:
           type: string
-          enum: [single, multi, truefalse, text, okng, photo]
+          enum: [single, multi, truefalse, text, okng, photo, subjective]
+          description: "subjective = the prototype's name for text (written answer); both are stored as sent"
         text:
           type: string
         lang:
@@ -8052,6 +8208,38 @@ components:
         op_text:
           type: string
           description: "What the operator sees, in the paper language"
+        input:
+          type: string
+          enum: [Text, Image, Audio]
+        image:
+          type: [string, "null"]
+          description: "Image of the question (uploaded file path)"
+        audio:
+          type: [string, "null"]
+          description: "Audio of the question (uploaded file path)"
+        okng:
+          type: string
+          enum: [OK, NG]
+          description: "Answer key of an OK/NG question. Same visibility as correct"
+        answer_key:
+          type: string
+          description: "Model answer of a written question. Same visibility as correct"
+        written:
+          type: boolean
+          description: "The trainee may answer in writing"
+        voice:
+          type: boolean
+          description: "The trainee may answer by voice"
+        voice_eval:
+          type: string
+          enum: ["OK/NG", Marks]
+        evidence:
+          type: string
+          enum: [None, Optional, Required]
+          description: "Photo evidence with the answer"
+        mandatory:
+          type: boolean
+          description: "Must be answered; its sub-topic must be taught before the test opens"
         options:
           type: array
           items:
@@ -8086,6 +8274,13 @@ components:
           type: string
         marks:
           type: number
+        key_point:
+          type: [string, "null"]
+          description: "What to watch for"
+        check:
+          type: [string, "null"]
+          description: "How the evaluator checks it"
+      additionalProperties: true
     PaperContent:
       type: object
       required: [questions, overall_pass]
@@ -8259,10 +8454,14 @@ components:
           format: date-time
     PaperOverviewRow:
       type: object
-      required: [training_id, paper_key, status]
+      required: [paper_key, status]
       properties:
         training_id:
-          type: string
+          type: [string, "null"]
+          format: uuid
+          description: "Null for an assessment paper (see assessment_id)"
+        assessment_id:
+          type: [string, "null"]
           format: uuid
         paper_id:
           type: [string, "null"]
@@ -8806,13 +9005,17 @@ components:
           type: boolean
         paper:
           type: [object, "null"]
-          description: "Paper version pinned when the first test opened"
+          description: "Paper version pinned when the first test opened. Open attempts and their answers come from listAttempts / getAttempt of the open session"
           properties:
             paper_id:
               type: string
               format: uuid
             version:
               type: integer
+            version_id:
+              type: [string, "null"]
+              format: uuid
+              description: "The pinned paper_version"
         from_batch_id:
           type: [string, "null"]
           format: uuid
@@ -9324,7 +9527,8 @@ components:
           type: [string, "null"]
           format: date-time
         paper:
-          type: object
+          type: [object, "null"]
+          description: "Null for a training judged without a paper (typed marks, no evaluation)"
           required: [paper_id, version]
           properties:
             paper_id:
@@ -9587,6 +9791,43 @@ components:
           type: [number, "null"]
           minimum: 0
           description: "null removes the evaluator's marks (back to the app's marks)"
+    SignInCodesRequest:
+      type: object
+      properties:
+        employee_ids:
+          type: array
+          maxItems: 500
+          description: "Only these people (a tablet that lost its sign-in); all people of the session when left out"
+          items:
+            type: string
+            format: uuid
+    SignInCode:
+      type: object
+      required: [employee_id, emp_no, name, code, expires_at]
+      properties:
+        employee_id:
+          type: string
+          format: uuid
+        emp_no:
+          type: string
+        name:
+          type: string
+        code:
+          type: string
+          pattern: "^[0-9]{6}$"
+        expires_at:
+          type: string
+          format: date-time
+    SignInCodes:
+      type: object
+      required: [data, server_time]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/SignInCode" }
+        server_time:
+          type: string
+          format: date-time
     JoinCode:
       type: object
       required: [join_url, qr_token, expires_at]
@@ -9773,11 +10014,12 @@ components:
                   format: uuid
     WorkflowInput:
       type: object
-      required: [shop_id, name, use, steps]
+      required: [name, use, steps]
       properties:
         shop_id:
-          type: string
+          type: [string, "null"]
           format: uuid
+          description: "Null or left out = a plant-wide workflow"
         name:
           type: string
           maxLength: 120
@@ -9822,8 +10064,9 @@ components:
         workflow_key:
           type: string
         shop_id:
-          type: string
+          type: [string, "null"]
           format: uuid
+          description: "Null = plant-wide"
         name:
           type: string
         use:
@@ -10318,7 +10561,12 @@ components:
           format: uuid
         kind:
           type: string
-          enum: [line, role]
+          enum: [line, role, offline]
+          description: "offline rows come only with include_offline=true"
+        group_code:
+          type: [string, "null"]
+        staff_no:
+          type: [string, "null"]
         code:
           type: string
         employee_id:

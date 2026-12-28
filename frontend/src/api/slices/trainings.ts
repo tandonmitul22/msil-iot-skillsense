@@ -1,10 +1,9 @@
 /* Trainings slice: training documents (live + draft), per-shop list sections (main heads), dismissed suggestions.
    Store id of a training is "<shop code>:<training code>" (screens build it); trainingKeys holds the uuid.
-   shortcut: the result workflow on the wire (ResultFlow.steps) has no retest steps, fail rule or "when" conditions;
-   those prototype fields do not survive a reload until the spec grows them (see the W2-6 report). */
+   The result workflow carries its retest steps, fail rule and step conditions (when / low) since W2-8. */
 
 import type { Format } from "@/data/org";
-import type { Criterion, EvalMethod, FlowStep, MainHead, PaperType, ResultFlow, Rules, Source, SubTopic, Training, TrainingTemplates } from "@/store/trainings";
+import type { Criterion, EvalMethod, FailRule, FlowStep, MainHead, PaperType, ResultFlow, Rules, Source, StepWhen, SubTopic, Training, TrainingTemplates } from "@/store/trainings";
 import type { Versioned } from "@/store/versioned";
 import { plantId } from "../auth";
 import { readAll, rememberEtag } from "../client";
@@ -50,8 +49,19 @@ const toRules = (r: S.TrainingRules): Rules => ({
   retrigger: open(r.retrigger),
 });
 
+const WHEN_IN: Record<NonNullable<S.StepDef["when"]>, StepWhen> = { always: "always", any_fail: "anyFail", all_pass: "allPass", low: "low" };
+const WHEN_OUT: Record<StepWhen, NonNullable<S.StepDef["when"]>> = { always: "always", anyFail: "any_fail", allPass: "all_pass", low: "low" };
+const toFail = (f: S.FailRule): FailRule => ({
+  retrain: f.retrain ?? "failed",
+  retest: f.retest ?? "failed",
+  tries: f.tries ?? 2,
+  after: f.after ?? "decide",
+  decideRole: f.decide_role_code ?? undefined,
+});
 const toStep = (s: S.StepDef, i: number): FlowStep => ({
   id: `st-${i}`,
+  when: s.when ? WHEN_IN[s.when] : undefined,
+  low: s.low ?? undefined,
   roleId: s.role_code,
   people: s.people,
   sign: s.sign,
@@ -65,7 +75,8 @@ export const toFlow = (f: S.ResultFlow): ResultFlow => ({
   conductPeople: f.conduct_people,
   normal: (f.steps ?? []).map(toStep),
   secondTest: !!f.second_test,
-  retest: [],
+  retest: (f.retest ?? []).map(toStep),
+  onFail: f.on_fail ? toFail(f.on_fail) : undefined,
   due: f.due ? { days: f.due.days, then: f.due.then, to: f.due.to_role_code } : undefined,
 });
 
@@ -174,11 +185,17 @@ const stepBody = (s: FlowStep): S.StepDef => ({
   n: s.n,
   due: s.due ? { days: s.due.days, then: s.due.then, to_role_code: s.due.to } : null,
   with_roles: s.with?.map((w) => ({ role_code: w.roleId, people: w.people })),
+  when: s.when ? WHEN_OUT[s.when] : null,
+  low: s.low ?? null,
 });
 export const flowBody = (f: ResultFlow): S.ResultFlow => ({
   conduct_role_code: f.conductRole || undefined,
   conduct_people: f.conductPeople,
   steps: f.normal.map(stepBody),
+  retest: f.retest.map(stepBody),
+  on_fail: f.onFail
+    ? { retrain: f.onFail.retrain, retest: f.onFail.retest, tries: f.onFail.tries, after: f.onFail.after, decide_role_code: f.onFail.decideRole ?? null }
+    : null,
   second_test: f.secondTest,
   due: f.due ? { days: f.due.days, then: f.due.then, to_role_code: f.due.to } : null,
 });

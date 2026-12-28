@@ -43,11 +43,10 @@ export function Login({ qrToken }: { qrToken?: string }) {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (who === "staff") return void go(() => signIn(login.trim(), password));
-    if (!plant) return setError("This tablet does not know its plant yet. Ask the trainer to sign in on it once.");
+    // No plant on the tablet: the server signs in to the install's plant (one plant per install).
     void go(() => signInEmployee(plant, empNo.trim(), qrToken ? { qr_token: qrToken } : { otp: otp.trim() }));
   };
   const sendCode = () => {
-    if (!plant) return setError("This tablet does not know its plant yet. Ask the trainer to sign in on it once.");
     void go(async () => { await requestOtp(plant, empNo.trim()); setSent(true); });
   };
   const ready = who === "staff" ? !!login.trim() && password.length >= 8 : !!empNo.trim() && (!!qrToken || /^\d{6}$/.test(otp.trim()));

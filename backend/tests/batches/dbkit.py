@@ -1,21 +1,16 @@
 """Test database for the W2-5 integration tests (batches, exam) and a small seed.
 
-DATABASE_URL (CI postgres service) is used when set; otherwise an embedded PostgreSQL from `pgserver` when it is
-installed (local runs). Neither: the tests are skipped. The schema is made by Alembic (db/migrations). Revisions
-of the fixed wave 2 chain that are not merged yet (0004_content, 0005_papers) get an empty stand-in in a temp copy,
-so 0006_exam can be applied before the whole wave lands. Each test runs in a transaction that is rolled back.
+The database is the shared one of tests/pg.py (alembic upgrade head once per run). Each test runs in a transaction
+that is rolled back.
 """
 
 from __future__ import annotations
 
 import json
-import os
-import shutil
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import jwt
@@ -24,69 +19,14 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from app.auth.deps import CurrentUser
+from tests import pg
 
-DB_DIR = Path(__file__).resolve().parents[3] / "db"
-CHAIN = [("0004_content", "0003_stations"), ("0005_papers", "0004_content")]
-STUB = '''"""Stand-in for {rev} (test only)."""
-revision = "{rev}"
-down_revision = "{down}"
-branch_labels = None
-depends_on = None
-
-
-def upgrade() -> None:
-    pass
-
-
-def downgrade() -> None:
-    pass
-'''
 TEST_SECRET = "test-only-secret-not-for-production-0123456789"  # noqa: S105 - test signing key
-
-
-def _url(tmp: Path) -> str | None:
-    url = os.environ.get("DATABASE_URL")
-    if url:
-        return url
-    try:
-        import pgserver  # type: ignore[import-not-found,import-untyped,unused-ignore]
-    except ImportError:
-        return None
-    srv = pgserver.get_server(  # type: ignore[attr-defined,unused-ignore]
-        tmp / "pg", cleanup_mode="stop"
-    )
-    return str(srv.get_uri()).replace("postgresql://", "postgresql+psycopg://", 1)
-
-
-def _migrate(url: str, tmp: Path) -> None:
-    from alembic import command
-    from alembic.config import Config
-
-    mig = tmp / "migrations"
-    shutil.copytree(DB_DIR / "migrations", mig, ignore=shutil.ignore_patterns("__pycache__"))
-    have = {p.stem for p in (mig / "versions").glob("*.py")}
-    for rev, down in CHAIN:
-        if rev not in have:
-            (mig / "versions" / f"{rev}.py").write_text(STUB.format(rev=rev, down=down), encoding="utf-8")
-    cfg = Config()
-    cfg.set_main_option("script_location", str(mig))
-    os.environ["DATABASE_URL"] = url
-    command.upgrade(cfg, "head")
 
 
 @pytest.fixture(scope="session")
 def engine(tmp_path_factory: pytest.TempPathFactory) -> Iterator[sa.Engine]:
-    tmp = tmp_path_factory.mktemp("w25db")
-    had_url = os.environ.get("DATABASE_URL")
-    url = _url(tmp)
-    if url is None:
-        pytest.skip("needs DATABASE_URL or pgserver")
-    _migrate(url, tmp)
-    eng = sa.create_engine(url)
-    yield eng
-    eng.dispose()
-    if had_url is None:
-        os.environ.pop("DATABASE_URL", None)
+    yield pg.database("main", tmp_path_factory)
 
 
 @pytest.fixture()

@@ -39,6 +39,8 @@ DEFAULT_ROLES = frozenset({"central", "pctl"})
 class JobOutcome:
     summary: str
     pending: int | None = None
+    mode: str | None = None  # HR sync: full | delta
+    watermark: datetime | None = None  # HR sync: max updated_at seen; the next delta starts here (minus overlap)
 
 
 JobRunner = Callable[[Session, uuid.UUID, uuid.UUID | None], JobOutcome]
@@ -78,6 +80,7 @@ def run_job(
     *,
     shop_id: uuid.UUID | None = None,
     started_by: uuid.UUID | None = None,
+    runner: JobRunner | None = None,
 ) -> JobRun:
     """Record a job_run and run the job now, in this transaction. 409 when the job is already running.
 
@@ -101,8 +104,9 @@ def run_job(
         raise ProblemError(409, "conflict", f"{name} is already running") from exc
     try:
         with session.begin_nested():
-            outcome = spec.runner(session, plant_id, shop_id)
+            outcome = (runner or spec.runner)(session, plant_id, shop_id)
         run.status, run.summary, run.pending = "done", outcome.summary, outcome.pending
+        run.mode, run.watermark = outcome.mode, outcome.watermark
     except ProblemError:
         raise
     except Exception as exc:  # any runner error is recorded on the run, not raised to the caller

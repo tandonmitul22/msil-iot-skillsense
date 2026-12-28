@@ -35,3 +35,15 @@ tests run without that folder. The column-by-column mapping is in `db/seed/seed-
 - The template pass mark `1` is left unset: `criterion_type = 'None'` on the classroom and L4 trainings.
 - Applicable workforce `Operators` = categories RA and FTE; `Supervisors & above` = SUP.
 - Shop Safety Incharge and Shop Quality Incharge columns of the role master are not stored.
+
+## HR sample (W2-8)
+
+`hr-sample.csv` holds 200 fake, masked employees of plant `PA` (`HR-0001`..`HR-0200`, `Test Person 001`..,
+`mobile_last4` only; no real personal data) in the HR feed columns of `docs/hr-feed.md`. It is not a seed step: the
+HR sync job reads it as its source in dev, after step 1, with no HR database:
+
+```
+SKILLSENSE_HR_SOURCE=csv python -m app.jobs.hr_sync --mode full --plant PA     # from backend/
+```
+
+Outside `SKILLSENSE_ENVIRONMENT=dev` the job refuses this source. Expected first run and the row mix: `docs/hr-feed.md` section 4.

@@ -319,3 +319,9 @@ def list_waiting(
     limit: Limit = 50,
 ) -> dict[str, Any]:
     return service.page_list(service.waiting_lists(session, user, plant_id, shop_id, training_id), cursor, limit)
+
+
+@router.get("/plants/{plant_id}/employees/{employee_id}/standing", response_model=sch.Standing, tags=["People"])
+def get_employee_standing(plant_id: uuid.UUID, employee_id: uuid.UUID, session: DB, user: User) -> dict[str, Any]:
+    """getEmployeeStanding (tag People; results, pathways and refreshers live here, W2-8)."""
+    return service.standing(session, user, plant_id, employee_id)

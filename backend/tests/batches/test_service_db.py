@@ -107,6 +107,16 @@ def test_mp09_wf15_result_workflow_waits_for_signers(db: Session) -> None:
     out = service.approve_results(db, w.staff("mgr"), w.plant, bid, "fine")
     assert out["status"] == "done"
     assert any("Told hr" in h["what"] for h in out["history"])
+    # W2-8: the informed role gets a notice, not only a history line.
+    told = (
+        db.execute(
+            sa.text("SELECT n.title FROM notice n JOIN notice_recipient r ON r.notice_id = n.id WHERE r.user_id = :u"),
+            {"u": w.users["hr"]},
+        )
+        .scalars()
+        .all()
+    )
+    assert told == ["Fixing: results are final"]
 
 
 def test_wf15_deadline_job_approves_as_system(db: Session) -> None:
@@ -258,3 +268,29 @@ def test_score_import_checks_then_applies(db: Session) -> None:
     assert out["applied"] == 2 and not out["errors"]
     m = {x["employee_id"]: x["manual_pct"] for x in out["batch"]["members"]}
     assert m == {str(w.people["asha"]): 75.0, str(w.people["bhanu"]): -1}
+
+
+def test_standing_after_results_w28(db: Session) -> None:
+    """getEmployeeStanding: passed / failed / pending / in_batch per training, and the trainee reads only their own."""
+    w = seed(db)
+    bid = _pid(new_batch(db, w, ("asha", "bhanu", "chetan")))
+    before = service.standing(db, w.staff("ct"), w.plant, w.people["asha"])
+    assert before["trainings"] == []  # no live pathway and no result yet: nothing to show
+    service.set_delivered(db, w.staff("ct"), w.plant, bid, list(w.subs))
+    service.change_status(db, w.staff("ct"), w.plant, bid, "scoring", None)
+    _type_all(db, w, bid, {"asha": 100, "bhanu": 40, "chetan": -1})
+    assert service.send_results(db, w.staff("ct"), w.plant, bid)["status"] == "done"
+
+    def state(name: str) -> str | None:
+        rows = service.standing(db, w.staff("ct"), w.plant, w.people[name])["trainings"]
+        return next((r["state"] for r in rows if r["training_id"] == str(w.training)), None)
+
+    assert (state("asha"), state("bhanu"), state("divya")) == ("passed", "failed", None)
+    own = service.standing(db, w.trainee("asha"), w.plant, w.people["asha"])
+    assert own["trainings"][0]["last_result_id"] is not None
+    with pytest.raises(ProblemError) as err:
+        service.standing(db, w.trainee("asha"), w.plant, w.people["bhanu"])
+    assert err.value.status == 403
+    with pytest.raises(ProblemError) as err:
+        service.standing(db, w.staff("ct"), w.plant, uuid.uuid4())
+    assert err.value.status == 404

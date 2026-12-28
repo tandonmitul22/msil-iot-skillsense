@@ -84,6 +84,35 @@ python -m venv .venv
   `uv pip compile tests/api/requirements.in --universal --generate-hashes --python-version 3.12 -o tests/api/requirements.txt`.
 - Lint: `ruff check tests/api && ruff format --check tests/api` (settings in `tests/api/ruff.toml`, same as backend).
 
+OpenAPI lint, the pinned Redocly CLI that CI runs (Node 22.13+; about 12 MB, no other packages):
+
+```
+cd .github/tools/redocly && npm ci --ignore-scripts && cd ../../..
+.github/tools/redocly/node_modules/.bin/redocly lint docs/api/openapi.yaml --config .github/redocly.yaml
+python docs/api/check_openapi.py                  # offline twin, standard library only
+```
+
+Live checks against a local backend, as CI's `api-contract` job runs them (a migrated database in `DATABASE_URL`,
+any test-only `JWT_SECRET`):
+
+```
+cd db && alembic upgrade head && cd ..
+cd backend && uvicorn app.main:app --port 8000      # in a second terminal
+API_BASE_URL=http://127.0.0.1:8000 .venv/Scripts/python -m pytest tests/api
+```
+
+## backend (pytest, in `backend/tests/`)
+
+CI runs every test folder in its own pytest process with its own fresh PostgreSQL database (the folders set up their
+database in different ways). Locally, with a PostgreSQL 16 server whose user may create databases:
+
+```
+DATABASE_URL=postgresql+psycopg://<user>:<password>@127.0.0.1:5432/<db> bash .github/scripts/backend-pytest.sh
+```
+
+One folder only: `cd backend && DATABASE_URL=<url> SKILLSENSE_TEST_DATABASE_URL=<url> python -m pytest tests/<folder>`
+(an empty database; `tests/stations` and `tests/masters` need `alembic upgrade head` on it first).
+
 ## load (k6 v2.4.0)
 
 Prepare: deploy the `load` seed (200 trainees `LOAD-0001`..`LOAD-0200` in one batch), open the exam session from the

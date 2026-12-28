@@ -1,0 +1,4 @@
+# Redocly CLI config for CI (ci.yml job api-contract, @redocly/cli pinned in .github/tools/redocly).
+# Errors fail the job; warnings are only reported. The offline twin is docs/api/check_openapi.py.
+extends:
+  - recommended

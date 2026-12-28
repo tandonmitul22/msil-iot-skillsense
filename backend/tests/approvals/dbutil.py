@@ -1,14 +1,11 @@
 """Database and API fixtures for the W2-3 module tests (PostgreSQL 16).
 
-Uses SKILLSENSE_TEST_DATABASE_URL when set (a throwaway database: the schema is loaded into it), otherwise an
-embedded `pgserver` in a pytest temp folder; the DB tests skip when neither is available. db/schema.sql (0001)
-plus 0004_content is loaded once; every test runs in a transaction that is rolled back.
+The database is the shared one of tests/pg.py (alembic upgrade head once per run); every test runs in a
+transaction that is rolled back.
 """
 
 from __future__ import annotations
 
-import importlib.util
-import os
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -16,60 +13,20 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
 from app.auth.deps import CurrentUser, get_current_user
 from app.core.db import get_session
+from tests import pg
 
 ROOT = Path(__file__).resolve().parents[3]
 _STATE: dict[str, Any] = {}
 
 
-def _url(tmp: Path) -> str:
-    url = os.environ.get("SKILLSENSE_TEST_DATABASE_URL")
-    if url:
-        return url
-    try:
-        import pgserver  # type: ignore[import-not-found]
-    except ImportError:
-        pytest.skip("no PostgreSQL: set SKILLSENSE_TEST_DATABASE_URL or install pgserver")
-    srv = pgserver.get_server(str(tmp), cleanup_mode="delete")
-    _STATE["server"] = srv
-    srv.psql("CREATE DATABASE w23test;")
-    uri: str = srv.get_uri("w23test")
-    return uri.replace("postgresql://", "postgresql+psycopg://", 1)
-
-
-def _run_0004(eng: Engine) -> None:
-    path = ROOT / "db" / "migrations" / "versions" / "0004_content.py"
-    spec = importlib.util.spec_from_file_location("m0004", path)
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    with eng.begin() as conn:
-        ctx = MigrationContext.configure(conn)
-        with Operations.context(ctx):
-            mod.upgrade()
-
-
 def engine_for(tmp_factory: pytest.TempPathFactory) -> Engine:
-    if "engine" in _STATE:
-        return _STATE["engine"]  # type: ignore[no-any-return]
-    eng = create_engine(_url(tmp_factory.mktemp("pg")))
-    raw = eng.raw_connection()
-    try:
-        cur = raw.cursor()
-        cur.execute((ROOT / "db" / "schema.sql").read_text(encoding="utf-8"))
-        raw.commit()
-    finally:
-        raw.close()
-    _run_0004(eng)
-    _STATE["engine"] = eng
-    return eng
+    return pg.database("main", tmp_factory)
 
 
 @pytest.fixture(scope="session")

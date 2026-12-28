@@ -5,6 +5,8 @@ injected from a Kubernetes Secret (ADR-9).
 """
 
 from functools import lru_cache
+from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -40,11 +42,20 @@ class Settings(BaseSettings):
     otp_max_attempts: int = 3
     otp_max_requests: int = 3  # new codes per employee per login_window_s
     otp_delivery: str = Field(default="none", description="none | log (log is refused outside dev)")
+    # The refresh token rides in an httpOnly, SameSite=Strict cookie on /api/v1/auth. Secure is on: the ingress
+    # serves HTTPS. Only a plain-http dev server may turn it off (SKILLSENSE_REFRESH_COOKIE_SECURE=false).
+    refresh_cookie_secure: bool = True
+    # One plant per install: tablets sign in without sending a plant. Unset = the only plant in the database.
+    install_plant_code: str | None = None
 
-    # HR sync (app/jobs/hr_sync.py). URL is an SQLAlchemy URL to the HR database (secret: has credentials).
+    # HR sync (app/jobs/hr_sync.py, docs/hr-feed.md). URL is an SQLAlchemy URL to the HR database (secret).
+    hr_source: Literal["db", "csv"] = "db"  # csv = the fake dev sample at hr_sample_path (dev only)
     hr_source_url: SecretStr | None = Field(default=None, validation_alias="HR_SOURCE_URL")
     hr_source_view: str = "skillsense_employees"
+    hr_sample_path: str = str(Path(__file__).resolve().parents[3] / "db" / "seed" / "hr-sample.csv")
+    hr_column_map: dict[str, str] = {}  # logical column -> HR column, e.g. {"emp_no": "PERNR"}; unset = same name
     hr_shop_map: dict[str, str] = {"AS3": "PA-AS1"}  # HR department code -> shop code
+    hr_overlap_min: int = Field(default=60, ge=0)  # a delta re-reads this many minutes before the last watermark
 
     upload_dir: str = "/data/uploads"  # mounted volume (ADR-7)
     photo_max_bytes: int = 2 * 1024 * 1024

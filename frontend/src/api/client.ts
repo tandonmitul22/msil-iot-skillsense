@@ -6,7 +6,7 @@
 
 import { API_BASE, API_ROOT } from "./mode";
 import type { Page, Problem } from "./schema";
-import { accessStale, accessToken, clearTokens, refreshTokenValue, saveTokens } from "./tokens";
+import { accessStale, accessToken, clearTokens, hasSession, saveTokens } from "./tokens";
 
 export type CallOptions = {
   signal?: AbortSignal;
@@ -88,14 +88,14 @@ let refreshing: Promise<boolean> | null = null;
 /** Swaps the refresh token for a new pair. Concurrent callers share one request. */
 export function refreshSession(): Promise<boolean> {
   if (refreshing) return refreshing;
-  const rt = refreshTokenValue();
-  if (!rt) return Promise.resolve(false);
+  if (!hasSession()) return Promise.resolve(false);
   refreshing = (async () => {
     try {
+      // The refresh token is the httpOnly cookie ss_refresh: the browser sends it, the page never sees it.
       const res = await fetch(`${API_BASE}/auth/refresh`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json, application/problem+json" },
-        body: JSON.stringify({ refresh_token: rt }),
+        credentials: "same-origin",
+        headers: { Accept: "application/json, application/problem+json" },
       });
       if (!res.ok) {
         if (res.status === 401) clearTokens(); // revoked or expired; a 429 or 5xx keeps the token for a later try
@@ -178,7 +178,7 @@ export async function call<T>(method: string, path: string, spec: CallSpec = {})
 
   let res: Response;
   try {
-    if (auth && accessStale() && refreshTokenValue()) await refreshSession();
+    if (auth && accessStale() && hasSession()) await refreshSession();
     res = await send();
     if (auth && res.status === 401 && (await refreshSession())) res = await send();
   } catch (e) {

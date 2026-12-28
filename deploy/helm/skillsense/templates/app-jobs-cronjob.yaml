@@ -1,0 +1,54 @@
+{{- $fullname := include "skillsense.fullname" . }}
+{{- if .Values.examSweep.enabled }}
+# Exam deadline sweeper (python -m app.jobs.exam_sweep): submits attempts whose server
+# deadline (plus grace) has passed. Kubernetes cron runs at most once a minute; the 15 s
+# cadence is the job's own loop, which ticks every 15 s and exits before the next minute.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $fullname }}-exam-sweep
+  labels:
+    {{- include "skillsense.componentLabels" (dict "root" . "component" "exam-sweep") | nindent 4 }}
+spec:
+  schedule: {{ .Values.examSweep.schedule | quote }}
+  suspend: {{ .Values.examSweep.suspend }}
+  # A run still going at the next minute makes that minute's run wait out, never overlap.
+  concurrencyPolicy: Forbid
+  # A run that cannot start within 30 s is dropped; the next minute's run covers it.
+  startingDeadlineSeconds: 30
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ .Values.examSweep.activeDeadlineSeconds }}
+      template:
+        {{- include "skillsense.backendJobPod" (dict "root" . "component" "exam-sweep" "command" .Values.examSweep.command "resources" .Values.examSweep.resources) | nindent 8 }}
+{{- end }}
+{{- if .Values.resultDeadlines.enabled }}
+---
+# Result deadlines (python -m app.jobs.result_deadlines): escalates result-approval steps
+# and batch deadlines that are past due.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $fullname }}-result-deadlines
+  labels:
+    {{- include "skillsense.componentLabels" (dict "root" . "component" "result-deadlines") | nindent 4 }}
+spec:
+  schedule: {{ .Values.resultDeadlines.schedule | quote }}
+  {{- with .Values.resultDeadlines.timeZone }}
+  timeZone: {{ . | quote }}
+  {{- end }}
+  suspend: {{ .Values.resultDeadlines.suspend }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: {{ .Values.resultDeadlines.activeDeadlineSeconds }}
+      template:
+        {{- include "skillsense.backendJobPod" (dict "root" . "component" "result-deadlines" "command" .Values.resultDeadlines.command "resources" .Values.resultDeadlines.resources) | nindent 8 }}
+{{- end }}

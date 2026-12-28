@@ -1,0 +1,9 @@
+{
+  "name": "skillsense-ci-redocly",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Pinned OpenAPI linter for CI (ci.yml job api-contract). Lock: npm install --package-lock-only --ignore-scripts",
+  "devDependencies": {
+    "@redocly/cli": "2.99.0"
+  }
+}

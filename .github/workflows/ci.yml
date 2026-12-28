@@ -16,6 +16,9 @@ env:
   NODE_VERSION: "22"
   PYTHON_VERSION: "3.12"
   HELM_VERSION: "v3.22.2"
+  # Same PostgreSQL image the chart ships (deploy/helm/skillsense/values.yaml postgres.image).
+  # Service containers cannot read env, so the jobs below repeat it: keep them in step.
+  PG_IMAGE: "postgres:16.16-trixie"
 
 jobs:
   frontend:
@@ -42,12 +45,12 @@ jobs:
           retention-days: 7
 
   backend:
-    name: Backend ruff + mypy + pytest
+    name: Backend ruff + mypy + pytest (PostgreSQL)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:16.16-trixie
         env:
           POSTGRES_USER: skillsense
           POSTGRES_PASSWORD: ci_only_not_secret # gitleaks:allow (throwaway CI service container)
@@ -75,7 +78,21 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: mypy
-      - run: pytest
+      - name: alembic upgrade head (the whole migration chain)
+        working-directory: db
+        run: alembic upgrade head
+      - name: pytest, every test folder, each with a fresh database
+        working-directory: .
+        run: bash .github/scripts/backend-pytest.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: backend-pytest
+          path: |
+            out/junit/
+            out/pytest-logs/
+          retention-days: 7
+          if-no-files-found: ignore
 
   migrations:
     name: Alembic upgrade / downgrade / upgrade
@@ -83,7 +100,7 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:16.16-trixie
         env:
           POSTGRES_USER: skillsense
           POSTGRES_PASSWORD: ci_only_not_secret # gitleaks:allow (throwaway CI service container)
@@ -111,6 +128,80 @@ jobs:
       - name: Offline SQL renders
         run: alembic upgrade head --sql > /dev/null
 
+  api-contract:
+    name: OpenAPI lint + API contract tests (live backend)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16.16-trixie
+        env:
+          POSTGRES_USER: skillsense
+          POSTGRES_PASSWORD: ci_only_not_secret # gitleaks:allow (throwaway CI service container)
+          POSTGRES_DB: skillsense
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U skillsense"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://skillsense:ci_only_not_secret@localhost:5432/skillsense # gitleaks:allow
+      JWT_SECRET: ci-only-jwt-signing-key-not-used-anywhere-else-0123456789abcdef # gitleaks:allow
+      SKILLSENSE_ENVIRONMENT: ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: .github/tools/redocly/package-lock.json
+      - name: Install the pinned Redocly CLI (lock in .github/tools/redocly)
+        working-directory: .github/tools/redocly
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: redocly lint docs/api/openapi.yaml
+        run: >-
+          .github/tools/redocly/node_modules/.bin/redocly lint docs/api/openapi.yaml
+          --config .github/redocly.yaml --format github-actions
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            tests/api/requirements.txt
+      - name: Offline spec checker (standard library)
+        run: python docs/api/check_openapi.py
+      - name: Backend and test venvs (hash-locked, kept apart)
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/be"
+          "$RUNNER_TEMP/be/bin/python" -m pip install --require-hashes -r backend/requirements.txt
+          python -m venv "$RUNNER_TEMP/api"
+          "$RUNNER_TEMP/api/bin/python" -m pip install --require-hashes -r tests/api/requirements.txt
+      - name: Migrate and start the backend
+        run: |
+          set -euo pipefail
+          (cd db && "$RUNNER_TEMP/be/bin/alembic" upgrade head)
+          cd backend
+          nohup "$RUNNER_TEMP/be/bin/uvicorn" app.main:app --host 127.0.0.1 --port 8000 \
+            > "$RUNNER_TEMP/uvicorn.log" 2>&1 &
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/healthz > /dev/null 2>&1; then
+              curl -sS -o /dev/null -w 'readyz %{http_code}\n' http://127.0.0.1:8000/readyz
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::backend did not answer /healthz in 60 s"
+          cat "$RUNNER_TEMP/uvicorn.log"
+          exit 1
+      - name: pytest tests/api (static + live; signed-in checks skip without a seeded user)
+        env:
+          API_BASE_URL: http://127.0.0.1:8000
+        run: '"$RUNNER_TEMP/api/bin/python" -m pytest tests/api -p no:cacheprovider'
+      - name: Backend log
+        if: always()
+        run: cat "$RUNNER_TEMP/uvicorn.log" 2>/dev/null || true
+
   helm:
     name: Helm lint + template
     runs-on: ubuntu-24.04
@@ -129,6 +220,31 @@ jobs:
           for v in deploy/values-*.yaml; do
             echo "::group::$v"
             helm lint "$CHART" --strict -f "$v"
-            helm template skillsense "$CHART" -n skillsense -f "$v" > /dev/null
+            helm template skillsense "$CHART" -n skillsense -f "$v" > "/tmp/rendered-$(basename "$v")"
+            helm template skillsense "$CHART" -n skillsense -f "$v" --set hrSyncFull.enabled=true > /dev/null
+            echo "images:"
+            sed -n -E 's/^[[:space:]-]*image:[[:space:]]*"?([^"[:space:]]+)"?.*$/  \1/p' "/tmp/rendered-$(basename "$v")" | sort -u
             echo "::endgroup::"
           done
+      - name: The bundle's image list matches the chart
+        run: |
+          set -euo pipefail
+          imgs="$(sed -n -E 's/^[[:space:]-]*image:[[:space:]]*"?([^"[:space:]]+)"?.*$/\1/p' /tmp/rendered-values-*.yaml | sort -u)"
+          echo "$imgs"
+          grep -qxF "$PG_IMAGE" <<<"$imgs" || { echo "::error::chart does not render $PG_IMAGE; update PG_IMAGE and the CI service images"; exit 1; }
+
+  # Push to main: build the arm64 offline bundle (k3s + app + postgres images) and keep it as
+  # a workflow artifact "bundle-arm64", so the dev EC2 can be deployed without a tag:
+  #   gh run download <run id> -n bundle-arm64
+  bundle-arm64:
+    name: Offline bundle arm64 (main)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Gated on what makes an install fail on the box: the chart and the migrations.
+    needs: [helm, migrations]
+    uses: ./.github/workflows/bundle.yml
+    with:
+      arches: '["arm64"]'
+      bundles: '[{"arch": "arm64", "variant": ""}]'
+      # Report CRITICAL image findings on main builds, block them only on a release tag.
+      trivy-exit-code: "0"
+      retention-days: 14

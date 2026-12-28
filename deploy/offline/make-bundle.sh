@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # make-bundle.sh - build the Skillsense offline bundle (CI / any Linux box with internet).
 #
-# Output: <out>/skillsense-bundle-<version>-<arch>.tar.gz  and  .tar.gz.sha256
+# Output: <out>/skillsense-bundle-<version>[-<variant>]-<arch>.tar.gz  and  .tar.gz.sha256
 #
 # Bundle layout (top folder = skillsense-bundle-<version>-<arch>/):
 #   VERSION            key=value facts (version, arch, git sha, k3s, helm, created)
@@ -23,6 +23,8 @@
 #   VERSION=v0.1.0 ARCH=arm64 IMAGES_DIR=out/images-arm64 CHART_DIR=out/chart OUT_DIR=out/bundle deploy/offline/make-bundle.sh
 #   # Pull + save the images the chart references (needs docker + helm)
 #   deploy/offline/make-bundle.sh --version 0.1.0 --arch amd64 --images-from-chart --fetch-deps --no-k3s --with-microk8s
+#   # LAN bundle (release.yml): MicroK8s snaps + add-on images instead of k3s, amd64 runner, CI=true
+#   deploy/offline/make-bundle.sh --version v0.1.0 --arch amd64 --variant lan --no-k3s --with-microk8s-images --strict ...
 #
 # Exit codes: 0 ok, 1 error, 2 usage.
 set -euo pipefail
@@ -58,6 +60,7 @@ MICROK8S_CHANNEL="1.30/stable"
 OUT_DIR="${OUT_DIR:-${REPO_ROOT}/out}"
 LOCK_FILE="${SCRIPT_DIR}/deps.lock"
 STRICT=0
+VARIANT="${VARIANT:-}"
 
 log()  { printf '[make-bundle] %s\n' "$*" >&2; }
 warn() { printf '[make-bundle] WARN: %s\n' "$*" >&2; }
@@ -83,6 +86,7 @@ Usage: make-bundle.sh --version V --arch arm64|amd64 [options]
   --no-pull-missing       never pull; only warn (or fail with --strict)
   --strict                fail (not warn) when a chart image is missing from images/
   --lock FILE             deps lock to use (default deploy/offline/deps.lock)
+  --variant NAME          extra name part, e.g. lan -> skillsense-bundle-<version>-lan-<arch>
 EOF
   exit 2
 }
@@ -106,6 +110,7 @@ while [[ $# -gt 0 ]]; do
     --pull-missing) PULL_MISSING=1; shift ;;
     --no-pull-missing) PULL_MISSING=0; shift ;;
     --lock) LOCK_FILE="${2:?}"; shift 2 ;;
+    --variant) VARIANT="${2:?}"; shift 2 ;;
     -h|--help) usage ;;
     *) warn "unknown argument: $1"; usage ;;
   esac
@@ -114,12 +119,13 @@ done
 [[ -n "$VERSION" ]] || usage
 [[ "$VERSION" =~ ^[0-9A-Za-z][0-9A-Za-z._+-]*$ ]] || die "version '$VERSION' has characters not allowed in a file name"
 [[ "$ARCH" == "arm64" || "$ARCH" == "amd64" ]] || die "--arch must be arm64 or amd64"
+[[ -z "$VARIANT" || "$VARIANT" =~ ^[a-z0-9]+$ ]] || die "--variant must be lower-case letters and digits"
 if [[ -z "$DEPS_DIR" && "$FETCH_DEPS" == 0 && "${CI:-}" == "true" ]]; then FETCH_DEPS=1; fi
 [[ -n "$DEPS_DIR" || "$FETCH_DEPS" == 1 ]] || die "give --deps-dir (fetch-deps.ps1 cache) or --fetch-deps"
 [[ -f "$LOCK_FILE" ]] || die "lock file missing: $LOCK_FILE"
 for t in sha256sum tar gzip find sort; do command -v "$t" >/dev/null || die "missing tool: $t"; done
 
-NAME="skillsense-bundle-${VERSION}-${ARCH}"
+NAME="skillsense-bundle-${VERSION}${VARIANT:+-$VARIANT}-${ARCH}"
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 STAGE="${OUT_DIR}/${NAME}"
@@ -147,14 +153,30 @@ safe_name() { printf '%s' "$1" | tr '/:@' '___'; }
 
 values_files() { find "$VALUES_DIR" -maxdepth 1 -type f -name 'values-*.yaml' | sort; }
 
-# Every image: value the chart renders, across all values files.
+# Every image: value the chart renders, across all values files, one per line, sorted.
+# Returns non-zero when a render fails, so a broken chart never yields a silently short list.
 chart_image_refs() {
-  command -v helm >/dev/null || { warn "helm not found; cannot list chart images"; return 0; }
-  local f
+  if ! command -v helm >/dev/null; then
+    [[ "$STRICT" == 1 ]] && { warn "helm not found; --strict needs it to list chart images"; return 1; }
+    warn "helm not found; cannot list chart images"; return 0
+  fi
+  local f out
   while IFS= read -r f; do
-    helm template skillsense "$CHART" -n skillsense -f "$f" 2>/dev/null \
-      | sed -n -E 's/^[[:space:]-]*image:[[:space:]]*"?([^"[:space:]]+)"?.*$/\1/p'
+    out="$(helm template skillsense "$CHART" -n skillsense -f "$f")" || { warn "helm template failed with $f"; return 1; }
+    sed -n -E 's/^[[:space:]-]*image:[[:space:]]*"?([^"[:space:]]+)"?.*$/\1/p' <<<"$out"
   done < <(values_files)
+}
+chart_images_to() { chart_image_refs > "${WORK}/chart-images.raw" || die "could not list the chart's images"; sort -u "${WORK}/chart-images.raw" > "$1"; }
+
+# CPU architecture of every image in a docker-save tar (manifest.json -> config blob).
+# OCI-only archives (no manifest.json) print nothing.
+tar_image_archs() {
+  local t="$1" cfg
+  tar -tf "$t" manifest.json >/dev/null 2>&1 || return 0
+  while IFS= read -r cfg; do
+    [[ -n "$cfg" ]] || continue
+    tar -xOf "$t" "$cfg" | grep -o '"architecture":"[^"]*"' | head -n1 | cut -d'"' -f4 || true
+  done < <(tar -xOf "$t" manifest.json | grep -o '"Config":"[^"]*"' | cut -d'"' -f4)
 }
 
 # RepoTags inside a docker-save tar, or io.containerd.image.name annotations in an OCI archive.
@@ -193,7 +215,8 @@ if [[ -n "$IMAGES_DIR" ]]; then
 fi
 for ref in "${IMAGE_REFS[@]+"${IMAGE_REFS[@]}"}"; do pull_and_save "$ref"; done
 if [[ "$IMAGES_FROM_CHART" == 1 ]]; then
-  mapfile -t refs < <(chart_image_refs | sort -u)
+  chart_images_to "${WORK}/from-chart.txt"
+  mapfile -t refs < "${WORK}/from-chart.txt"
   [[ ${#refs[@]} -gt 0 ]] || die "--images-from-chart: the chart rendered no images (is helm installed?)"
   for ref in "${refs[@]}"; do pull_and_save "$ref"; done
 fi
@@ -282,7 +305,9 @@ list_have() {
   shopt -u nullglob
 }
 list_have
-mapfile -t want < <(chart_image_refs | sort -u)
+chart_images_to "${WORK}/want.txt"
+mapfile -t want < "${WORK}/want.txt"
+log "chart images: $(tr '\n' ' ' < "${WORK}/want.txt")"
 missing=0
 for r in "${want[@]+"${want[@]}"}"; do
   [[ -n "$r" ]] || continue
@@ -300,6 +325,13 @@ shopt -s nullglob
 img_tars=("${STAGE}"/images/*.tar)
 shopt -u nullglob
 [[ ${#img_tars[@]} -gt 0 ]] || die "bundle has no images; pass --images-dir, --image or --images-from-chart"
+# A wrong-arch image only fails on the box ("exec format error"), so catch it here.
+for t in "${img_tars[@]}"; do
+  archs="$(tar_image_archs "$t" | sort -u | tr '\n' ' ')"
+  if [[ -z "$archs" ]]; then warn "$(basename "$t"): could not read the image architecture"; continue; fi
+  [[ "$archs" == "${ARCH} " ]] || die "$(basename "$t") is for '${archs% }', the bundle is ${ARCH}"
+  log "image $(basename "$t"): ${ARCH}"
+done
 # --- 8. VERSION + SHA256SUMS + tar ---------------------------------------------------------------
 git_sha="$(git -C "$REPO_ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
 k3s_ver="$(grep -o -m1 -E 'k3s/releases/download/v[^/]+' "$LOCK_FILE" | sed -n '1{s#.*/##; s#%2B#+#; p}' || true)"
@@ -307,6 +339,7 @@ helm_ver="$(grep -o -m1 -E 'helm-v[0-9.]+' "$LOCK_FILE" | sed -n '1{s/^helm-//; 
 cat > "${STAGE}/VERSION" <<EOF
 version=${VERSION}
 arch=${ARCH}
+variant=${VARIANT:-default}
 git_sha=${git_sha}
 k3s=$([[ "$NO_K3S" == 1 ]] && echo none || echo "$k3s_ver")
 helm=${helm_ver}

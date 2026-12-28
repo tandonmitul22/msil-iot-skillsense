@@ -199,3 +199,33 @@ def test_gate_queue_and_pass_wf19(api: Api, db: Session) -> None:
     assert r.status_code == 201 and r.json()[0]["stage_key"] == "alloc"
     assert api.get("/gate-queue").json()["data"] == []  # nobody waits now
     assert len(api.get("/gate-passes", params={"pathway_id": p["id"]}).json()["data"]) == 1
+
+
+def test_stage_editor_fields_round_trip_w28(api: Api) -> None:
+    """W2-6 gap: every stage field the editor writes comes back after a reload (draft and live)."""
+    t1 = live_training(api, "Safety Orientation")
+    stage = {
+        "stage_key": "s1",
+        "name": "Classroom",
+        "type": "Classroom",
+        "conducted_by": "ct",
+        "training_ids": [t1],
+        "paper_by": "ct",
+        "sections": [{"id": "sec1", "name": "Safety part", "roleId": "sadmin"}],
+        "evaluators": [{"id": "ev1", "roleId": "ct", "mode": "Score"}],
+        "min_days": 2,
+        "attempts": {"max": 4},
+        "on_fail": "Escalate",
+        "escalate_to": "mgr",
+        "decisions": ["Keep", "Move"],
+        "in_order": True,
+        "retriggers": ["line-change"],
+        "on_refresher_fail": "Drop one level",
+    }
+    p = api.as_("anil").post("/pathways", json=pathway_body(api, [stage])).json()
+    got = api.get(f"/pathways/{p['id']}").json()["draft"]["journey"]["stages"][0]
+    for k, v in stage.items():
+        assert got[k] == v, (k, got[k])
+    assert api.post(f"/pathways/{p['id']}/submissions", json={}).json()["status"] == "done"
+    live = api.get(f"/pathways/{p['id']}").json()["live"]["journey"]["stages"][0]
+    assert {k: live[k] for k in stage} == stage

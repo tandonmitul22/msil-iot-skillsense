@@ -11,7 +11,7 @@ import { KeyMap, realId, shopKeys } from "../idmap";
 import { followId, sendWrite } from "../remote";
 import type * as S from "../schema";
 
-const workflowKeys = new KeyMap("workflow");
+export const workflowKeys = new KeyMap("workflow");
 const uuidOf = (id: string) => workflowKeys.toApi(realId(id));
 type WireUse = S.Workflow["use"];
 const toUse = (u: WireUse): FlowUse => (u === "pathway_delete" ? "pathwayDelete" : u);

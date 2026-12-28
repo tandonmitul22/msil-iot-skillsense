@@ -35,7 +35,9 @@ from app.modules.people.models import (
 SHIFTS = ("A", "B", "C")
 EMP_NO_RE = re.compile(r"^[A-Za-z0-9-]{3,20}$")
 IMPORT_COLUMNS = ("Employee ID", "Name", "Category", "Shift")
-IMPORT_ALIASES = {"emp id": "Employee ID", "employee name": "Name"}
+# The web client sends the parsed rows back with EmployeeInput names (W2-6); its extra columns are ignored.
+IMPORT_ALIASES = {"emp id": "Employee ID", "employee name": "Name", "emp_no": "Employee ID"}
+IMPORT_IGNORED = frozenset({"intake_batch_id", "source"})
 
 
 def _now() -> datetime:
@@ -69,23 +71,29 @@ _submitter: EmployeeSubmitter | None = None
 
 
 def set_employee_submitter(fn: EmployeeSubmitter | None) -> None:
-    """Approvals module: register the 'employee' request maker (None removes it)."""
-    global _submitter  # one process-wide hook, set at import time
+    """Swap the 'employee' request maker (tests use a fake). None restores the default: the approvals engine
+    (people.approvals_port.engine_submit)."""
+    global _submitter  # one process-wide hook
     _submitter = fn
 
 
 def _ask_to_add(
     session: Session, plant_id: uuid.UUID, shop_id: uuid.UUID, by: uuid.UUID, emps: Sequence[Employee]
 ) -> uuid.UUID | None:
-    if not emps or _submitter is None:
+    if not emps:
         return None
+    submit = _submitter
+    if submit is None:
+        from app.modules.people.approvals_port import engine_submit  # late import: it imports this module
+
+        submit = engine_submit
     sub = EmployeeSubmission(
         plant_id,
         shop_id,
         by,
         tuple(NewEmployee(e.id, e.emp_no, e.name, e.category_id, e.shift) for e in emps),
     )
-    request_id = _submitter(session, sub)
+    request_id = submit(session, sub)
     if request_id is not None:
         for e in emps:
             e.pending_request_id = request_id
@@ -106,6 +114,17 @@ def employee_request_dropped(session: Session, plant_id: uuid.UUID, employee_ids
     for e in _by_ids(session, plant_id, employee_ids):
         if e.pending_request_id is not None:
             e.deleted_at = now
+    session.flush()
+
+
+def _log(
+    session: Session, plant_id: uuid.UUID, shop_id: uuid.UUID, by: uuid.UUID | None, verb: str, what: str, link: str
+) -> None:
+    """An activity row (Inbox module) for people added, removed or imported."""
+    from app.modules.inbox import service as inbox  # late import: inbox reads people through approvals.org
+
+    who = session.scalar(select(AppUser.name).where(AppUser.id == by)) if by is not None else None
+    inbox.log_activity(session, plant_id, shop_id, who or "Skillsense", verb, what, link, by)
     session.flush()
 
 
@@ -339,6 +358,7 @@ def create_employee(
     session.add(e)
     session.flush()
     _ask_to_add(session, plant_id, shop_id, by, [e])
+    _log(session, plant_id, shop_id, by, "added", f"{e.name} ({e.emp_no})", f"/people/{e.id}")
     return e
 
 
@@ -368,6 +388,12 @@ def remove_employees(session: Session, emps: Sequence[Employee], by: uuid.UUID) 
     for e in emps:
         e.deleted_at, e.deleted_by = now, by
     session.flush()
+    by_shop: dict[uuid.UUID, list[Employee]] = {}
+    for e in emps:
+        by_shop.setdefault(e.shop_id, []).append(e)
+    for shop_id, group in by_shop.items():
+        names = ", ".join(f"{e.name} ({e.emp_no})" for e in group)
+        _log(session, group[0].plant_id, shop_id, by, "removed", names, "/people")
 
 
 def move_employees(
@@ -586,7 +612,7 @@ def check_import(
     index: dict[str, int] = {}
     known = {_norm(c): c for c in IMPORT_COLUMNS}
     for i, cell in enumerate(rows[h]):
-        if not cell.strip():
+        if not cell.strip() or _norm(cell) in IMPORT_IGNORED:
             continue
         name = known.get(_norm(cell)) or IMPORT_ALIASES.get(_norm(cell))
         if name is None:
@@ -688,6 +714,15 @@ def import_employees(
         added.append(e)
     session.flush()
     request_id = _ask_to_add(session, plant_id, shop_id, by, added)
+    _log(
+        session,
+        plant_id,
+        shop_id,
+        by,
+        "imported",
+        f"{len(added)} new and {replaced} updated people from a file",
+        "/people",
+    )
     change = {
         "status": "pending" if request_id else "done",
         "approval_request_id": request_id,

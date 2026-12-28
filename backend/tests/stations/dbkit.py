@@ -1,13 +1,12 @@
 """Database fixtures for the W2-2 API tests (masters and stations).
 
-Needs a migrated PostgreSQL 16 database in SKILLSENSE_TEST_DATABASE_URL (alembic upgrade head). The tests
-are skipped without it. Once per run the real seed scripts load the masters, the 6 templates and the demo
-state (idempotent); every test then runs in a transaction that is rolled back, so tests leave no rows.
+Uses its own database `seeded` on the shared test server of tests/pg.py (alembic upgrade head). Once per run the
+real seed scripts load the masters, the 6 templates and the demo state (idempotent); every test then runs in a
+transaction that is rolled back, so tests leave no rows.
 """
 
 from __future__ import annotations
 
-import os
 import sys
 import time
 import uuid
@@ -25,21 +24,13 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.db import get_session
 from app.core.errors import install_error_handlers
+from tests import pg
 
 SECRET = "test-secret-not-used-anywhere-else-0123456789"  # noqa: S105 - test-only signing key
 REPO = Path(__file__).resolve().parents[3]
 
 
-def _url() -> str | None:
-    return os.environ.get("SKILLSENSE_TEST_DATABASE_URL")
-
-
-@pytest.fixture(scope="session")
-def engine() -> Iterator[sa.Engine]:
-    url = _url()
-    if not url:
-        pytest.skip("SKILLSENSE_TEST_DATABASE_URL is not set")
-    eng = sa.create_engine(url)
+def _seed(eng: sa.Engine) -> None:
     if str(REPO) not in sys.path:
         sys.path.insert(0, str(REPO))
     from db.seed._common import session_scope  # type: ignore[import-not-found]
@@ -51,8 +42,11 @@ def engine() -> Iterator[sa.Engine]:
         seed_masters(s)
         load_templates(s)
         seed_demo(s)
-    yield eng
-    eng.dispose()
+
+
+@pytest.fixture(scope="session")
+def engine(tmp_path_factory: pytest.TempPathFactory) -> Iterator[sa.Engine]:
+    yield pg.database("seeded", tmp_path_factory, prepare=_seed)
 
 
 @pytest.fixture()

@@ -1,8 +1,7 @@
 /* Pathways slice: pathway documents (scope, items, journey). The store key is the pathway key built from the scope
    (same formula as pathwayKey in store/pathways.ts); pathwayKeys holds the uuid.
-   shortcut: the wire stage has no paper owner, sections, evaluator list, min days, decisions, retriggers, refresher
-   deskill or batch workflow, and items have no assignees; those prototype fields do not survive a reload until the
-   spec grows them (see the W2-6 report). Attempts, on-fail and escalate-to ride in the open `attempts` object. */
+   Every editor field of a stage and an item is on the wire since W2-8. The server stores attempts as {max: n};
+   on-fail and escalate-to are stage fields of their own. A stage's batch workflow is the workflow uuid. */
 
 import { PLANTS, SHOPS } from "@/data/org";
 import type { Journey, PathwayDoc, PathwayItem, Scope, Stage } from "@/store/pathways";
@@ -14,6 +13,11 @@ import { categoryKeys, paperKeys, pathwayKeys, realId, shopKeys, trainingKeys } 
 import { followId, sendWrite, type SliceName } from "../remote";
 import type * as S from "../schema";
 import { ifMatch, toVersioned, versionOfSnapshot } from "./docs";
+import { workflowKeys } from "./workflows";
+
+/** Workflow store id (key or uuid) <-> wire uuid. */
+const wfIn = (id: string | null | undefined): string | undefined => (id ? workflowKeys.fromApi(id) : undefined);
+const wfOut = (id: string | undefined): string | null => (id ? workflowKeys.toApi(realId(id)) : null);
 
 /** Same as pathwayKey() in store/pathways.ts (kept here: a value import from the store would be an import cycle). */
 export const keyOfScope = (s: Scope): string => {
@@ -49,27 +53,33 @@ const toItem = (i: S.PathwayItem): PathwayItem => ({
   days: i.duration ?? 1,
   startDay: i.start_day ?? 1,
   order: i.order ?? 0,
+  assignees: i.assignees ?? undefined,
 });
-type Attempts = { count?: number; on_fail?: Stage["onFail"]; escalate_to?: string };
+// Older rows (W2-6) sent {count, on_fail, escalate_to}; the server answers {max}.
+type Attempts = { max?: number; count?: number; on_fail?: Stage["onFail"]; escalate_to?: string };
 const toStage = (s: S.PathwayStage): Stage => {
   const a = (s.attempts ?? {}) as Attempts;
+  const evaluators = (s.evaluators ?? []) as unknown as Stage["evaluators"];
   return {
     id: s.stage_key,
     name: s.name,
     type: s.type,
     conductedBy: s.conducted_by ?? "",
     decidedBy: s.decided_by ?? undefined,
-    sections: [],
-    evaluators: s.eval_mode && s.conducted_by ? [{ id: `ev-${s.stage_key}`, roleId: s.conducted_by, mode: s.eval_mode }] : [],
+    paperBy: s.paper_by ?? undefined,
+    sections: (s.sections ?? []) as unknown as Stage["sections"],
+    evaluators: evaluators.length || !s.eval_mode || !s.conducted_by ? evaluators : [{ id: `ev-${s.stage_key}`, roleId: s.conducted_by, mode: s.eval_mode }],
     trainingIds: (s.training_ids ?? []).map((x) => trainingKeys.fromApi(x)),
-    minDays: 0,
-    attempts: a.count ?? 3,
-    onFail: a.on_fail ?? "Retest",
-    escalateTo: a.escalate_to,
-    decisions: [],
+    minDays: s.min_days ?? 0,
+    attempts: a.max ?? a.count ?? 3,
+    onFail: s.on_fail ?? a.on_fail ?? "Retest",
+    escalateTo: s.escalate_to ?? a.escalate_to ?? undefined,
+    decisions: s.decisions ?? [],
     needsPrevious: s.needs_previous ?? true,
-    retriggers: [],
-    onRefresherFail: "No change",
+    inOrder: s.in_order || undefined,
+    retriggers: s.retriggers ?? [],
+    onRefresherFail: s.on_refresher_fail ?? "No change",
+    batchWorkflow: wfIn(s.batch_workflow_id),
   };
 };
 export const toPathway = (c: S.PathwayContent): PathwayDoc => ({
@@ -78,7 +88,7 @@ export const toPathway = (c: S.PathwayContent): PathwayDoc => ({
   journey: {
     startTrigger: c.journey.start_trigger ?? "join",
     stationType: c.journey.station_type ?? undefined,
-    resultsWorkflow: c.journey.results_workflow_id ?? undefined,
+    resultsWorkflow: wfIn(c.journey.results_workflow_id),
     stages: c.journey.stages.map(toStage),
   },
 });
@@ -126,6 +136,7 @@ const itemBody = (i: PathwayItem): S.PathwayItem => ({
   duration: i.days,
   start_day: i.startDay,
   order: i.order,
+  assignees: i.assignees ?? null,
 });
 const stageBody = (s: Stage): S.PathwayStage => ({
   stage_key: s.id,
@@ -136,12 +147,23 @@ const stageBody = (s: Stage): S.PathwayStage => ({
   training_ids: s.trainingIds.map((x) => trainingKeys.toApi(realId(x))),
   needs_previous: s.needsPrevious,
   eval_mode: s.evaluators[0]?.mode,
-  attempts: { count: s.attempts, on_fail: s.onFail, escalate_to: s.escalateTo } satisfies Attempts,
+  attempts: { max: s.attempts } satisfies Attempts,
+  paper_by: s.paperBy ?? null,
+  sections: s.sections as unknown as Record<string, unknown>[],
+  evaluators: s.evaluators as unknown as Record<string, unknown>[],
+  min_days: s.minDays,
+  on_fail: s.onFail,
+  escalate_to: s.escalateTo ?? null,
+  decisions: s.decisions,
+  in_order: !!s.inOrder,
+  retriggers: s.retriggers,
+  on_refresher_fail: s.onRefresherFail,
+  batch_workflow_id: wfOut(s.batchWorkflow),
 });
 const journeyBody = (j: Journey): S.PathwayContent["journey"] => ({
   start_trigger: j.startTrigger,
   station_type: j.stationType ?? null,
-  results_workflow_id: j.resultsWorkflow ?? null,
+  results_workflow_id: wfOut(j.resultsWorkflow),
   stages: j.stages.map(stageBody),
 });
 export const pathwayBody = (d: PathwayDoc): S.PathwayContent => ({ scope: scopeBody(d.scope), items: d.items.map(itemBody), journey: journeyBody(d.journey) });

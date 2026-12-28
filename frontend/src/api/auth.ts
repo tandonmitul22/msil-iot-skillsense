@@ -5,7 +5,7 @@ import { ApiError, onSessionLost, refreshSession } from "./client";
 import * as api from "./endpoints";
 import { isApi } from "./mode";
 import type { Me } from "./schema";
-import { clearTokens, hasSession, refreshTokenValue, saveTokens } from "./tokens";
+import { clearTokens, hasSession, saveTokens } from "./tokens";
 
 export type AuthStatus = "checking" | "signed-out" | "signed-in";
 type AuthState = { status: AuthStatus; me: Me | null; plantId: string | null };
@@ -52,16 +52,18 @@ export async function signIn(login: string, password: string): Promise<void> {
   await afterTokens();
 }
 
-/** Ask the server to send a one-time code to a trainee (same answer whether or not the employee exists). */
-export const requestOtp = (plant_id: string, emp_no: string): Promise<void> => api.requestEmployeeOtp({ plant_id, emp_no });
+/** Ask the server to send a one-time code to a trainee (same answer whether or not the employee exists).
+    No plant known on the tablet: the server uses the install's plant (one plant per install). */
+export const requestOtp = (plant_id: string | null, emp_no: string): Promise<void> =>
+  api.requestEmployeeOtp({ ...(plant_id ? { plant_id } : {}), emp_no });
 
-/** Trainee sign in on a tablet with a 6-digit code or the exam session's QR join token. */
-export async function signInEmployee(plant_id: string, emp_no: string, proof: { otp: string } | { qr_token: string }): Promise<void> {
-  saveTokens(await api.employeeLogin({ plant_id, emp_no, ...proof }));
+/** Trainee sign in on a tablet with a 6-digit code (from the trainer's Test monitor) or the exam session's QR join token. */
+export async function signInEmployee(plant_id: string | null, emp_no: string, proof: { otp: string } | { qr_token: string }): Promise<void> {
+  saveTokens(await api.employeeLogin({ ...(plant_id ? { plant_id } : {}), emp_no, ...proof }));
   await afterTokens();
 }
 
-/** On start: renew the session from the stored refresh token, if there is one. */
+/** On start: renew the session from the refresh cookie, if this tab signed in before. */
 export async function resumeSession(): Promise<void> {
   if (!isApi()) return;
   if (!hasSession() || !(await refreshSession())) {
@@ -77,11 +79,10 @@ export async function resumeSession(): Promise<void> {
 
 /** Revoke the refresh token and start clean: the reload drops every store, so no data stays for the next person. */
 export async function signOut(): Promise<void> {
-  const rt = refreshTokenValue();
   try {
-    if (rt) await api.logout({ refresh_token: rt });
+    if (hasSession()) await api.logout(); // the server revokes the cookie's token and clears the cookie
   } catch {
-    /* the token dies with the tab anyway */
+    /* the cookie expires on its own (12 h) */
   }
   clearTokens();
   window.location.reload();

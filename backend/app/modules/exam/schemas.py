@@ -67,7 +67,7 @@ class ExamSession(Out):
     limit_min: int | None = None
     opened_at: datetime
     closed_at: datetime | None = None
-    # shortcut: null for trainings judged without a paper (typed marks, no evaluation); the spec marks it required.
+    # null for trainings judged without a paper (typed marks, no evaluation); nullable in the spec (W2-8).
     paper: PaperRef | None = None
     join_url: str | None = None
     server_time: datetime
@@ -159,3 +159,20 @@ class AttemptResult(Out):
     subs: dict[str, float] = Field(default_factory=dict)
     groups: list[Group] = Field(default_factory=list)
     sub_fails: list[str] = Field(default_factory=list)
+
+
+class SignInCodesRequest(In):
+    employee_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)
+
+
+class SignInCode(Out):
+    employee_id: uuid.UUID
+    emp_no: str
+    name: str
+    code: str
+    expires_at: datetime
+
+
+class SignInCodes(Out):
+    data: list[SignInCode]
+    server_time: datetime

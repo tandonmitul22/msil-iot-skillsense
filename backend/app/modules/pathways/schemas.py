@@ -36,6 +36,7 @@ class PathwayItem(BaseModel):
     duration: float | None = None
     start_day: int | None = None
     order: int | None = None
+    assignees: list[str] | None = None  # chosen person per evaluator / approver step
 
 
 class PathwayStage(BaseModel):
@@ -49,6 +50,18 @@ class PathwayStage(BaseModel):
     needs_previous: bool | None = None
     eval_mode: Literal["Pass / Fail", "Score", "Record only"] | None = None
     attempts: dict[str, Any] | int | None = None
+    # W2-8: the editor's other stage fields, stored on pathway_stage and returned as sent.
+    paper_by: str | None = None
+    sections: list[dict[str, Any]] | None = None
+    evaluators: list[dict[str, Any]] | None = None
+    min_days: int | None = Field(default=None, ge=0)
+    on_fail: Literal["Retest", "Escalate"] | None = None
+    escalate_to: str | None = None
+    decisions: list[str] | None = None
+    in_order: bool | None = None
+    retriggers: list[str] | None = None
+    on_refresher_fail: Literal["Drop one level", "Remove qualification", "No change"] | None = None
+    batch_workflow_id: uuid.UUID | None = None
 
 
 class Journey(BaseModel):

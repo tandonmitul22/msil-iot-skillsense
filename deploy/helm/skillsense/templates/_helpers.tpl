@@ -56,11 +56,12 @@ app.kubernetes.io/component: {{ .component }}
 {{- end -}}
 
 {{/*
-Image reference. Refuses an empty or "latest" tag.
+Image reference. An empty tag means the chart's appVersion (release.yml and the main-branch
+bundle build the app images with that tag). Refuses "latest" and an empty result.
 Usage: include "skillsense.image" (dict "root" . "image" .Values.backend.image)
 */}}
 {{- define "skillsense.image" -}}
-{{- $tag := toString (default "" .image.tag) -}}
+{{- $tag := toString (default .root.Chart.AppVersion .image.tag) -}}
 {{- if or (eq $tag "") (eq $tag "latest") -}}
 {{- fail (printf "image %s needs a fixed tag (not empty, not \"latest\")" .image.repository) -}}
 {{- end -}}
@@ -184,4 +185,49 @@ pre-install,pre-upgrade
     limits:
       cpu: 100m
       memory: 32Mi
+{{- end -}}
+
+{{/*
+Pod template of a job that runs in the backend image (hr-sync, hr-sync-full, exam-sweep,
+result-deadlines). Same env, Secret and security settings as the backend pod.
+Usage: include "skillsense.backendJobPod" (dict "root" . "component" "hr-sync"
+         "command" .Values.hrSync.command "resources" .Values.hrSync.resources)
+*/}}
+{{- define "skillsense.backendJobPod" -}}
+{{- $root := .root -}}
+metadata:
+  labels:
+    {{- include "skillsense.componentLabels" (dict "root" $root "component" .component) | nindent 4 }}
+spec:
+  restartPolicy: Never
+  serviceAccountName: {{ include "skillsense.serviceAccountName" $root }}
+  automountServiceAccountToken: false
+  securityContext:
+    {{- include "skillsense.podSecurityContext" (dict "root" $root "uid" 10001) | nindent 4 }}
+  containers:
+    - name: {{ .component }}
+      image: {{ include "skillsense.image" (dict "root" $root "image" $root.Values.backend.image) }}
+      imagePullPolicy: {{ $root.Values.imagePullPolicy }}
+      command:
+        {{- toYaml .command | nindent 8 }}
+      env:
+        {{- include "skillsense.dbEnv" $root | nindent 8 }}
+        {{- range $key, $value := $root.Values.backend.env }}
+        - name: {{ $key }}
+          value: {{ $value | quote }}
+        {{- end }}
+      envFrom:
+        - secretRef:
+            name: {{ $root.Values.app.existingSecret }}
+      resources:
+        {{- toYaml .resources | nindent 8 }}
+      securityContext:
+        {{- include "skillsense.containerSecurityContext" $root | nindent 8 }}
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: tmp
+      emptyDir:
+        sizeLimit: 64Mi
 {{- end -}}

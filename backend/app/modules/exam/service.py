@@ -7,7 +7,7 @@ No FastAPI here. The server clock is the only clock: every response carries serv
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -21,6 +21,8 @@ from sqlalchemy.orm import Session
 from app.auth.deps import CurrentUser
 from app.core import idempotency as idem
 from app.core.errors import ProblemError
+from app.modules.assessments import service as asvc
+from app.modules.assessments.models import AssessmentRun, AssessmentSitting
 from app.modules.batches import reads
 from app.modules.batches import rules as rl
 from app.modules.batches import service as bsvc
@@ -29,6 +31,7 @@ from app.modules.exam import attempts as adb
 from app.modules.exam.models import Attempt, AttemptAnswer, ExamSession
 from app.modules.org.access import forbidden, is_trainee, plant_of
 from app.modules.org.paging import paginate
+from app.modules.papers.common import Actor
 
 TIME_UP_TOLERANCE_S = 5
 
@@ -152,8 +155,121 @@ def get_session_row(session: Session, plant_id: uuid.UUID, session_id: uuid.UUID
 
 def _batch_of(session: Session, es: ExamSession) -> Batch:
     if es.batch_id is None:
-        raise ProblemError(503, "not-ready", "Assessment run sessions are not wired yet (W2-4 assessments)")
+        raise ProblemError(409, "conflict", "This session belongs to an assessment run, not a batch")
     return bsvc.get_batch_row(session, es.plant_id, es.batch_id)
+
+
+# ---------------------------------------------------------------- assessment run sessions (W2-8)
+def _assess_actor(user: CurrentUser, plant_id: uuid.UUID) -> Actor:
+    try:
+        uid: uuid.UUID | None = uuid.UUID(user.user_id)
+    except ValueError:
+        uid = None
+    return Actor(plant_id=plant_id, user_id=uid, roles=frozenset(user.roles))
+
+
+def _run_of(session: Session, es: ExamSession) -> AssessmentRun:
+    if es.run_id is None:
+        raise ProblemError(409, "conflict", "This session belongs to a batch")
+    return asvc.get_run(session, es.plant_id, es.run_id)
+
+
+def _sitting_of(session: Session, es: ExamSession, run: AssessmentRun) -> AssessmentSitting:
+    sit = asvc.sitting(session, run, es.test_index if es.test_index is not None else -1)
+    if sit is None:
+        raise ProblemError(409, "conflict", "This test is not held in the app")
+    return sit
+
+
+def _staff_es(session: Session, user: CurrentUser, es: ExamSession) -> None:
+    """Who runs the session: the batch's conductors, or the assessment run's evaluators."""
+    if es.batch_id is not None:
+        _staff(session, user, _batch_of(session, es))
+        return
+    plant_of(user, es.plant_id)
+    asvc.may_evaluate(_assess_actor(user, es.plant_id), _run_of(session, es))
+
+
+def _member_es(session: Session, es: ExamSession, employee_id: uuid.UUID) -> bool:
+    if es.batch_id is not None:
+        return _is_member(session, _batch_of(session, es), employee_id)
+    return employee_id in asvc.members(session, _run_of(session, es))
+
+
+def _actor_es(session: Session, user: CurrentUser, es: ExamSession, employee_id: uuid.UUID) -> None:
+    """A trainee token acts only on its own attempt; staff act for anyone in the batch or run (desk mode)."""
+    plant_of(user, es.plant_id)
+    if is_trainee(user):
+        if user.user_id != str(employee_id):
+            raise forbidden("not your attempt")
+        return
+    _staff_es(session, user, es)
+
+
+def open_run_session(
+    session: Session,
+    user: CurrentUser,
+    plant_id: uuid.UUID,
+    run_id: uuid.UUID,
+    share_mode: str,
+    limit_min: int | None,
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """openAssessmentSession: the assessments module opens its sitting (current test, live paper pinned, limit),
+    and the exam engine holds it like a batch test (server timer, drawn questions, idempotent saves)."""
+    now = now or utcnow()
+    plant_of(user, plant_id)
+    if session.scalar(sa.select(ExamSession.id).where(ExamSession.run_id == run_id, ExamSession.status == "open")):
+        raise ProblemError(409, "conflict", "A test of this run is already open")
+    sit = asvc.open_sitting(session, _assess_actor(user, plant_id), run_id, share_mode, limit_min)
+    manual = share_mode in rl.MANUAL_MODES
+    es = ExamSession(
+        id=uuid.uuid4(),
+        plant_id=plant_id,
+        run_id=run_id,
+        test_index=sit.test_index,
+        phase="test",
+        share_mode=share_mode,
+        status="closed" if manual else "open",
+        limit_min=sit.limit_min,
+        opened_at=now,
+        closed_at=now if manual else None,
+        paper_version_id=sit.paper_version_id,
+        created_by=bsvc._by(user),
+    )
+    session.add(es)
+    if manual:
+        sit.status = "closed"
+    session.flush()
+    return session_view(session, es, now)
+
+
+def _question_marks(
+    paper: reads.PaperInfo | None, at: Attempt, answers: Mapping[str, AttemptAnswer]
+) -> list[tuple[str | None, float, float]]:
+    out: list[tuple[str | None, float, float]] = []
+    for q in adb.questions_of(paper, at):
+        a = answers.get(q.key)
+        m = rl.answer_marks(q, adb.to_answer(a) if a is not None else None)
+        out.append((q.subtopic, m or 0.0, q.marks))
+    return out
+
+
+def _store_run_score(session: Session, es: ExamSession, at: Attempt, user_id: uuid.UUID | None) -> None:
+    """A submitted run attempt with no written answer left to mark becomes the person's score for that test.
+    A later change of marks updates that score until the results are sent."""
+    if es.run_id is None or at.status != "Submitted" or at.superseded_at is not None:
+        return
+    run = _run_of(session, es)
+    paper = _paper(session, es)
+    answers = adb.answers_of(session, [at.id])[at.id]
+    if adb.raw_score(paper, at, answers).pending:
+        return
+    subs = asvc.sitting_subs(session, run, _question_marks(paper, at, answers))
+    test_index = es.test_index if es.test_index is not None else 0
+    if not asvc.submit_sitting(session, run.id, at.employee_id, test_index, subs, user_id):
+        asvc.update_sitting_score(session, run, at.employee_id, test_index, subs)
 
 
 def _is_member(session: Session, b: Batch, employee_id: uuid.UUID) -> bool:
@@ -265,12 +381,11 @@ def get_exam_session(
 ) -> dict[str, Any]:
     plant_of(user, plant_id)
     es = get_session_row(session, plant_id, session_id)
-    b = _batch_of(session, es)
     if is_trainee(user):
-        if not _is_member(session, b, uuid.UUID(user.user_id)):
-            raise forbidden("not in this batch")
+        if not _member_es(session, es, uuid.UUID(user.user_id)):
+            raise forbidden("not in this batch" if es.batch_id else "not in this run")
     else:
-        _staff(session, user, b)
+        _staff_es(session, user, es)
     return session_view(session, es, now or utcnow())
 
 
@@ -289,16 +404,23 @@ def close_session(
     """Step 9: everyone still answering is submitted (session_closed). Batch: scoring, or teaching after a pre-test."""
     now = now or utcnow()
     es = get_session_row(session, plant_id, session_id, lock=True)
-    b = _batch_of(session, es)
     if user is not None:
-        _staff(session, user, b)
+        _staff_es(session, user, es)
     if es.status != "open":
         raise ProblemError(409, "session-closed", "The session is already closed")
     for at in adb.open_attempts(session, es.id).values():
         if at.status == "Answering":
             _submit(at, "session_closed", now)
     es.status, es.closed_at = "closed", now
-    b = bsvc.get_batch_row(session, plant_id, b.id, lock=True)
+    session.flush()
+    if es.run_id is not None:
+        run = _run_of(session, es)
+        for at in adb.open_attempts(session, es.id).values():
+            _store_run_score(session, es, at, bsvc._by(user))
+        _sitting_of(session, es, run).status = "closed"
+        session.flush()
+        return session_view(session, es, now)
+    b = bsvc.get_batch_row(session, plant_id, _batch_of(session, es).id, lock=True)
     if es.phase == "pre":
         b.status = "Training"
         bsvc._event(session, b, user, "Pre-test closed")
@@ -318,12 +440,55 @@ def join_code(
 
     now = now or utcnow()
     es = get_session_row(session, plant_id, session_id)
-    _staff(session, user, _batch_of(session, es))
+    _staff_es(session, user, es)
     if es.status != "open" or es.share_mode != "devices":
         raise ProblemError(409, "session-closed", "Only an open session on trainee devices has a join code")
     token = issue_join_token(plant_id, es.id, now=now)
     exp = now + timedelta(minutes=get_settings().jwt_join_ttl_min)
     return {"join_url": join_url(es), "qr_token": token, "expires_at": exp.isoformat()}
+
+
+def sign_in_codes(
+    session: Session,
+    user: CurrentUser,
+    plant_id: uuid.UUID,
+    session_id: uuid.UUID,
+    employee_ids: Sequence[uuid.UUID] | None,
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Trainer's Test monitor: fresh one-time sign-in codes for the people of an open session on trainee devices
+    (W2-8 default: the plant has no SMS, so the code is shown to the trainer). Every code replaces the person's
+    earlier open code. `employee_ids` narrows it to some people (a tablet that lost its sign-in)."""
+    from app.modules.auth.service import issue_codes
+    from app.modules.people.models import Employee
+
+    now = now or utcnow()
+    plant_of(user, plant_id)
+    es = get_session_row(session, plant_id, session_id)
+    _staff_es(session, user, es)
+    if es.status != "open" or es.share_mode != "devices":
+        raise ProblemError(409, "session-closed", "Only an open session on trainee devices gives sign-in codes")
+    if es.batch_id is not None:
+        members = list(
+            session.scalars(
+                sa.select(BatchMember.employee_id).where(
+                    BatchMember.batch_id == es.batch_id,
+                    BatchMember.deleted_at.is_(None),
+                    BatchMember.moved_to_batch_id.is_(None),
+                )
+            )
+        )
+    else:
+        members = asvc.members(session, _run_of(session, es))
+    wanted = [e for e in members if employee_ids is None or e in set(employee_ids)]
+    if employee_ids is not None and len(wanted) != len(set(employee_ids)):
+        raise ProblemError(422, "validation-failed", "Some people are not in this session")
+    emps = session.scalars(
+        sa.select(Employee).where(Employee.id.in_(wanted), Employee.deleted_at.is_(None)).order_by(Employee.emp_no)
+    ).all()
+    rows = issue_codes(session, plant_id, list(emps), now=now)
+    return {"data": rows, "server_time": now.isoformat()}
 
 
 def list_attempts(
@@ -332,7 +497,7 @@ def list_attempts(
     """Step 7: one row per trainee, polled by the evaluator."""
     plant_of(user, plant_id)
     es = get_session_row(session, plant_id, session_id)
-    _staff(session, user, _batch_of(session, es))
+    _staff_es(session, user, es)
     stmt = sa.select(Attempt).where(Attempt.session_id == es.id, Attempt.superseded_at.is_(None))
     rows, page = paginate(session, stmt, sort_col=Attempt.created_at, id_col=Attempt.id, cursor=cursor, limit=limit)
     answers = adb.answers_of(session, [a.id for a in rows])
@@ -382,7 +547,6 @@ def start_attempt(
     now = now or utcnow()
     plant_of(user, plant_id)
     es = get_session_row(session, plant_id, session_id)
-    b = _batch_of(session, es)
     if is_trainee(user):
         if employee_id is not None and str(employee_id) != user.user_id:
             raise forbidden("a trainee starts only their own attempt")
@@ -392,16 +556,19 @@ def start_attempt(
     else:
         if employee_id is None:
             raise ProblemError(422, "validation-failed", "employee_id is required in desk mode")
-        _staff(session, user, b)
+        _staff_es(session, user, es)
         emp = employee_id
-    if not _is_member(session, b, emp):
-        raise forbidden("not in this batch")
+    if not _member_es(session, es, emp):
+        raise forbidden("not in this batch" if es.batch_id else "not in this run")
     paper = _paper(session, es)
     mine = adb.open_attempts(session, es.id).get(str(emp))
     if mine is not None:
         return Started(attempt_view(paper, mine, adb.answers_of(session, [mine.id])[mine.id], now), False)
     if es.status != "open":
         raise ProblemError(409, "session-closed", "The session is closed")
+    if es.run_id is not None:
+        return _start_run_attempt(session, user, es, emp, paper, now)
+    b = _batch_of(session, es)
     phase = "pre" if es.phase == "pre" else "post"
     earlier = session.scalars(
         sa.select(Attempt).where(
@@ -442,6 +609,47 @@ def start_attempt(
     return Started(attempt_view(paper, at, {}, now), True)
 
 
+def _start_run_attempt(
+    session: Session, user: CurrentUser, es: ExamSession, emp: uuid.UUID, paper: reads.PaperInfo | None, now: datetime
+) -> Started:
+    """An assessment run test: one attempt per person per test; every question of the pinned paper (or its draw)."""
+    run = _run_of(session, es)
+    sit = _sitting_of(session, es, run)
+    test_index = es.test_index if es.test_index is not None else 0
+    taken = session.scalar(
+        sa.select(Attempt.id).where(
+            Attempt.sitting_id == sit.id, Attempt.employee_id == emp, Attempt.superseded_at.is_(None)
+        )
+    )
+    if taken is not None or (emp, test_index) in asvc.scores(session, run):
+        raise ProblemError(409, "attempt-submitted", "This test was already taken")
+    seed = f"{run.id}|{emp}|t{test_index}"
+    keys = [q.key for q in rl.draw_questions(paper.questions, None, seed, paper.draw)] if paper else []
+    at = Attempt(
+        id=uuid.uuid4(),
+        plant_id=es.plant_id,
+        sitting_id=sit.id,
+        session_id=es.id,
+        phase="post",
+        employee_id=emp,
+        status="Answering",
+        started_at=now,
+        deadline_at=rl.deadline(now, es.limit_min),
+        question_keys=keys,
+        created_by=bsvc._by(user),
+    )
+    try:
+        with session.begin_nested():
+            session.add(at)
+            session.flush()
+    except IntegrityError:
+        mine = adb.open_attempts(session, es.id).get(str(emp))
+        if mine is None:
+            raise
+        return Started(attempt_view(paper, mine, adb.answers_of(session, [mine.id])[mine.id], now), False)
+    return Started(attempt_view(paper, at, {}, now), True)
+
+
 def get_attempt(
     session: Session,
     user: CurrentUser,
@@ -455,7 +663,7 @@ def get_attempt(
     plant_of(user, plant_id)
     es = get_session_row(session, plant_id, session_id)
     at = get_attempt_row(session, es, attempt_id)
-    _actor(session, user, _batch_of(session, es), at.employee_id)
+    _actor_es(session, user, es, at.employee_id)
     return attempt_view(_paper(session, es), at, adb.answers_of(session, [at.id])[at.id], now or utcnow())
 
 
@@ -500,7 +708,7 @@ def save_answer(
         return replay.status_code, replay.body, True
     es = get_session_row(session, plant_id, session_id)
     at = get_attempt_row(session, es, attempt_id, lock=True)
-    _actor(session, user, _batch_of(session, es), at.employee_id)
+    _actor_es(session, user, es, at.employee_id)
     if at.status != "Answering":
         raise ProblemError(409, "attempt-submitted", "The attempt was already submitted")
     if es.status != "open":
@@ -578,11 +786,12 @@ def submit_attempt(
         return replay.status_code, replay.body, True
     es = get_session_row(session, plant_id, session_id)
     at = get_attempt_row(session, es, attempt_id, lock=True)
-    _actor(session, user, _batch_of(session, es), at.employee_id)
+    _actor_es(session, user, es, at.employee_id)
     if at.status == "Answering":
         server_up = at.deadline_at is not None and now >= at.deadline_at - timedelta(seconds=TIME_UP_TOLERANCE_S)
         _submit(at, "time_up" if reason == "time_up" and server_up else "user", now)
         session.flush()
+        _store_run_score(session, es, at, bsvc._by(user))
     out = receipt(at, adb.answers_of(session, [at.id])[at.id])
     idem.finish(session, plant_id=plant_id, user_id=user.user_id, key=key, status_code=200, body=out)
     return 200, out, False
@@ -603,15 +812,35 @@ def sweep_deadlines(session: Session, *, now: datetime | None = None, plant_id: 
     if plant_id is not None:
         stmt = stmt.where(Attempt.plant_id == plant_id)
     n = 0
-    for at in session.scalars(stmt):
+    swept = list(session.scalars(stmt))
+    for at in swept:
         _submit(at, "time_up", now)
         n += 1
+    session.flush()
+    for at in swept:
+        if at.sitting_id is not None and at.session_id is not None:  # assessment run test: store the score
+            es = session.get(ExamSession, at.session_id)
+            if es is not None:
+                _store_run_score(session, es, at, None)
     session.flush()
     return n
 
 
 # ---------------------------------------------------------------- marks and results
 def _result(session: Session, es: ExamSession, at: Attempt) -> dict[str, Any]:
+    if es.run_id is not None:
+        # Assessment run: pass / not yet is decided over all tests of the run (assessments.math final_of).
+        raw = adb.raw_score(_paper(session, es), at, adb.answers_of(session, [at.id])[at.id])
+        done = at.status == "Submitted"
+        return {
+            "attempt_id": str(at.id),
+            "pct": raw.pct if done else None,
+            "pass": None,
+            "pending_marks": raw.pending,
+            "subs": {k: float(v) for k, v in raw.subs.items()},
+            "groups": [],
+            "sub_fails": [],
+        }
     b = _batch_of(session, es)
     tr = reads.load_training(session, b.plant_id, b.training_id)
     raw = adb.raw_score(_paper(session, es), at, adb.answers_of(session, [at.id])[at.id])
@@ -634,9 +863,9 @@ def attempt_result(
     plant_of(user, plant_id)
     es = get_session_row(session, plant_id, session_id)
     at = get_attempt_row(session, es, attempt_id)
-    b = _batch_of(session, es)
-    _actor(session, user, b, at.employee_id)
-    if is_trainee(user) and b.status != "Done":
+    _actor_es(session, user, es, at.employee_id)
+    final = _run_of(session, es).is_final if es.run_id else _batch_of(session, es).status == "Done"
+    if is_trainee(user) and not final:
         raise forbidden("results are not final yet")
     return _result(session, es, at)
 
@@ -655,11 +884,15 @@ def set_marks(
     plant_of(user, plant_id)
     es = get_session_row(session, plant_id, session_id)
     at = get_attempt_row(session, es, attempt_id, lock=True)
-    b = _batch_of(session, es)
-    _staff(session, user, b)
+    _staff_es(session, user, es)
     if at.status != "Submitted":
         raise ProblemError(409, "conflict", "The trainee is still answering")
-    if b.status in ("Approval", "Done") or at.superseded_at is not None:
+    fixed = (
+        asvc.results_sent(session, _run_of(session, es))
+        if es.run_id
+        else _batch_of(session, es).status in ("Approval", "Done")
+    )
+    if fixed or at.superseded_at is not None:
         raise ProblemError(409, "batch-not-editable", "The marks are fixed")
     q = next((x for x in adb.questions_of(_paper(session, es), at) if x.key == question_key), None)
     if q is None:
@@ -679,10 +912,15 @@ def set_marks(
             override=False,
         )
         session.add(row)
-    objective = q.type != "subjective"
+    objective = q.type in ("single", "multi", "okng")  # "subjective" (prototype) and "text" (spec) are written
     row.marks = Decimal(str(marks)) if marks is not None else None
     row.override = objective and marks is not None
     session.flush()
+    if es.run_id is not None:
+        _store_run_score(session, es, at, bsvc._by(user))
+        session.flush()
+        return _result(session, es, at)
+    b = _batch_of(session, es)
     # "Changed" on the trainee while any of their answers carries the evaluator's override.
     changed = session.scalar(
         sa.select(sa.func.count())

@@ -7,6 +7,7 @@ evaluation.ts gateQueue. Pure rules live in rules.py and are re-exported here.
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, cast
 
@@ -47,6 +48,8 @@ from app.modules.pathways.rules import (
     GROUP_COLORS,
     TrainingView,
     apply_sequence,
+    is_gate,
+    move_key,
     new_stage_key,
     normalize,
     order_clashes,
@@ -1278,6 +1281,107 @@ def _waiting(session: Session, p: Pathway, employee_ids: list[uuid.UUID] | None 
         if w is not None:
             out[e] = (w, doc["journey"]["stages"][w.stage_index])
     return out  # type: ignore[return-value]
+
+
+# ---------------------------------------------------------------- one person's journey (W2-8 ports)
+@dataclass
+class Journey:
+    """Where one person stands on the live pathway of their shop and category."""
+
+    pathway_id: uuid.UUID
+    stages: list[dict[str, Any]]
+    items: dict[str, dict[str, Any]]  # training id -> pathway item (live trainings only)
+    done: set[str]  # training ids passed (or marked done / skipped)
+    busy: set[str]  # training ids the person is in an open batch of
+    passes: set[str]  # gate and move-on pass keys
+    moves: list[str]  # roles of the "Moving to the next stage" workflow
+    names: dict[str, str]
+
+    def trainings_done(self, s: dict[str, Any]) -> bool:
+        must = {t for t, i in self.items.items() if i["req"] == "Mandatory"}
+        return all(t in self.done and t not in self.busy for t in s["training_ids"] if t in must)
+
+    def stage_done(self, k: int) -> bool:
+        """evaluation.ts stageDone: a gate when approved; else its compulsory trainings passed and moved on."""
+        s = self.stages[k]
+        if is_gate(s):
+            return s["stage_key"] in self.passes
+        last = k == len(self.stages) - 1
+        moved = last or all(move_key(s["stage_key"], n) in self.passes for n in range(len(self.moves)))
+        return self.trainings_done(s) and moved
+
+    def current(self) -> int | None:
+        """Index of the first stage not done (None = the journey is complete)."""
+        return next((k for k in range(len(self.stages)) if not self.stage_done(k)), None)
+
+
+def journey_of(session: Session, plant_id: uuid.UUID, employee_id: uuid.UUID) -> Journey | None:
+    """The person's journey, or None when their shop and category have no live pathway."""
+    emp = org.employees_by_id(session, plant_id, [employee_id]).get(employee_id)
+    if emp is None:
+        return None
+    p = _for_category(session, plant_id, cast(uuid.UUID, emp["shop_id"]), cast(uuid.UUID, emp["category_id"]))
+    live = live_content(session, p) if p is not None and p.live_version_id is not None else None
+    if p is None or live is None:
+        return None
+    views = training_views(session, plant_id, p.shop_id)
+    doc = sync_items(live, views)
+    items = {i["training_id"]: i for i in doc["items"]}
+    tids = [uuid.UUID(t) for t in items]
+    done = {str(t) for _e, t in org.done_trainings(session, [employee_id], tids)}
+    busy = {str(t) for _e, t in org.open_batch_members(session, tids, [employee_id])}
+    passes = {
+        g.stage_key
+        for g in session.scalars(
+            select(GatePass).where(GatePass.pathway_id == p.id, GatePass.employee_id == employee_id)
+        )
+    }
+    names = {k: v.name for k, v in views.items()}
+    return Journey(
+        p.id, doc["journey"]["stages"], items, done, busy, passes, _move_roles(session, plant_id, p.shop_id), names
+    )
+
+
+def batch_block(session: Session, plant_id: uuid.UUID, employee_id: uuid.UUID, training_id: uuid.UUID) -> str | None:
+    """The pathway part of evaluation.ts notEligibleReason (MP-06, WF-19), or None.
+
+    Not in their pathway; an earlier stage still open (a gate waiting for approval, a stage waiting to move on,
+    or a stage to finish first); or, inside a stage set to "In order", a compulsory training above it not passed.
+    shortcut: a person whose shop and category have no live pathway is not checked here (seeded and demo shops
+    form batches before any pathway is approved); make it "Not in their pathway" once every shop has one.
+    """
+    j = journey_of(session, plant_id, employee_id)
+    if j is None:
+        return None
+    tid = str(training_id)
+    if tid not in j.items:
+        return "Not in their pathway"
+    k = next((n for n, s in enumerate(j.stages) if tid in s["training_ids"]), -1)
+    if k > 0:
+        for n in range(k):
+            if j.stage_done(n):
+                continue
+            s = j.stages[n]
+            if is_gate(s):
+                return f"Waits for {s['name']} approval"
+            return "Waits for approval to move on" if j.trainings_done(s) else f"Finish {s['name']} first"
+    if k >= 0 and j.stages[k].get("in_order"):
+        s = j.stages[k]
+        must = {t for t, i in j.items.items() if i["req"] == "Mandatory"}
+        for above in s["training_ids"][: s["training_ids"].index(tid)]:
+            if above in must and above not in j.done:
+                return f"Pass {j.names.get(above, 'the training above')} first"
+    return None
+
+
+def current_gate(session: Session, plant_id: uuid.UUID, employee_id: uuid.UUID) -> dict[str, Any] | None:
+    """The person's current stage when it is a gate (for stations' "Area / line allocation" pass), else None."""
+    j = journey_of(session, plant_id, employee_id)
+    k = j.current() if j is not None else None
+    if j is None or k is None or not is_gate(j.stages[k]):
+        return None
+    s = j.stages[k]
+    return {"pathway_id": str(j.pathway_id), "stage_key": s["stage_key"], "name": s["name"], "type": s["type"]}
 
 
 def gate_queue(

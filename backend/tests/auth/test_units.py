@@ -74,14 +74,13 @@ def test_unhandled_error_hides_internals() -> None:
 
 
 def test_limiter_window() -> None:
-    lim = service.FailureLimiter()
-    for t in range(3):
-        lim.hit("k", now=100.0 + t)
-    assert lim.retry_after("k", 3, 60, now=103.0) == 58
-    assert lim.retry_after("k", 4, 60, now=103.0) is None
-    assert lim.retry_after("k", 3, 60, now=161.0) is None  # first hit left the window
-    lim.reset("k")
-    assert lim.retry_after("k", 1, 60, now=161.0) is None
+    t0 = datetime(2026, 12, 28, 10, 0, tzinfo=UTC)
+    hits = [t0 + timedelta(seconds=100 + t) for t in range(3)]
+    at = t0 + timedelta(seconds=103)
+    assert service.retry_after_of(hits, 3, 60, at) == 58
+    assert service.retry_after_of(hits, 4, 60, at) is None
+    assert service.retry_after_of(hits, 3, 60, t0 + timedelta(seconds=161)) is None  # first hit left the window
+    assert service.retry_after_of([], 1, 60, at) is None
 
 
 def test_password_hash_and_verify() -> None:

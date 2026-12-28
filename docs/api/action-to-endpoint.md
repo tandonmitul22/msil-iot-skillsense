@@ -321,6 +321,7 @@ Hooks and getters that read store state map to GET endpoints. Pure label and for
 | exam session state (open test, limit, share mode) | `GET /plants/{plant_id}/exam-sessions/{session_id}` |
 | TestMonitor rows | `GET /plants/{plant_id}/exam-sessions/{session_id}/attempts` |
 | QR shown to trainees (`QrView`) | `GET /plants/{plant_id}/exam-sessions/{session_id}/join-code` |
+| Sign-in codes on the trainer's Test monitor (W2-8: no SMS in the plant) | `POST /plants/{plant_id}/exam-sessions/{session_id}/sign-in-codes` |
 | trainee resume, `useTestClock` | `GET /plants/{plant_id}/exam-sessions/{session_id}/attempts/{attempt_id}` |
 | attempt score | `GET /plants/{plant_id}/exam-sessions/{session_id}/attempts/{attempt_id}/result` |
 | `useMasters` roles, `roleName`, `holders` | `GET /plants/{plant_id}/roles` |

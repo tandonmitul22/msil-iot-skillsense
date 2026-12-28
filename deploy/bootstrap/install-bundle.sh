@@ -16,13 +16,18 @@
 #          DB_PASSWORD=...   -> Secret skillsense-db, key "password"
 #          every other KEY   -> Secret skillsense-app, one env var each (JWT_SECRET, ...)
 #      - each Secret is created only if it does not exist; existing ones are never changed
-#      - skillsense-tls: with --values ec2 a self-signed cert is made if the Secret is absent;
-#        elsewhere it must be created first (plant CA cert), or the ingress serves a default cert
+#      - skillsense-tls: when the Secret is absent, a self-signed cert is made (CN --tls-host, SANs
+#        for localhost, this host's name and IPv4 addresses) and its public part is written to
+#        /etc/skillsense/tls/skillsense-selfsigned.crt for browsers to trust. On the LAN, create
+#        the Secret from the plant CA cert first, or pass --no-self-signed-tls
 #   7. refuses to install while the rendered chart still contains a "change-me" placeholder
 #   8. on upgrade: runs the chart's backup CronJob once as a Job and waits (skip: --no-pre-backup)
 #   9. helm upgrade --install with values/values-<name>.yaml (+ /etc/skillsense/values-local.yaml if present)
 #      --wait; --atomic when a deployed release already exists (a failed upgrade rolls back by itself)
 #  10. prints pods, services, ingress, PVCs and helm history
+#  11. unpins app images of older releases (kubelet may then reclaim them under disk pressure;
+#      the previous release's images stay pinned for a rollback) and removes extracted bundle
+#      folders older than the previous one
 #
 # Options:
 #   --bundle PATH        .tar.gz or extracted folder (default: the folder above this script)
@@ -32,6 +37,8 @@
 #   --release NAME       default skillsense
 #   --secrets-file FILE  default /etc/skillsense/secrets.env
 #   --tls-host NAME      CN/SAN of a generated self-signed cert (default skillsense-dev)
+#   --no-self-signed-tls never generate skillsense-tls; warn when it is missing
+#   --no-prune           keep every extracted bundle folder and every release's images pinned
 #   --timeout DUR        helm --timeout (default 15m; the 1.5 GB EC2 is slow to start Postgres)
 #   --skip-images        do not import images
 #   --no-pre-backup      do not run the backup Job before an upgrade
@@ -46,6 +53,8 @@ NAMESPACE=skillsense
 RELEASE=skillsense
 SECRETS_FILE=/etc/skillsense/secrets.env
 TLS_HOST=skillsense-dev
+SELF_SIGNED_TLS=1
+PRUNE=1
 TIMEOUT=15m
 # Secret names and key: must match deploy/helm/skillsense/values.yaml
 # (database.existingSecret / database.passwordKey, app.existingSecret, ingress.tls.secretName).
@@ -76,6 +85,8 @@ while [[ $# -gt 0 ]]; do
     --release) RELEASE="${2:?}"; shift 2 ;;
     --secrets-file) SECRETS_FILE="${2:?}"; shift 2 ;;
     --tls-host) TLS_HOST="${2:?}"; shift 2 ;;
+    --no-self-signed-tls) SELF_SIGNED_TLS=0; shift ;;
+    --no-prune) PRUNE=0; shift ;;
     --timeout) TIMEOUT="${2:?}"; shift 2 ;;
     --skip-images) SKIP_IMAGES=1; shift ;;
     --no-pre-backup) PRE_BACKUP=0; shift ;;
@@ -210,6 +221,16 @@ fi
 "${KC[@]}" get --raw /readyz >/dev/null || die "cluster API is not ready"
 
 # --- 4. images ----------------------------------------------------------------------------------
+# Disk: on the 30 GB EC2 the OS, swap, containerd, bundles and the local-path PVCs share one
+# filesystem, and kubelet evicts pods below 10 % free (see docs/build/reports/W2-7.md).
+for d in /var/lib/rancher /var/snap/microk8s /var/lib; do
+  [[ -d "$d" ]] || continue
+  free_mb="$(df -Pm "$d" | awk 'NR==2 {print $4}')"
+  if (( free_mb < 2048 )); then die "only ${free_mb} MiB free on $(df -P "$d" | awk 'NR==2 {print $6}'); free space before installing"; fi
+  if (( free_mb < 5120 )); then warn "only ${free_mb} MiB free on $(df -P "$d" | awk 'NR==2 {print $6}')"; fi
+  break
+done
+declare -a CURRENT_MARKERS=()
 if [[ "$SKIP_IMAGES" == 0 ]]; then
   [[ ${#image_tars[@]} -gt 0 ]] || die "no images in ${B}/images"
   mkdir -p "${STATE_DIR}/imported"
@@ -218,6 +239,7 @@ if [[ "$SKIP_IMAGES" == 0 ]]; then
     rel="images/$(basename "$t")"
     sha="$(awk -v f="$rel" '$2==f {print $1}' "${B}/SHA256SUMS")"
     marker="${STATE_DIR}/imported/${sha}.refs"
+    CURRENT_MARKERS+=("$marker")
     if [[ -s "$marker" ]]; then
       all=1
       while IFS= read -r ref; do grep -qxF "$ref" <<<"$present" || { all=0; break; }; done < "$marker"
@@ -302,16 +324,33 @@ fi
 
 if secret_exists "$TLS_SECRET"; then
   log "secret ${TLS_SECRET} exists; left unchanged"
-elif [[ "$VALUES" == ec2 && "$DRY_RUN" == 0 ]]; then
+elif [[ "$DRY_RUN" == 1 ]]; then
+  log "dry run: would create a self-signed secret ${TLS_SECRET}"
+elif [[ "$SELF_SIGNED_TLS" == 0 ]]; then
+  warn "secret ${TLS_SECRET} is missing; create it from the plant CA cert (docs/runbooks/move-to-lan.md)"
+else
   command -v openssl >/dev/null || die "openssl is needed for the self-signed certificate"
-  openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=${TLS_HOST}" \
-    -addext "subjectAltName=DNS:${TLS_HOST},DNS:localhost,IP:127.0.0.1" \
-    -keyout "${SECRET_TMP}/tls.key" -out "${SECRET_TMP}/tls.crt" 2>/dev/null
+  # SANs: the --tls-host name, localhost (SSH port-forward), this host's names and IPv4
+  # addresses (pod and service ranges 10.42/10.43 left out).
+  san="DNS:${TLS_HOST},DNS:localhost,IP:127.0.0.1"
+  for n in "$(hostname -s 2>/dev/null || true)" "$(hostname -f 2>/dev/null || true)"; do
+    if [[ -n "$n" && "$n" != "$TLS_HOST" && "$n" =~ ^[A-Za-z0-9.-]+$ && ",${san}," != *",DNS:${n},"* ]]; then san+=",DNS:${n}"; fi
+  done
+  for ip in $(hostname -I 2>/dev/null || true); do
+    if [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ && "$ip" != 10.42.* && "$ip" != 10.43.* ]]; then san+=",IP:${ip}"; fi
+  done
+  openssl req -x509 -newkey rsa:2048 -nodes -days 825 -sha256 -subj "/CN=${TLS_HOST}" \
+    -addext "subjectAltName=${san}" -addext "extendedKeyUsage=serverAuth" \
+    -keyout "${SECRET_TMP}/tls.key" -out "${SECRET_TMP}/tls.crt" 2>"${SECRET_TMP}/openssl.err" \
+    || { cat "${SECRET_TMP}/openssl.err" >&2; die "openssl could not make the self-signed certificate"; }
   "${KC[@]}" -n "$NAMESPACE" create secret tls "$TLS_SECRET" --cert="${SECRET_TMP}/tls.crt" --key="${SECRET_TMP}/tls.key" >/dev/null
   label_secret "$TLS_SECRET"
-  log "created self-signed ${TLS_SECRET} for ${TLS_HOST} (browsers will warn; replace with a CA cert in W3-1)"
-else
-  warn "secret ${TLS_SECRET} is missing; create it from the plant CA cert (docs/runbooks/move-to-lan.md)"
+  # The public certificate only (never the key), so a PC can be told to trust it.
+  install -d -m 0755 /etc/skillsense/tls
+  install -m 0644 "${SECRET_TMP}/tls.crt" /etc/skillsense/tls/skillsense-selfsigned.crt
+  log "created self-signed ${TLS_SECRET}: ${san}"
+  log "  public cert: /etc/skillsense/tls/skillsense-selfsigned.crt (browsers warn until it is trusted)"
+  [[ "$VALUES" == ec2 ]] || warn "self-signed ${TLS_SECRET} on '${VALUES}': replace it with the plant CA cert (docs/runbooks/move-to-lan.md)"
 fi
 rm -rf -- "${SECRET_TMP:?}"/*
 
@@ -372,4 +411,36 @@ printf '%s\n' "${BUNDLE_VERSION}" > "${STATE_DIR}/installed-version"
 "${KC[@]}" -n "$NAMESPACE" get pods,svc,ingress,pvc -o wide
 "$HELM" history "$RELEASE" -n "$NAMESPACE" --max 5
 free -m
+df -h / /var/lib 2>/dev/null | awk '!seen[$0]++' || true
+
+# --- 11. prune --------------------------------------------------------------------------------
+# install-bundle pins every image it imports, so kubelet image GC never removes them. Keep the
+# pin on this release's and the previous release's images (rollback) and drop it from older
+# skillsense/* images, so GC may reclaim them when the disk passes image-gc-high-threshold.
+if [[ "$PRUNE" == 1 && "$SKIP_IMAGES" == 0 && ${#CURRENT_MARKERS[@]} -gt 0 ]]; then
+  mkdir -p "${STATE_DIR}/release-refs"
+  rr="${STATE_DIR}/release-refs"
+  cat -- "${CURRENT_MARKERS[@]}" | sed '/^$/d' | sort -u > "${rr}/current.new"
+  if [[ -f "${rr}/current" ]] && ! cmp -s "${rr}/current.new" "${rr}/current"; then mv -f "${rr}/current" "${rr}/previous"; fi
+  mv -f "${rr}/current.new" "${rr}/current"
+  keep="$(cat "${rr}/current" "${rr}/previous" 2>/dev/null | sort -u)"
+  # No refs read from the import output (unknown runtime output format): unpin nothing.
+  [[ -s "${rr}/current" ]] || { warn "no image refs recorded for this bundle; old images left pinned"; keep=""; }
+  if [[ -n "$keep" ]]; then
+    while IFS= read -r ref; do
+      [[ -n "$ref" ]] || continue
+      if grep -qxF "$ref" <<<"$keep"; then continue; fi
+      if "${CTR[@]}" images label "$ref" io.cri-containerd.pinned= >/dev/null 2>&1; then log "unpinned old image ${ref}"; fi
+    done < <("${CTR[@]}" images ls -q 2>/dev/null | grep -E '^(docker\.io/)?skillsense/' || true)
+  fi
+fi
+# Extracted bundle folders: keep this one and the newest other one; the .tar.gz files stay.
+if [[ "$PRUNE" == 1 && -d "$RELEASES_DIR" ]]; then
+  while IFS= read -r old; do
+    [[ "$(basename "$old")" == skillsense-bundle-* && "$old" != "$B" ]] || continue
+    rm -rf -- "$old"
+    log "removed old extracted bundle ${old}"
+  done < <(find "$RELEASES_DIR" -mindepth 1 -maxdepth 1 -type d -name 'skillsense-bundle-*' ! -path "$B" -printf '%T@ %p\n' \
+             | sort -rn | awk 'NR > 1 {print $2}')
+fi
 log "Skillsense ${BUNDLE_VERSION} installed in namespace ${NAMESPACE}. Log: ${LOG_FILE}"

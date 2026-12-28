@@ -299,7 +299,11 @@ def view(session: Session, b: Batch, ld: Loaded | None = None) -> dict[str, Any]
     names = reads.user_names(session, [e.created_by for e in events if e.created_by])
     paper = None
     if b.paper_version_id is not None and ld.paper is not None:
-        paper = {"paper_id": str(ld.paper.paper_id), "version": ld.paper.version}
+        paper = {
+            "paper_id": str(ld.paper.paper_id),
+            "version": ld.paper.version,
+            "version_id": str(ld.paper.version_id),
+        }
     cats = session.scalars(sa.select(BatchCategory.category_id).where(BatchCategory.batch_id == b.id)).all()
     hold = None
     if b.hold_status:
@@ -419,8 +423,8 @@ def not_eligible_reason(
 ) -> str | None:
     """Why someone cannot go in a batch of this training, or None (evaluation.ts notEligibleReason, RF-15).
 
-    shortcut: pathway / stage order checks (Not in their pathway, Finish stage N first) need W2-3's pathway engine;
-    they are not checked here yet. Add them through a port when app.modules.pathways exposes one.
+    The pathway and stage order checks (Not in their pathway, Finish stage N first, Waits for ... approval,
+    Pass ... first) come from `pathways.service.batch_block` (W2-8); refresher batches skip them.
     """
     if emp is None:
         return "Unknown employee"
@@ -432,6 +436,12 @@ def not_eligible_reason(
     ob = open_batch_of(session, plant_id, emp.id, [tid])
     if ob is not None and ob.id != skip_batch:
         return f"Already in {ob.name}"
+    if kind != "refresher":
+        from app.modules.pathways import service as pathways  # late import: pathways reads batches via approvals.org
+
+        why = pathways.batch_block(session, plant_id, emp.id, tid)
+        if why:
+            return why
     if emp.pending:
         return "Waits for approval to be added"
     mine = [r for r in past if r.employee_id == str(emp.id) and r.training_id == tr.rules.id]
@@ -961,11 +971,12 @@ def request_start(session: Session, user: CurrentUser, plant_id: uuid.UUID, batc
     may_run(session, user, b, FORM_ROLES)
     if b.hold_status == "pending":
         raise conflict("request-waiting", "The batch already waits for approval")
+    b.hold_status = "pending"  # the engine's batch handler clears it when the request is approved at once
     rid = approvals_port.submit_batch_start(session, b, user)
-    if rid is None:
+    if rid is None or b.hold_status is None:
         b.hold_request_id, b.hold_status, b.hold_note = None, None, None
         session.flush()
-        return {"status": "done", "approval_request_id": None, "resource_id": str(b.id)}
+        return {"status": "done", "approval_request_id": str(rid) if rid else None, "resource_id": str(b.id)}
     b.hold_request_id, b.hold_status, b.hold_note = rid, "pending", None
     _event(session, b, user, "Sent for approval to start")
     session.flush()
@@ -984,6 +995,15 @@ def on_start_decided(
         else:
             b.hold_status, b.hold_note = "returned", note
             _event(session, b, None, f"Sent back: {note or ''}")
+    session.flush()
+
+
+def on_start_withdrawn(session: Session, plant_id: uuid.UUID, batch_ids: Iterable[uuid.UUID]) -> None:
+    """The sender pulled the start request back: the batch is not held any more and may be sent again."""
+    for bid in batch_ids:
+        b = get_batch_row(session, plant_id, bid, lock=True)
+        b.hold_request_id, b.hold_status, b.hold_note = None, None, None
+        _event(session, b, None, "Start request withdrawn")
     session.flush()
 
 
@@ -1364,7 +1384,11 @@ def _finalise(session: Session, b: Batch, ld: Loaded, user: CurrentUser | None, 
     _event(session, b, user, what)
     told = rl.informed_roles(ld.t.flow)
     if told:
-        # TODO(W2-1 notices): send a notice to these roles; the event records who should be told.
+        from app.modules.inbox import service as inbox  # late import: inbox reads batches through approvals.org
+
+        inbox.notify_roles(
+            session, b.plant_id, b.shop_id, list(told), f"{b.name}: results are final", f"/batches/{b.id}", what
+        )
         _event(session, b, None, f"Told {', '.join(told)}: results are final")
     session.flush()
 
@@ -1677,6 +1701,100 @@ def waiting_lists(
                 no.append({"employee_id": str(p.id), "reason": why})
         out.append({"training_id": str(tid), "employee_ids": ok, "not_eligible": no})
     return out
+
+
+# ---------------------------------------------------------------- standing (getEmployeeStanding, W2-8)
+def standing(
+    session: Session, user: CurrentUser, plant_id: uuid.UUID, employee_id: uuid.UUID, *, today: date | None = None
+) -> dict[str, Any]:
+    """Where a person stands on each training of their pathway (evaluation.ts stateOf / rewardsHeld).
+
+    Trainings: the live pathway's items of their shop and category, plus any training they have a result of.
+    States: done_elsewhere / skipped (override), in_batch (open batch of the training or its refresher training),
+    retrain (marked, not passed since), failed, refresher_due (due within 45 days or overdue), passed, pending.
+    shortcut: repeat-test series (in_series), expiry plans and de-skilling (de_skilled) are not computed yet;
+    a series counts by its latest result. Add them with the series rules of evaluation.ts seriesOf.
+    """
+    plant_of(user, plant_id)
+    if is_trainee(user) and user.user_id != str(employee_id):
+        raise forbidden("a trainee reads only their own standing")
+    if not is_trainee(user):
+        staff_plant(user, plant_id)
+    emp = reads.employees(session, plant_id, [employee_id]).get(employee_id)
+    if emp is None:
+        raise ProblemError(404, "not-found", "employee not found in this plant")
+    today = today or utcnow().date()
+    from app.modules.pathways import service as pathways  # late import: pathways reads batches via approvals.org
+
+    j = pathways.journey_of(session, plant_id, employee_id)
+    past = [r for r in past_results(session, plant_id, [employee_id])]
+    every = _trainings(session, plant_id, {r.training_id for r in past} | set(j.items if j else ()))
+    main_of = {tid: t.refresher_for or tid for tid, t in every.items()}
+    refresher_of = {t.refresher_for: tid for tid, t in every.items() if t.refresher_for}
+    order = list(dict.fromkeys([*(j.items if j else ()), *(main_of.get(r.training_id, r.training_id) for r in past)]))
+    open_pairs = {t for e, t in _open_pairs(session, plant_id) if e == str(employee_id)}
+    ovs = {
+        str(r.training_id): r.status
+        for r in session.execute(
+            sa.select(reads.override_t.c.training_id, reads.override_t.c.status).where(
+                reads.override_t.c.employee_id == employee_id, reads.override_t.c.deleted_at.is_(None)
+            )
+        )
+    }
+    retrains = {
+        str(t): at.date()
+        for t, at in session.execute(
+            sa.text("SELECT training_id, created_at FROM employee_retrain WHERE employee_id = :e"), {"e": employee_id}
+        )
+    }
+    soon = today + timedelta(days=rl.DUE_SOON_DAYS)
+    rows: list[dict[str, Any]] = []
+    for tid in order:
+        t = every.get(tid)
+        if t is None or t.refresher_for:
+            continue
+        rs = sorted((r for r in past if main_of.get(r.training_id, r.training_id) == tid), key=lambda r: r.on)
+        last = rs[-1] if rs else None
+        last_id = None
+        if last is not None:
+            last_id = session.scalar(
+                sa.select(Result.id)
+                .where(Result.employee_id == employee_id, Result.training_id == uuid.UUID(last.training_id))
+                .order_by(Result.result_on.desc(), Result.created_at.desc())
+                .limit(1)
+            )
+        row: dict[str, Any] = {"training_id": tid, "last_result_id": last_id, "due_on": None, "reason": None}
+        passes = [r for r in rs if r.passed]
+        ref = refresher_of.get(tid)
+        if tid in ovs:
+            row["state"] = "done_elsewhere" if ovs[tid] == "done" else "skipped"
+        elif tid in open_pairs or (ref is not None and ref in open_pairs):
+            row["state"] = "in_batch"
+        elif tid in retrains and not any(r.on >= retrains[tid] for r in passes):
+            row["state"], row["reason"] = "retrain", "Marked for re-training"
+        elif last is None:
+            row["state"] = "pending"
+        elif not last.passed:
+            row["state"] = "failed"
+            row["reason"] = "Failed the refresher" if last.training_id != tid or last.kind == "refresher" else None
+        else:
+            due = rl.refresher_due_on(t, passes[-1].on)
+            row["due_on"] = due
+            row["state"] = "refresher_due" if due is not None and due <= soon else "passed"
+        rows.append(row)
+    # Rewards of passed results of the trainings still held (the training itself or its refresher training).
+    held = {r["training_id"] for r in rows if r["state"] in ("passed", "refresher_due", "in_batch")}
+    held_ids = [uuid.UUID(t) for t, m in main_of.items() if m in held]
+    rewards = (
+        session.scalars(
+            sa.select(ResultReward.outcome_id)
+            .join(Result, Result.id == ResultReward.result_id)
+            .where(Result.employee_id == employee_id, Result.passed.is_(True), Result.training_id.in_(held_ids))
+        ).all()
+        if held_ids
+        else []
+    )
+    return {"employee_id": employee_id, "trainings": rows, "rewards_held": list(dict.fromkeys(rewards))}
 
 
 def refreshers_due(

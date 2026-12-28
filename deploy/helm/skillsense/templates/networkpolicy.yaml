@@ -63,7 +63,7 @@ spec:
         - protocol: TCP
           port: 8000
 ---
-# 4. Database clients (backend, migrate, hr-sync, backup) -> DNS and the database.
+# 4. Database clients (backend, migrate, hr-sync, backup, exam-sweep, result-deadlines) -> DNS and the database.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -78,7 +78,7 @@ spec:
     matchExpressions:
       - key: app.kubernetes.io/component
         operator: In
-        values: ["backend", "migrate", "hr-sync", "backup"]
+        values: ["backend", "migrate", "hr-sync", "backup", "exam-sweep", "result-deadlines"]
   policyTypes: ["Egress"]
   egress:
     - to:
@@ -127,7 +127,7 @@ spec:
             matchExpressions:
               - key: app.kubernetes.io/component
                 operator: In
-                values: ["backend", "migrate", "hr-sync", "backup"]
+                values: ["backend", "migrate", "hr-sync", "backup", "exam-sweep", "result-deadlines"]
       ports:
         - protocol: TCP
           port: {{ .Values.database.port }}

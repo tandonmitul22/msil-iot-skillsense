@@ -215,6 +215,7 @@ class Hold(Out):
 class PinnedPaper(Out):
     paper_id: uuid.UUID
     version: int
+    version_id: uuid.UUID | None = None  # the pinned paper_version row (W2-8)
 
 
 class Moved(Out):
@@ -344,3 +345,32 @@ class WaitingList(Out):
     training_id: uuid.UUID
     employee_ids: list[uuid.UUID]
     not_eligible: list[NotEligible] = Field(default_factory=list)
+
+
+StandingState = Literal[
+    "passed",
+    "failed",
+    "in_batch",
+    "pending",
+    "refresher_due",
+    "skipped",
+    "done_elsewhere",
+    "at_station",
+    "in_series",
+    "de_skilled",
+    "retrain",
+]
+
+
+class TrainingStanding(Out):
+    training_id: uuid.UUID
+    state: StandingState
+    last_result_id: uuid.UUID | None = None
+    due_on: date | None = None
+    reason: str | None = None
+
+
+class Standing(Out):
+    employee_id: uuid.UUID
+    trainings: list[TrainingStanding]
+    rewards_held: list[uuid.UUID] = Field(default_factory=list)

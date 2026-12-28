@@ -4,9 +4,15 @@
 #   helm upgrade --install skillsense deploy/helm/skillsense \
 #     -n skillsense --create-namespace -f deploy/values-ec2.yaml
 #
-# Memory budget (brief): k3s ~500 MB, postgres <= 256 MiB, backend <= 256 MiB,
-# frontend <= 32 MiB. Steady-state limits below add up to 544 MiB; the nightly jobs
-# (backup 128 MiB, hr-sync 256 MiB) run one at a time at night.
+# Memory (1.5 GB RAM + 2 GB swap; numbers in docs/build/reports/W2-7.md): steady pod limits are
+# frontend 32 + backend 256 + postgres 256 + exam-sweep 160 = 704 MiB, requests 416 MiB.
+# result-deadlines (192 MiB, a few seconds every 15 min), backup (128 MiB) and hr-sync
+# (256 MiB) come on top for a short time. Pods do not swap (kubelet NoSwap); swap holds
+# the idle pages of k3s and the OS.
+#
+# Disk (30 GB root, local-path PVCs share it and sizes are not enforced): postgres 4Gi +
+# uploads 3Gi + backup 4Gi = 11Gi. local-path cannot resize a PVC, so these sizes are
+# fixed at the first install.
 
 persistence:
   storageClass: local-path
@@ -35,7 +41,8 @@ backend:
     FORWARDED_ALLOW_IPS: "*"
   uploads:
     enabled: true
-    size: 2Gi
+    # Photos (2 MB cap) and training material (50 MB cap per file).
+    size: 3Gi
     accessMode: ReadWriteOnce
   resources:
     requests:
@@ -48,7 +55,8 @@ backend:
 postgres:
   enabled: true
   storage:
-    size: 5Gi
+    # One plant's data plus up to 256 MB of WAL (max_wal_size).
+    size: 4Gi
   resources:
     requests:
       cpu: 50m
@@ -59,7 +67,8 @@ postgres:
 
 backup:
   storage:
-    size: 5Gi
+    # keep=7 custom-format dumps; pg_dump -Fc is several times smaller than the database.
+    size: 4Gi
   resources:
     requests:
       cpu: 20m
@@ -93,3 +102,21 @@ networkPolicy:
 
 pdb:
   enabled: false
+
+examSweep:
+  resources:
+    requests:
+      cpu: 20m
+      memory: 80Mi
+    limits:
+      cpu: 500m
+      memory: 160Mi
+
+resultDeadlines:
+  resources:
+    requests:
+      cpu: 20m
+      memory: 80Mi
+    limits:
+      cpu: 500m
+      memory: 192Mi

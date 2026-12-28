@@ -18,6 +18,8 @@ from typing import Any
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
+from app.core.errors import ProblemError
+
 MAX_LIMIT = 200
 # Roles that see the answer key: the paper authors and evaluators of the spec's getPaper x-roles.
 KEY_ROLES = frozenset({"central", "vic", "sadmin", "ct", "cc", "qic", "sup", "lic", "hr", "mgr", "tm"})
@@ -40,14 +42,13 @@ def now() -> datetime:
     return datetime.now(UTC)
 
 
-class ServiceError(Exception):
-    """A business rule refused the call. The router turns it into an HTTPException (problem+json)."""
+class ServiceError(ProblemError):
+    """A business rule refused the call. It is a ProblemError, so the global handler answers with problem+json also
+    when another module (approvals previews, the exam engine) calls these services outside service_errors()."""
 
     def __init__(self, status: int, code: str, detail: str = "") -> None:
-        super().__init__(detail or code)
-        self.status = status
-        self.code = code
-        self.detail = detail
+        super().__init__(status, code, detail or None)
+        self.detail: str = detail
 
 
 def not_found(what: str) -> ServiceError:

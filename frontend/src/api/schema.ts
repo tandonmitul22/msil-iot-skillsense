@@ -68,12 +68,14 @@ export type LoginRequest = {
 };
 
 export type EmployeeOtpRequest = {
-  plant_id: string;
+  /** Optional: the install's plant when left out (one plant per install) */
+  plant_id?: string;
   emp_no: string;
 };
 
 export type EmployeeLoginRequest = {
-  plant_id: string;
+  /** Optional: the install's plant when left out (one plant per install) */
+  plant_id?: string;
   emp_no: string;
   otp?: string;
   /** Short-lived join token from an exam session QR code */
@@ -84,9 +86,11 @@ export type RefreshRequest = {
   refresh_token: string;
 };
 
+/** The refresh token is not in the body: it is the httpOnly cookie ss_refresh (W2-8). */
 export type TokenPair = {
   access_token: string;
-  refresh_token: string;
+  /** @deprecated Not sent any more */
+  refresh_token?: string;
   token_type: "Bearer";
   /** Seconds until the access token expires */
   expires_in: number;
@@ -551,6 +555,10 @@ export type StepDef = {
     role_code?: RoleCode;
     people?: string[];
   }[];
+  /** Result workflows only: when the step applies */
+  when?: "always" | "any_fail" | "all_pass" | "low" | null;
+  /** Result workflows only: score (%) below which a `low` step applies */
+  low?: number | null;
 };
 
 export type Due = {
@@ -643,6 +651,18 @@ export type ResultFlow = {
   steps?: StepDef[];
   second_test?: boolean;
   due?: Due | null;
+  /** Steps after a second test */
+  retest?: StepDef[];
+  on_fail?: FailRule | null;
+};
+
+/** When a trainee does not pass: re-train and retest the failed sub-topics or all, rounds, what comes after */
+export type FailRule = {
+  retrain?: "failed" | "all";
+  retest?: "failed" | "all";
+  tries?: number;
+  after?: "decide" | "whole" | "stop";
+  decide_role_code?: RoleCode | null;
 };
 
 export type TrainingDocument = {
@@ -763,6 +783,8 @@ export type PathwayItem = {
   duration?: number;
   start_day?: number;
   order?: number;
+  /** Chosen person per evaluator / approver step */
+  assignees?: string[] | null;
 };
 
 export type PathwayStage = {
@@ -773,8 +795,24 @@ export type PathwayStage = {
   decided_by?: RoleCode | null;
   training_ids?: string[];
   needs_previous?: boolean;
+  /** Not stored per stage (each evaluator has its own mode in `evaluators`) */
   eval_mode?: "Pass / Fail" | "Score" | "Record only";
+  /** {max: n}; an integer n is accepted on input */
   attempts?: Record<string, unknown> | null;
+  paper_by?: RoleCode | null;
+  /** Parts of the paper owned by another role ({id, name, roleId}) */
+  sections?: Record<string, unknown>[];
+  /** In order ({id, roleId, mode}) */
+  evaluators?: Record<string, unknown>[];
+  min_days?: number;
+  on_fail?: "Retest" | "Escalate";
+  escalate_to?: RoleCode | null;
+  decisions?: string[];
+  /** Trainings of this stage in order (each after the one above it is passed) */
+  in_order?: boolean;
+  retriggers?: string[];
+  on_refresher_fail?: "Drop one level" | "Remove qualification" | "No change";
+  batch_workflow_id?: string | null;
 };
 
 export type PathwayContent = {
@@ -933,11 +971,30 @@ export type GatePassInput = {
 
 export type Question = {
   question_key: string;
-  type: "single" | "multi" | "truefalse" | "text" | "okng" | "photo";
+  /** subjective = the prototype's name for text (written answer); both are stored as sent */
+  type: "single" | "multi" | "truefalse" | "text" | "okng" | "photo" | "subjective";
   text: string;
   lang?: string;
   /** What the operator sees, in the paper language */
   op_text?: string;
+  input?: "Text" | "Image" | "Audio";
+  /** Image of the question (uploaded file path) */
+  image?: string | null;
+  /** Audio of the question (uploaded file path) */
+  audio?: string | null;
+  /** Answer key of an OK/NG question. Same visibility as correct */
+  okng?: "OK" | "NG";
+  /** Model answer of a written question. Same visibility as correct */
+  answer_key?: string;
+  /** The trainee may answer in writing */
+  written?: boolean;
+  /** The trainee may answer by voice */
+  voice?: boolean;
+  voice_eval?: "OK/NG" | "Marks";
+  /** Photo evidence with the answer */
+  evidence?: "None" | "Optional" | "Required";
+  /** Must be answered; its sub-topic must be taught before the test opens */
+  mandatory?: boolean;
   options?: string[];
   /** Answer key. Returned only to paper authors and evaluators, never in an attempt */
   correct?: number[];
@@ -953,6 +1010,10 @@ export type ChecklistStep = {
   text: string;
   kind?: string;
   marks?: number;
+  /** What to watch for */
+  key_point?: string | null;
+  /** How the evaluator checks it */
+  check?: string | null;
 };
 
 export type PaperContent = {
@@ -1024,7 +1085,9 @@ export type PaperRequest = {
 };
 
 export type PaperOverviewRow = {
-  training_id: string;
+  /** Null for an assessment paper (see assessment_id) */
+  training_id?: string | null;
+  assessment_id?: string | null;
   paper_id?: string | null;
   paper_key: string;
   label?: string;
@@ -1245,6 +1308,8 @@ export type Batch = {
   paper?: {
     paper_id?: string;
     version?: number;
+    /** The pinned paper_version */
+    version_id?: string | null;
   } | null;
   from_batch_id?: string | null;
   moved?: {
@@ -1456,10 +1521,11 @@ export type ExamSession = {
   limit_min?: number | null;
   opened_at: string;
   closed_at?: string | null;
+  /** Null for a training judged without a paper (typed marks, no evaluation) */
   paper: {
     paper_id: string;
     version: number;
-  };
+  } | null;
   /** URL for the QR code shown to trainees (devices mode) */
   join_url?: string | null;
   /** Server clock when this response was made */
@@ -1578,6 +1644,24 @@ export type MarksInput = {
   marks: number | null;
 };
 
+export type SignInCodesRequest = {
+  /** Only these people (a tablet that lost its sign-in); all people of the session when left out */
+  employee_ids?: string[];
+};
+
+export type SignInCode = {
+  employee_id: string;
+  emp_no: string;
+  name: string;
+  code: string;
+  expires_at: string;
+};
+
+export type SignInCodes = {
+  data: SignInCode[];
+  server_time: string;
+};
+
 export type JoinCode = {
   join_url: string;
   qr_token: string;
@@ -1653,7 +1737,8 @@ export type WorkflowStep = {
 };
 
 export type WorkflowInput = {
-  shop_id: string;
+  /** Null or left out = a plant-wide workflow */
+  shop_id?: string | null;
   name: string;
   use: "pathway" | "configuration" | "content" | "paper" | "batch" | "employee" | "pathway_delete" | "stage";
   steps: WorkflowStep[];
@@ -1671,7 +1756,8 @@ export type Workflow = {
   id: string;
   plant_id: string;
   workflow_key?: string;
-  shop_id: string;
+  /** Null = plant-wide */
+  shop_id: string | null;
   name: string;
   use: "pathway" | "configuration" | "content" | "paper" | "batch" | "employee" | "pathway_delete" | "stage";
   steps: WorkflowStep[];
@@ -1886,7 +1972,10 @@ export type StationGap = {
 
 export type StationLead = {
   shop_id?: string;
-  kind: "line" | "role";
+  /** offline rows come only with include_offline=true */
+  kind: "line" | "role" | "offline";
+  group_code?: string | null;
+  staff_no?: string | null;
   code: string;
   employee_id?: string | null;
   name?: string;

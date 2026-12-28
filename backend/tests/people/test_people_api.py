@@ -1,23 +1,21 @@
-"""Employees, approval hook (WF-17), overrides, retrains, profile, photo, import, intake batches, HR sync."""
+"""Employees, approval hook (WF-17), overrides, retrains, profile, photo, import,
+intake batches (HR sync: tests/hrsync/)."""
 
 from __future__ import annotations
 
-import sqlite3
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
-from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select, text
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.jobs import hr_sync
 from app.modules.auth.service import encode_access
 from app.modules.people import files, service
-from app.modules.people.models import Employee, EmployeeHistory, EmployeeProfile
+from app.modules.people.models import EmployeeHistory, EmployeeProfile
 from tests.auth._db import World, make_training, problem
 
 
@@ -276,71 +274,3 @@ def test_import_file(client: TestClient, w: World, db: Session, no_hook: None) -
     assert client.get(w.p("/employees"), params={"emp_no": "EMP-4501"}, headers=h).json()["data"] == []
     r = client.post(w.p("/employee-imports"), files={"file": ("p.csv", csv.encode(), "text/csv")}, headers=h)
     assert r.status_code == 422 and problem(r)["code"] == "validation-failed"
-
-
-# ---------------------------------------------------------------- HR sync
-def _hr_rows(w: World) -> list[dict[str, Any]]:
-    base = {"plant_code": w.plant.code, "category_code": "FTE", "shift": "A", "joined_on": "2026-12-20"}
-    return [
-        {
-            **base,
-            "emp_no": "emp-4303",
-            "name": "Harish Joshi",
-            "dept_code": "AS3",
-            "blood_group": "O+",
-            "attendance_pct": 92.3,
-        },
-        {**base, "emp_no": "EMP-4304", "name": "Nisha Gupta", "dept_code": "PA-WE1"},
-        {**base, "emp_no": "EMP-4305", "name": "No Shop", "dept_code": "ZZ9"},
-        {**base, "emp_no": "EMP-4306", "name": "Bad Shift", "dept_code": "AS3", "shift": "Q"},
-    ]
-
-
-def test_hr_sync_upserts_and_is_idempotent(db: Session, w: World) -> None:
-    out = hr_sync.apply_rows(db, w.plant.id, _hr_rows(w), {"AS3": "PA-AS1"})
-    assert out.summary == "2 new, 0 updated, 2 not mapped" and out.pending == 2
-    harish = db.scalars(select(Employee).where(Employee.plant_id == w.plant.id, Employee.emp_no == "EMP-4303")).one()
-    assert harish.shop_id == w.shop.id and harish.source == "HR" and harish.joined_at.date() == date(2026, 12, 20)
-    again = hr_sync.apply_rows(db, w.plant.id, _hr_rows(w), {"AS3": "PA-AS1"})
-    assert again.summary == "0 new, 0 updated, 2 not mapped"
-    rows = _hr_rows(w)
-    rows[0]["name"] = "Harish C. Joshi"
-    harish.shift = "C"  # changed in the app: HR keeps it
-    db.flush()
-    assert hr_sync.apply_rows(db, w.plant.id, rows, {"AS3": "PA-AS1"}).summary.startswith("0 new, 1 updated")
-    db.refresh(harish)
-    assert harish.name == "Harish C. Joshi" and harish.shift == "C"
-    harish.deleted_at = datetime.now(UTC)  # removed in the app: not brought back
-    db.flush()
-    assert hr_sync.apply_rows(db, w.plant.id, rows, {"AS3": "PA-AS1"}).summary.startswith("0 new")
-
-
-def test_hr_sync_reads_a_sql_view(tmp_path: Path, db: Session, w: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    src = tmp_path / "hr.db"
-    con = sqlite3.connect(src)
-    con.execute("CREATE TABLE hr (plant_code, emp_no, name, dept_code, category_code, shift, joined_on, mobile)")
-    con.execute(
-        "INSERT INTO hr VALUES (?, 'EMP-7001', 'Asha Rani', 'AS3', 'FTE', 'B', '2026-12-01', '+91 90000')",
-        (w.plant.code,),
-    )
-    con.execute("INSERT INTO hr VALUES ('OTHER', 'EMP-7002', 'Other Plant', 'AS3', 'FTE', 'B', '2026-12-01', NULL)")
-    con.execute("CREATE VIEW skillsense_employees AS SELECT * FROM hr")
-    con.commit()
-    con.close()
-    rows = hr_sync.fetch_rows(f"sqlite:///{src.as_posix()}", "skillsense_employees", w.plant.code)
-    assert [r["emp_no"] for r in rows] == ["EMP-7001"]
-    with pytest.raises(ValueError):
-        hr_sync.fetch_rows(f"sqlite:///{src.as_posix()}", "x; DROP TABLE hr", w.plant.code)
-    monkeypatch.setenv("HR_SOURCE_URL", f"sqlite:///{src.as_posix()}")
-    from app.core.config import get_settings
-    from app.modules.org.jobs import run_job
-
-    get_settings.cache_clear()
-    run = run_job(db, "hr-sync", w.plant.id)
-    assert run.status == "done" and run.summary == "1 new, 0 updated, 0 not mapped"
-    prof = db.scalars(
-        select(EmployeeProfile)
-        .join(Employee, Employee.id == EmployeeProfile.employee_id)
-        .where(Employee.emp_no == "EMP-7001")
-    ).one()
-    assert prof.mobile == "+91 90000"

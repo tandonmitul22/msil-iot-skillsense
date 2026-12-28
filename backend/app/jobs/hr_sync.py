@@ -1,67 +1,116 @@
-"""HR sync job (W2-1): pull joiners and HR fields from the HR database view, upsert employees, record a job_run.
+"""HR sync job (W2-1, W2-8): pull joiners, leavers and HR fields from the HR feed, upsert employees, record a job_run.
 
-Run: python -m app.jobs.hr_sync [--plant CODE]   (Helm CronJob hrSync.command; also POST .../jobs/hr-sync/runs)
+Run: python -m app.jobs.hr_sync [--mode full|delta] [--plant CODE]   (default delta, every plant)
+     Helm CronJob hrSync.command; also POST .../jobs/hr-sync/runs (always delta).
+Contract: docs/hr-feed.md.
 
-Source: HR_SOURCE_URL (SQLAlchemy URL, from the Kubernetes Secret) and SKILLSENSE_HR_SOURCE_VIEW (a view or
-table name). The view has one row per person with these columns:
-  required  plant_code, emp_no, name, dept_code, category_code, shift, joined_on
-  optional  any employee_profile field (dob, gender, blood_group, mobile, emergency_contact, home_address,
-            languages, supervisor_name, line, station_text, contract, skill_level_text, attendance_pct,
-            kaizens, safety_days, education)
-dept_code maps to a shop by SKILLSENSE_HR_SHOP_MAP (default {"AS3": "PA-AS1"}) or is a shop code itself.
+Source (SKILLSENSE_HR_SOURCE):
+  db   HR_SOURCE_URL (SQLAlchemy URL, from the Kubernetes Secret) and SKILLSENSE_HR_SOURCE_VIEW (a view or table).
+       Filtered in SQL, parameterised: plant_code = :plant_code [AND updated_at > :since].
+  csv  dev only (SKILLSENSE_ENVIRONMENT=dev): the fake sample SKILLSENSE_HR_SAMPLE_PATH (db/seed/hr-sample.csv),
+       read through the same column map and filtered the same way in Python.
+SKILLSENSE_HR_COLUMN_MAP (JSON, logical name -> source column) renames the source columns; unset names keep
+their logical name. Keys must be logical names (hr-feed.md section 1 or an employee_profile field), values plain
+identifiers, and no two names may share a source column; a bad map fails the run with 503.
 
-Idempotent: a second run with the same rows changes nothing. New people come in with source HR and a 'join'
-history line (HR sync never asks for approval). Existing people get their HR name and profile fields; the shop,
-category and shift the app may have changed are kept. People removed in the app are not brought back.
-Rows that cannot be mapped (unknown shop or category, bad shift) are counted as pending in the job status.
+Modes. full reads every row of the plant. delta reads rows with updated_at > (watermark of the last done hr-sync
+run of the plant that has one) minus SKILLSENSE_HR_OVERLAP_MIN (default 60); with no such run it reads every row
+and records mode full. The run stores the max updated_at it read (never below the previous watermark; the previous
+one when no rows came). Naive HR times are read as UTC.
+
+Rows (upsert by plant + emp_no, so re-running is safe):
+  - status must be active, inactive or left (any case); a bad emp_no, a bad status or a repeated emp_no is pending.
+  - leaver = status left or left_on set: a live employee is soft removed (deleted_at, deleted_by NULL) with a 'leave'
+    history line (0007). A leaver not in the app, or already removed, is skipped.
+  - inactive without left_on: skipped (no create, no update), counted.
+  - active, new person: needs name, dept_code -> shop (SKILLSENSE_HR_SHOP_MAP, or a shop code itself), a category
+    (code or name), shift A/B/C (employee.shift CHECK; blank or G is pending) and joined_on. Comes in with source
+    HR and a 'join' history line (no approval).
+  - active, existing person: HR name and profile fields are updated; the shop, category and shift the app owns
+    are kept, so dept/category/shift are not checked.
+  - people removed in the app (soft deleted) are never brought back or changed; a person missing from the feed is
+    never touched.
+designation, supervisor_emp_no and mobile_last4 are read but not stored (no column yet).
 """
 
 from __future__ import annotations
 
 import argparse
+import csv
 import logging
 import re
 import sys
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Any
+from pathlib import Path
+from typing import Any, Literal
 
-from sqlalchemy import create_engine, select, text
+from sqlalchemy import DateTime, bindparam, create_engine, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.db import get_engine
 from app.core.errors import ProblemError
 from app.modules.org.jobs import JobOutcome, run_job
-from app.modules.org.models import Plant, Shop
+from app.modules.org.models import JobRun, Plant, Shop
 from app.modules.people.models import PROFILE_FIELDS, Employee, EmployeeHistory, EmployeeProfile
 from app.modules.people.service import categories_by_key, normalise_emp_no
 
 log = logging.getLogger("app.jobs.hr_sync")
 
-REQUIRED = ("plant_code", "emp_no", "name", "dept_code", "category_code", "shift", "joined_on")
+Mode = Literal["full", "delta"]
+FEED_COLUMNS = (
+    "plant_code",
+    "emp_no",
+    "name",
+    "dept_code",
+    "category_code",
+    "designation",
+    "shift",
+    "joined_on",
+    "left_on",
+    "status",
+    "supervisor_emp_no",
+    "mobile_last4",
+    "updated_at",
+)
+LOGICAL_COLUMNS = FEED_COLUMNS + tuple(f for f in PROFILE_FIELDS if f not in FEED_COLUMNS)
+STATUSES = ("active", "inactive", "left")
+SHIFTS = ("A", "B", "C")  # employee.shift CHECK (0001_initial)
 VIEW_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$")
+IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 EMP_NO_RE = re.compile(r"^[A-Za-z0-9-]{3,20}$")
 
 
-def _view_sql(view: str, dialect_quote: Any) -> str:
-    if not VIEW_RE.match(view):
-        raise ValueError("SKILLSENSE_HR_SOURCE_VIEW must be a plain name or schema.name")
-    return ".".join(dialect_quote(p) for p in view.split("."))
+# ---------------------------------------------------------------- column map, dates, delta window
+def column_map(raw: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Full logical -> source column map from SKILLSENSE_HR_COLUMN_MAP (identity for unset names)."""
+    raw = raw or {}
+    unknown = sorted(set(raw) - set(LOGICAL_COLUMNS))
+    if unknown:
+        raise ValueError(f"SKILLSENSE_HR_COLUMN_MAP has unknown names: {', '.join(unknown)}")
+    bad = sorted(k for k, v in raw.items() if not isinstance(v, str) or not IDENT_RE.match(v))
+    if bad:
+        raise ValueError(f"SKILLSENSE_HR_COLUMN_MAP values must be plain column names: {', '.join(bad)}")
+    cmap = {name: raw.get(name, name) for name in LOGICAL_COLUMNS}
+    sources = [v.lower() for v in cmap.values()]
+    shared = sorted({v for v in sources if sources.count(v) > 1})
+    if shared:
+        raise ValueError(f"SKILLSENSE_HR_COLUMN_MAP maps two names to one column: {', '.join(shared)}")
+    return cmap
 
 
-def fetch_rows(source_url: str, view: str, plant_code: str) -> list[dict[str, Any]]:
-    """Rows of the HR view for one plant (read only, parameterised)."""
-    engine = create_engine(source_url, pool_pre_ping=True)
-    try:
-        name = _view_sql(view, engine.dialect.identifier_preparer.quote)
-        sql = text(f"SELECT * FROM {name} WHERE plant_code = :plant_code")  # noqa: S608 - name checked and quoted
-        with engine.connect() as conn:
-            return [dict(r._mapping) for r in conn.execute(sql, {"plant_code": plant_code})]
-    finally:
-        engine.dispose()
+def to_logical(row: Mapping[Any, Any], cmap: Mapping[str, str]) -> dict[str, Any]:
+    """Rename a source row to logical names (case-insensitive); columns not in the map are dropped."""
+    inverse = {src.lower(): name for name, src in cmap.items()}
+    out: dict[str, Any] = {}
+    for k, v in row.items():
+        name = inverse.get(str(k).lower())
+        if name is not None:
+            out[name] = v
+    return out
 
 
 def _as_date(v: Any) -> date | None:
@@ -77,6 +126,120 @@ def _as_date(v: Any) -> date | None:
     return None
 
 
+def as_datetime(v: Any) -> datetime | None:
+    """An updated_at value as an aware datetime. shortcut: naive values are taken as UTC; add a setting for the
+    HR server's zone if the real feed sends naive local times."""
+    if isinstance(v, datetime):
+        dt = v
+    elif isinstance(v, date):
+        dt = datetime.combine(v, time.min)
+    elif isinstance(v, str) and v.strip():
+        try:
+            dt = datetime.fromisoformat(v.strip())
+        except ValueError:
+            return None
+    else:
+        return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+
+
+def previous_watermark(session: Session, plant_id: uuid.UUID) -> datetime | None:
+    """Watermark of the last done hr-sync run of the plant that has one."""
+    return session.scalars(
+        select(JobRun.watermark)
+        .where(
+            JobRun.plant_id == plant_id,
+            JobRun.job_name == "hr-sync",
+            JobRun.status == "done",
+            JobRun.watermark.is_not(None),
+        )
+        .order_by(JobRun.started_at.desc().nulls_last(), JobRun.created_at.desc())
+        .limit(1)
+    ).first()
+
+
+def delta_since(mode: Mode, previous: datetime | None, overlap_min: int) -> datetime | None:
+    """Lower bound (exclusive) of updated_at for this run; None = read every row (full)."""
+    if mode == "full" or previous is None:
+        return None
+    return previous - timedelta(minutes=overlap_min)
+
+
+def next_watermark(rows: Iterable[Mapping[str, Any]], previous: datetime | None) -> datetime | None:
+    """Max updated_at read, never below the previous watermark (overlap rows are older)."""
+    seen = [dt for r in rows if (dt := as_datetime(r.get("updated_at"))) is not None]
+    if previous is not None:
+        seen.append(previous)
+    return max(seen, default=None)
+
+
+# ---------------------------------------------------------------- sources
+def _view_sql(view: str, dialect_quote: Any) -> str:
+    if not VIEW_RE.match(view):
+        raise ValueError("SKILLSENSE_HR_SOURCE_VIEW must be a plain name or schema.name")
+    return ".".join(dialect_quote(p) for p in view.split("."))
+
+
+def fetch_rows(
+    source_url: str,
+    view: str,
+    plant_code: str,
+    cmap: Mapping[str, str] | None = None,
+    since: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """Rows of the HR view for one plant, renamed to logical names (read only, parameterised)."""
+    cmap = cmap or column_map()
+    engine = create_engine(source_url, pool_pre_ping=True)
+    try:
+        quote = engine.dialect.identifier_preparer.quote
+        name = _view_sql(view, quote)
+        where = f"{quote(cmap['plant_code'])} = :plant_code"
+        params: dict[str, Any] = {"plant_code": plant_code}
+        if since is not None:
+            where += f" AND {quote(cmap['updated_at'])} > :since"
+            params["since"] = since
+        sql = text(f"SELECT * FROM {name} WHERE {where}")  # noqa: S608 - names checked and quoted
+        if since is not None:
+            sql = sql.bindparams(bindparam("since", type_=DateTime(timezone=True)))
+        with engine.connect() as conn:
+            return [to_logical(r._mapping, cmap) for r in conn.execute(sql, params)]
+    finally:
+        engine.dispose()
+
+
+def read_csv(
+    path: Path, plant_code: str, cmap: Mapping[str, str] | None = None, since: datetime | None = None
+) -> list[dict[str, Any]]:
+    """Dev source: the CSV sample, same column map and filters as the DB source. Blank cells are None."""
+    cmap = cmap or column_map()
+    out: list[dict[str, Any]] = []
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        for raw in csv.DictReader(f):
+            r = to_logical({k: (v.strip() or None) if isinstance(v, str) else v for k, v in raw.items()}, cmap)
+            if str(r.get("plant_code") or "") != plant_code:
+                continue
+            if since is not None:
+                updated = as_datetime(r.get("updated_at"))
+                if updated is not None and updated <= since:
+                    continue
+            out.append(r)
+    return out
+
+
+def load_rows(s: Settings, plant_code: str, cmap: Mapping[str, str], since: datetime | None) -> list[dict[str, Any]]:
+    if s.hr_source == "csv":
+        if s.environment != "dev":
+            raise ProblemError(503, "not-ready", "the csv HR source holds fake people and is for dev only")
+        path = Path(s.hr_sample_path)
+        if not path.is_file():
+            raise ProblemError(503, "not-ready", "HR sample file not found (SKILLSENSE_HR_SAMPLE_PATH)")
+        return read_csv(path, plant_code, cmap, since)
+    if s.hr_source_url is None:
+        raise ProblemError(503, "not-ready", "HR source is not configured (HR_SOURCE_URL)")
+    return fetch_rows(s.hr_source_url.get_secret_value(), s.hr_source_view, plant_code, cmap, since)
+
+
+# ---------------------------------------------------------------- apply
 def _profile_value(field: str, v: Any) -> Any:
     if v is None:
         return None
@@ -86,56 +249,87 @@ def _profile_value(field: str, v: Any) -> Any:
         return [p.strip() for p in v.split(",") if p.strip()]
     if field == "attendance_pct":
         return Decimal(str(v)).quantize(Decimal("0.01"))
+    if field in ("kaizens", "safety_days") and isinstance(v, str):
+        return int(v) if v.strip().isdigit() else None
     return v
+
+
+def row_state(r: Mapping[str, Any]) -> Literal["active", "inactive", "left"] | None:
+    """Leaver rule: status left, or left_on set (any status). None = bad status or bad left_on (pending)."""
+    status = str(r.get("status") or "").strip().lower()
+    if status not in STATUSES:
+        return None
+    left_on = r.get("left_on")
+    if left_on not in (None, ""):
+        return "left" if _as_date(left_on) is not None else None
+    if status == "left":
+        return "left"
+    return "active" if status == "active" else "inactive"
 
 
 def apply_rows(
     session: Session, plant_id: uuid.UUID, rows: Iterable[Mapping[str, Any]], shop_map: Mapping[str, str]
 ) -> JobOutcome:
-    """Upsert the HR rows of one plant. Returns counts; never commits."""
+    """Upsert the HR rows (logical names) of one plant. Returns counts; never commits."""
     shops = {s.code.upper(): s.id for s in session.scalars(select(Shop).where(Shop.plant_id == plant_id))}
     cats = categories_by_key(session, plant_id)
     rows = list(rows)
     nos = {normalise_emp_no(str(r.get("emp_no") or "")) for r in rows}
-    known = {
-        e.emp_no: e
-        for e in session.scalars(select(Employee).where(Employee.plant_id == plant_id, Employee.emp_no.in_(nos)))
-    }
-    live = {k: e for k, e in known.items() if e.deleted_at is None}
+    emps = list(session.scalars(select(Employee).where(Employee.plant_id == plant_id, Employee.emp_no.in_(nos))))
+    live = {e.emp_no: e for e in emps if e.deleted_at is None}
+    gone = {e.emp_no for e in emps if e.deleted_at is not None} - live.keys()
     profiles = {
         p.employee_id: p
         for p in session.scalars(
             select(EmployeeProfile).where(EmployeeProfile.employee_id.in_([e.id for e in live.values()]))
         )
     }
-    added = updated = rejected = 0
+    now = datetime.now(UTC)
+    added = updated = removed = skipped = rejected = 0
     seen: set[str] = set()
     for r in rows:
-        if any(r.get(c) in (None, "") for c in REQUIRED):
-            rejected += 1
-            continue
-        emp_no = normalise_emp_no(str(r["emp_no"]))
-        dept = str(r["dept_code"]).strip().upper()
-        shop_id = shops.get(shop_map.get(dept, dept).upper())
-        cat_id = cats.get(str(r["category_code"]).strip().lower())
-        shift = str(r["shift"]).strip().upper()
-        joined = _as_date(r["joined_on"])
-        if (
-            emp_no in seen
-            or not EMP_NO_RE.match(emp_no)
-            or shop_id is None
-            or cat_id is None
-            or shift not in ("A", "B", "C")
-            or joined is None
-        ):
+        emp_no = normalise_emp_no(str(r.get("emp_no") or ""))
+        state = row_state(r)
+        if not EMP_NO_RE.match(emp_no) or emp_no in seen or state is None:
             rejected += 1
             continue
         seen.add(emp_no)
-        name = str(r["name"]).strip()
         e = live.get(emp_no)
+        if state == "left":
+            if e is None:
+                skipped += 1
+            else:
+                e.deleted_at, e.deleted_by = now, None
+                left_on = _as_date(r.get("left_on")) or now.date()
+                session.add(
+                    EmployeeHistory(
+                        id=uuid.uuid4(),
+                        plant_id=plant_id,
+                        employee_id=e.id,
+                        happened_on=left_on,
+                        kind="leave",
+                        title="Left",
+                    )
+                )
+                del live[emp_no]
+                removed += 1
+            continue
+        if state == "inactive" or (e is None and emp_no in gone):  # gone = removed in the app: not brought back
+            skipped += 1
+            continue
+        name = str(r.get("name") or "").strip()
+        if not name:
+            rejected += 1
+            continue
         changed = is_new = False
         if e is None:
-            if emp_no in known:  # removed in the app on purpose: not brought back
+            dept = str(r.get("dept_code") or "").strip().upper()
+            shop_id = shops.get(shop_map.get(dept, dept).upper()) if dept else None
+            cat_id = cats.get(str(r.get("category_code") or "").strip().lower())
+            shift = str(r.get("shift") or "").strip().upper()
+            joined = _as_date(r.get("joined_on"))
+            if shop_id is None or cat_id is None or shift not in SHIFTS or joined is None:
+                rejected += 1
                 continue
             e = Employee(
                 id=uuid.uuid4(),
@@ -180,28 +374,40 @@ def apply_rows(
         if changed and not is_new:
             updated += 1
     session.flush()
-    summary = f"{added} new, {updated} updated, {rejected} not mapped"
+    summary = f"{added} new, {updated} updated, {removed} left, {skipped} skipped, {rejected} not mapped"
     log.info("hr-sync plant=%s %s", plant_id, summary)
     return JobOutcome(summary=summary, pending=rejected)
 
 
-def sync_plant(session: Session, plant_id: uuid.UUID) -> JobOutcome:
-    """Job runner for 'hr-sync' (registered in app.modules.org.jobs)."""
+def sync_plant(session: Session, plant_id: uuid.UUID, mode: Mode = "delta") -> JobOutcome:
+    """Job runner for 'hr-sync' (registered in app.modules.org.jobs; the API runs it as delta)."""
     s = get_settings()
-    if s.hr_source_url is None:
-        raise ProblemError(503, "not-ready", "HR source is not configured (HR_SOURCE_URL)")
     plant = session.get(Plant, plant_id)
     if plant is None:
         raise ProblemError(404, "not-found", "plant not found")
-    rows = fetch_rows(s.hr_source_url.get_secret_value(), s.hr_source_view, plant.code)
-    return apply_rows(session, plant_id, rows, s.hr_shop_map)
+    try:
+        cmap = column_map(s.hr_column_map)
+    except ValueError as exc:
+        raise ProblemError(503, "not-ready", str(exc)) from exc
+    previous = previous_watermark(session, plant_id)
+    since = delta_since(mode, previous, s.hr_overlap_min)
+    rows = load_rows(s, plant.code, cmap, since)
+    out = apply_rows(session, plant_id, rows, s.hr_shop_map)
+    return JobOutcome(
+        summary=out.summary,
+        pending=out.pending,
+        mode="full" if since is None else "delta",
+        watermark=next_watermark(rows, previous),
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     logging.basicConfig(level=get_settings().log_level, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    parser = argparse.ArgumentParser(prog="python -m app.jobs.hr_sync", description="Pull HR joiners into Skillsense.")
+    parser = argparse.ArgumentParser(prog="python -m app.jobs.hr_sync", description="Pull HR changes into Skillsense.")
+    parser.add_argument("--mode", choices=("full", "delta"), default="delta", help="default delta")
     parser.add_argument("--plant", help="plant code (default: every plant)")
     args = parser.parse_args(argv)
+    mode: Mode = "full" if args.mode == "full" else "delta"
     factory = sessionmaker(bind=get_engine(), expire_on_commit=False)
     failed = 0
     with factory() as session:
@@ -214,14 +420,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         for plant in plants:
             try:
-                run = run_job(session, "hr-sync", plant.id)
+                run = run_job(session, "hr-sync", plant.id, runner=lambda ses, pid, _shop: sync_plant(ses, pid, mode))
                 session.commit()
             except ProblemError as exc:
                 session.rollback()
                 log.error("hr-sync plant=%s: %s", plant.code, exc.detail)
                 failed += 1
                 continue
-            log.info("hr-sync plant=%s status=%s %s", plant.code, run.status, run.summary)
+            log.info("hr-sync plant=%s mode=%s status=%s %s", plant.code, run.mode, run.status, run.summary)
             failed += run.status != "done"
     return 1 if failed else 0
 
