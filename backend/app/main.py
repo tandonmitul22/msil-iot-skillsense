@@ -8,7 +8,10 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import get_settings
 
+from app.modules import include_module_routers
+
 app = FastAPI(title="Skillsense API", version="0.1.0")
+include_module_routers(app)
 
 
 @app.get("/healthz", tags=["ops"])
