@@ -9,6 +9,9 @@ import { meetsMark, type Frequency } from "./trainings";
 import { editDoc, discardDraft, markApproved, markSentBack, markSubmitted, markWithdrawn, newDoc, working, type Versioned } from "./versioned";
 import { isOpenRequest, registerApprovalHandler, useApprovals } from "./approvals";
 import { flowSteps } from "./workflows";
+import { isApi } from "@/api/mode";
+import { registerSlice } from "@/api/remote";
+import { loadAssessments, remoteAssessments } from "@/api/slices/assessments";
 
 export { issuesOf, BASIS_LABEL, r2 } from "@/lib/assessmentMath";
 export type { ADef, AGroup, AMode, ASub, Final, PassBasis, Subs } from "@/lib/assessmentMath";
@@ -228,6 +231,31 @@ export const useAssessments = create<State>((set, get) => ({
     return { runs: { ...s.runs, [runId]: { ...r, closed, done: closed >= r.def.count, sittings: sit ? { ...r.sittings, [i]: { ...sit, status: "closed" } } : r.sittings } } };
   }),
 }));
+
+/* api mode: every action keeps its local code above and also sends its endpoint. The test index is read before the
+   local change (it moves on when a test is finished). absent() goes through score(). */
+if (isApi()) {
+  const local = useAssessments.getState();
+  const S0 = () => useAssessments.getState();
+  const testOf = (runId: string, test?: number) => { const r = S0().runs[runId]; return test ?? (r ? currentTest(r) : null); };
+  useAssessments.setState({
+    create: (shopId, init) => { const id = local.create(shopId, init); const a = S0().docs[id]?.draft; if (a) remoteAssessments.create(id, a); return id; },
+    edit: (id, fn) => { const before = S0().docs[id]; local.edit(id, fn); const d = S0().docs[id]; if (d && d !== before) remoteAssessments.edit(id, d.draft); },
+    discard: (id) => { local.discard(id); remoteAssessments.discard(id); },
+    publish: (id, note = "") => { const ok = !!S0().docs[id]?.draft && !S0().docs[id]?.requestId; local.publish(id, note); if (ok) remoteAssessments.publish(id, note); },
+    startRun: (assessmentId, p) => { const id = local.startRun(assessmentId, p); if (id) remoteAssessments.startRun(id, assessmentId, p); return id; },
+    score: (runId, empId, e, test) => { const i = testOf(runId, test); const before = S0().runs[runId]; local.score(runId, empId, e, test); if (i !== null && S0().runs[runId] !== before) remoteAssessments.score(runId, empId, i, e); },
+    reopen: (runId, empId) => { const i = testOf(runId); local.reopen(runId, empId); if (i !== null) remoteAssessments.reopen(runId, empId, i); },
+    openSitting: (runId, share, paper, limitMin) => { const i = testOf(runId); const ok = local.openSitting(runId, share, paper, limitMin); if (ok && i !== null) remoteAssessments.openSitting(runId, i, share, limitMin); return ok; },
+    sittingStart: (runId, empId, test) => { const i = testOf(runId, test); local.sittingStart(runId, empId, test); if (i !== null) remoteAssessments.sittingStart(runId, empId, i); },
+    sittingAnswer: (runId, empId, qid, a, test) => { const i = testOf(runId, test); local.sittingAnswer(runId, empId, qid, a, test); if (i !== null) remoteAssessments.sittingAnswer(runId, empId, i, qid, a); },
+    sittingSubmit: (runId, empId, subs, test) => { const i = testOf(runId, test); local.sittingSubmit(runId, empId, subs, test); if (i !== null) remoteAssessments.sittingSubmit(runId, empId, i); },
+    sendResults: (runId) => { const ok = local.sendResults(runId); if (ok) remoteAssessments.sendResults(runId); return ok; },
+    approveRun: (runId) => { local.approveRun(runId); remoteAssessments.approveRun(runId); },
+    finishTest: (runId, absentIds = []) => { const i = testOf(runId); local.finishTest(runId, absentIds); if (i !== null) remoteAssessments.finishTest(runId, i, absentIds); },
+  });
+  registerSlice("assessments", async () => useAssessments.setState(await loadAssessments()));
+}
 
 export const useAssessmentList = (shopId: string) => {
   const docs = useAssessments((s) => s.docs);

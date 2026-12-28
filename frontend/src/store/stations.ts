@@ -11,6 +11,9 @@ import { isGate } from "./pathways";
 import { usePeople, type Employee } from "./people";
 import { COVER_LABEL, nameFor, type Check, type CoverKind, type Group, type LeadRow, type Parsed, type SeatRow } from "./stationData";
 import { flowSteps } from "./workflows";
+import { isApi } from "@/api/mode";
+import { registerSlice, run } from "@/api/remote";
+import { loadStations, remoteStations } from "@/api/slices/stations";
 import type { Station } from "@/data/org";
 
 /* ---------- Stations: who sits where, who is skilled, who is the senior ----------
@@ -160,6 +163,20 @@ export const useStations = create<State>((set, get) => ({
     set({ ...s, seats: s.seats.map((x) => ({ ...x, empId: x.empId ? fix(x.empId) : null })), skills: Object.fromEntries(Object.entries(s.skills).map(([e, m]) => [fix(e), m])), events: [], levels: [], placements: [], imported: true });
   },
 }));
+/* api mode: allocate, free, apply and confirm keep the local code above and also send their endpoint. run(): the
+   gate pass inside allocate (and the allocations inside apply) are the server's side effects, so they send nothing.
+   load() (the file import) is not sent: the server needs the files, see slices/stations.ts. */
+if (isApi()) {
+  const local = useStations.getState();
+  const seat = (id: string) => useStations.getState().seats.find((s) => s.id === id);
+  useStations.setState({
+    allocate: (seatId, empId, how = "allocated") => run(() => local.allocate(seatId, empId, how), () => { if (seat(seatId)) remoteStations.allocate(seatId, empId, how); }),
+    free: (seatId) => { const had = !!seat(seatId)?.empId; run(() => local.free(seatId), () => { if (had) remoteStations.free(seatId); }); },
+    apply: (items) => run(() => local.apply(items), () => remoteStations.apply(items)),
+    confirm: () => { local.confirm(); remoteStations.confirm(SHOP_ID); },
+  });
+  registerSlice("stations", async () => useStations.setState(await loadStations()));
+}
 /* ---------- Names ---------- */
 const personName = (staffId: string) => nameFor(staffId);
 export const nameOf = (empId: string | null | undefined) => (empId ? usePeople.getState().people.find((e) => e.id === empId)?.name ?? empId : "");
@@ -305,7 +322,7 @@ export const passAreaGate = (empId: string, note: string) => {
 /* ---------- OJT for a seat ---------- */
 /** Starts a one-person OJT batch at the station with an L4 of the station (the station has no trainee yet). Returns the batch path,
     or null (with the reason shown) when the rule blocks it. The Allocation gate is passed first. */
-export const startOjt = (seatId: string, empId: string, code?: string) => {
+const startOjtLocal = (seatId: string, empId: string, code?: string) => {
   const st = useStations.getState();
   const seat = st.seats.find((s) => s.id === seatId);
   const e = usePeople.getState().people.find((x) => x.id === empId);
@@ -328,11 +345,20 @@ export const startOjt = (seatId: string, empId: string, code?: string) => {
   }));
   return batchPath({ id });
 };
+/** api mode: one POST /placements; the batch, the re-train mark and the gate pass inside are the server's side effects. */
+export const startOjt = (seatId: string, empId: string, code?: string) =>
+  run(() => startOjtLocal(seatId, empId, code), (path) => {
+    if (isApi() && path) remoteStations.startOjt(seatId, empId, code, useStations.getState().placements.find((p) => p.empId === empId && p.status === "ojt")?.batchId);
+  });
 /** The trainee leaves: the placement is stopped and the station has room for a new trainee. */
-export const stopPlacement = (id: string, note = "Stopped") => useStations.setState((s) => ({ placements: s.placements.map((p) => (p.id === id && p.status === "ojt" ? { ...p, status: "stopped" as const, endedAt: now(), note } : p)) }));
+export const stopPlacement = (id: string, note = "Stopped") => {
+  useStations.setState((s) => ({ placements: s.placements.map((p) => (p.id === id && p.status === "ojt" ? { ...p, status: "stopped" as const, endedAt: now(), note } : p)) }));
+  if (isApi()) remoteStations.stopPlacement(id, note);
+};
 
 /** Writes the level 3 / 4 event of every passed OJT / L4 batch that has none yet and closes the placement. Safe to call again and again. */
 export const syncLevels = () => {
+  if (isApi()) return; // the server's level-sync job does this (also when a result goes final)
   const c = ctxNow();
   const add: LevelEvent[] = [];
   c.batches.forEach((b) => {
@@ -361,6 +387,7 @@ export const askLevelChange = (empId: string, code: string, to: number, reason: 
   if (levelRequestWaiting(empId, code)) { toast("A change is already waiting", { tone: "bad" }); return null; }
   const from = levelOf(ctxNow(), empId, code);
   if (to === from) { toast(`Already level ${from}`, { tone: "info" }); return null; }
+  if (isApi()) remoteStations.askLevelChange(empId, code, to, reason);
   const pid = levelPartId(empId, code, to);
   useStations.setState((s) => ({ pendingLevel: { ...s.pendingLevel, [pid]: { reason } } }));
   const e = usePeople.getState().people.find((x) => x.id === empId);
@@ -398,6 +425,7 @@ export const askArea = (upsert: Station[], retire: string[], title: string) => {
     ...retire.map((code): DiffRow => ({ kind: "removed", section: "Stations", label: code, before: list.find((x) => x.code === code)?.name })),
   ];
   if (!diff.length) return null;
+  if (isApi()) remoteStations.askArea(SHOP_ID, upsert, retire, title);
   const pid = uid("area");
   useStations.setState((s) => ({ pendingArea: { ...s.pendingArea, [pid]: { upsert, retire } } }));
   return useApprovals.getState().submit({ kind: "area", shopId: SHOP_ID, parts: [{ kind: "area", id: pid, label: title, version: "New" }], title, version: "new", link: "/stations/stations", note: "", diff, steps: flowSteps("configuration", SHOP_ID) });

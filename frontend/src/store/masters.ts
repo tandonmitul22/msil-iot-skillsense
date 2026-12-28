@@ -2,6 +2,9 @@ import { useMemo } from "react";
 import { create } from "zustand";
 import { ASSIGNMENTS, CATEGORIES, OUTCOMES, PERMISSIONS, ROLES, STATIONS, TRIGGERS, type Cap, type Category, type Outcome, type Role, type Shop, type Station, type Trigger } from "@/data/org";
 import { useMe, useSession, getMe } from "./core";
+import { isApi } from "@/api/mode";
+import { registerSlice } from "@/api/remote";
+import { loadMasters, remoteMasters } from "@/api/slices/masters";
 
 /* Editable master lists and permissions. Changes apply immediately (no approval) and are logged. */
 
@@ -20,9 +23,18 @@ export const useMasters = create<MastersState>((set) => ({
   triggers: TRIGGERS,
   stations: STATIONS,
   perms: PERMISSIONS,
-  set: (key, fn) => set((s) => ({ [key]: fn(s[key]) }) as Partial<MastersState>),
-  setPerms: (fn) => set((s) => ({ perms: fn(s.perms) })),
+  set: (key, fn) => {
+    const before = useMasters.getState()[key];
+    set((s) => ({ [key]: fn(s[key]) }) as Partial<MastersState>);
+    if (isApi()) remoteMasters.set(key, before, useMasters.getState()[key]);
+  },
+  setPerms: (fn) => {
+    const before = useMasters.getState().perms;
+    set((s) => ({ perms: fn(s.perms) }));
+    if (isApi()) remoteMasters.setPerms(before, useMasters.getState().perms);
+  },
 }));
+if (isApi()) registerSlice("masters", async () => useMasters.setState(await loadMasters()));
 
 const m = () => useMasters.getState();
 export const roleName = (id?: string) => m().roles.find((r) => r.id === id)?.name ?? "Not set";

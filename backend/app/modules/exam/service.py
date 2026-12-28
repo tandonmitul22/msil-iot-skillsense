@@ -1,0 +1,700 @@
+"""Exam sessions (docs/api/exam-flow.md): open / close, server-held timer, drawn questions without the key,
+idempotent answer saves ordered by client_seq, submit (user, time up, session closed), marks and results.
+
+No FastAPI here. The server clock is the only clock: every response carries server_time and remaining_seconds.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.auth.deps import CurrentUser
+from app.core import idempotency as idem
+from app.core.errors import ProblemError
+from app.modules.batches import reads
+from app.modules.batches import rules as rl
+from app.modules.batches import service as bsvc
+from app.modules.batches.models import Batch, BatchMember
+from app.modules.exam import attempts as adb
+from app.modules.exam.models import Attempt, AttemptAnswer, ExamSession
+from app.modules.org.access import forbidden, is_trainee, plant_of
+from app.modules.org.paging import paginate
+
+TIME_UP_TOLERANCE_S = 5
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+def _iso(v: datetime | None) -> str | None:
+    return v.isoformat() if v is not None else None
+
+
+# ---------------------------------------------------------------- views
+def join_url(es: ExamSession) -> str | None:
+    if es.share_mode != "devices":
+        return None
+    return f"/exam/join?plant_id={es.plant_id}&session_id={es.id}"
+
+
+def session_view(session: Session, es: ExamSession, now: datetime) -> dict[str, Any]:
+    paper = None
+    if es.paper_version_id is not None:
+        pv = session.execute(
+            sa.select(reads.pv_t.c.paper_id, reads.pv_t.c.version).where(reads.pv_t.c.id == es.paper_version_id)
+        ).first()
+        if pv is not None:
+            paper = {"paper_id": str(pv.paper_id), "version": pv.version}
+    return {
+        "id": str(es.id),
+        "plant_id": str(es.plant_id),
+        "context": {
+            "kind": "batch" if es.batch_id else "assessment_run",
+            "batch_id": str(es.batch_id) if es.batch_id else None,
+            "run_id": str(es.run_id) if es.run_id else None,
+            "test_key": es.test_key,
+            "test_index": es.test_index,
+            "phase": es.phase,
+        },
+        "share_mode": es.share_mode,
+        "status": es.status,
+        "limit_min": es.limit_min,
+        "opened_at": _iso(es.opened_at),
+        "closed_at": _iso(es.closed_at),
+        "paper": paper,
+        "join_url": join_url(es),
+        "server_time": now.isoformat(),
+    }
+
+
+def _question_view(q: rl.Question, image: str | None) -> dict[str, Any]:
+    """A drawn question WITHOUT its answer key (no `correct`, no OK/NG key, no model answer)."""
+    return {
+        "question_key": q.key,
+        "type": q.type,
+        "text": q.text,
+        "options": list(q.options),
+        "marks": q.marks,
+        "subtopic": q.subtopic,
+        "image_url": image,
+    }
+
+
+def _answer_view(a: AttemptAnswer) -> dict[str, Any]:
+    return {
+        "question_key": a.question_key,
+        "choice": list(a.choice or []),
+        "okng": a.okng,
+        "text": a.answer_text,
+        "client_seq": a.client_seq,
+        "marks": float(a.marks) if a.marks is not None else None,
+        "override": a.override,
+    }
+
+
+def attempt_view(
+    paper: reads.PaperInfo | None, at: Attempt, answers: Mapping[str, AttemptAnswer], now: datetime
+) -> dict[str, Any]:
+    images = paper.images if paper else {}
+    return {
+        "id": str(at.id),
+        "plant_id": str(at.plant_id),
+        "session_id": str(at.session_id),
+        "employee_id": str(at.employee_id),
+        "status": "answering" if at.status == "Answering" else "submitted",
+        "started_at": _iso(at.started_at),
+        "deadline_at": _iso(at.deadline_at),
+        "submitted_at": _iso(at.submitted_at),
+        "submit_reason": at.submit_reason,
+        "server_time": now.isoformat(),
+        "remaining_seconds": rl.remaining_seconds(at.deadline_at, now) if at.status == "Answering" else 0,
+        "questions": [_question_view(q, images.get(q.key)) for q in adb.questions_of(paper, at)],
+        "answers": [_answer_view(a) for a in answers.values()],
+    }
+
+
+def _answered(a: AttemptAnswer) -> bool:
+    return bool(a.choice) or bool(a.okng) or bool((a.answer_text or "").strip())
+
+
+def receipt(at: Attempt, answers: Mapping[str, AttemptAnswer]) -> dict[str, Any]:
+    return {
+        "attempt_id": str(at.id),
+        "status": "submitted",
+        "submitted_at": _iso(at.submitted_at),
+        "submit_reason": at.submit_reason,
+        "answered": sum(1 for a in answers.values() if _answered(a)),
+        "total": len(at.question_keys or []),
+    }
+
+
+# ---------------------------------------------------------------- loading and access
+def get_session_row(session: Session, plant_id: uuid.UUID, session_id: uuid.UUID, *, lock: bool = False) -> ExamSession:
+    stmt = sa.select(ExamSession).where(ExamSession.id == session_id, ExamSession.plant_id == plant_id)
+    if lock:
+        stmt = stmt.with_for_update()
+    es = session.scalars(stmt).first()
+    if es is None:
+        raise ProblemError(404, "not-found", "exam session not found in this plant")
+    return es
+
+
+def _batch_of(session: Session, es: ExamSession) -> Batch:
+    if es.batch_id is None:
+        raise ProblemError(503, "not-ready", "Assessment run sessions are not wired yet (W2-4 assessments)")
+    return bsvc.get_batch_row(session, es.plant_id, es.batch_id)
+
+
+def _is_member(session: Session, b: Batch, employee_id: uuid.UUID) -> bool:
+    return (
+        session.scalar(
+            sa.select(BatchMember.id).where(
+                BatchMember.batch_id == b.id,
+                BatchMember.employee_id == employee_id,
+                BatchMember.deleted_at.is_(None),
+                BatchMember.moved_to_batch_id.is_(None),
+            )
+        )
+        is not None
+    )
+
+
+def _staff(session: Session, user: CurrentUser, b: Batch) -> None:
+    bsvc.may_run(session, user, b, bsvc.CONDUCT_ROLES)
+
+
+def _actor(session: Session, user: CurrentUser, b: Batch, employee_id: uuid.UUID) -> None:
+    """A trainee token acts only on its own attempt; staff act for anyone in the batch (desk mode)."""
+    plant_of(user, b.plant_id)
+    if is_trainee(user):
+        if user.user_id != str(employee_id):
+            raise forbidden("not your attempt")
+        return
+    _staff(session, user, b)
+
+
+def get_attempt_row(session: Session, es: ExamSession, attempt_id: uuid.UUID, *, lock: bool = False) -> Attempt:
+    stmt = sa.select(Attempt).where(Attempt.id == attempt_id, Attempt.session_id == es.id)
+    if lock:
+        stmt = stmt.with_for_update()
+    at = session.scalars(stmt).first()
+    if at is None:
+        raise ProblemError(404, "not-found", "attempt not found in this session")
+    return at
+
+
+def _paper(session: Session, es: ExamSession) -> reads.PaperInfo | None:
+    return reads.paper_version(session, es.paper_version_id) if es.paper_version_id else None
+
+
+# ---------------------------------------------------------------- open, read, close
+def open_batch_session(
+    session: Session,
+    user: CurrentUser,
+    plant_id: uuid.UUID,
+    batch_id: uuid.UUID,
+    share_mode: str,
+    limit_min: int | None,
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Step 1: open the pre-test or the current test. Pins the paper version on the batch the first time."""
+    now = now or utcnow()
+    b = bsvc.get_batch_row(session, plant_id, batch_id, lock=True)
+    _staff(session, user, b)
+    bsvc._not_held(b)
+    if bsvc.open_session(session, b) is not None:
+        raise ProblemError(409, "conflict", "A test of this batch is already open")
+    if b.status not in ("Planned", "Training", "Test open"):
+        raise ProblemError(409, "conflict", f"No test can open while the batch is {rl.STATUS_TO_API[b.status]}")
+    ld = bsvc.load(session, b)
+    pre = rl.pre_pending(ld.state, ld.t)
+    if ld.t.needs_paper and ld.paper is None:
+        raise ProblemError(409, "paper-missing", f"No live paper for {ld.t.name} yet: the test waits for it")
+    cur = ld.current()
+    if not pre:
+        if cur is None:
+            raise ProblemError(409, "conflict", "Every test of this batch is saved")
+        missing = rl.untaught_for(ld.state, ld.t)
+        if missing:
+            raise ProblemError(409, "topics-not-taught", f"Teach {', '.join(missing)} first")
+    if b.paper_version_id is None and ld.paper is not None:
+        b.paper_version_id = ld.paper.version_id
+    limit = min(rl.MAX_LIMIT_MIN, int(limit_min)) if limit_min and limit_min > 0 else None
+    manual = share_mode in rl.MANUAL_MODES
+    es = ExamSession(
+        id=uuid.uuid4(),
+        plant_id=plant_id,
+        batch_id=b.id,
+        batch_test_id=None if pre else cur.id if cur else None,
+        test_key=None if pre else cur.test_key if cur else None,
+        test_index=None if pre else cur.seq if cur else None,
+        phase="pre" if pre else ("retest" if b.retrain_round else "test"),
+        share_mode=share_mode,
+        status="closed" if manual else "open",
+        limit_min=limit,
+        opened_at=now,
+        closed_at=now if manual else None,
+        paper_version_id=b.paper_version_id,
+        created_by=bsvc._by(user),
+    )
+    session.add(es)
+    b.share_mode, b.limit_min = share_mode, limit
+    # Paper / screen: no answers in the app, the evaluator types the marks (the pre-test stays open for them).
+    b.status = "Pre-test open" if pre else ("Scoring" if manual else "Test open")
+    name = "Pre-test" if pre else (cur.name if cur else "Test")
+    where = {"paper": " on paper", "screen": " on the screen"}.get(share_mode, "")
+    bsvc._event(session, b, user, f"{name} opened{where}" + (f" (paper v{ld.paper.version})" if ld.paper else ""))
+    session.flush()
+    return session_view(session, es, now)
+
+
+def get_exam_session(
+    session: Session, user: CurrentUser, plant_id: uuid.UUID, session_id: uuid.UUID, *, now: datetime | None = None
+) -> dict[str, Any]:
+    plant_of(user, plant_id)
+    es = get_session_row(session, plant_id, session_id)
+    b = _batch_of(session, es)
+    if is_trainee(user):
+        if not _is_member(session, b, uuid.UUID(user.user_id)):
+            raise forbidden("not in this batch")
+    else:
+        _staff(session, user, b)
+    return session_view(session, es, now or utcnow())
+
+
+def _submit(at: Attempt, reason: str, now: datetime) -> None:
+    at.status, at.submitted_at, at.submit_reason = "Submitted", now, reason
+
+
+def close_session(
+    session: Session,
+    user: CurrentUser | None,
+    plant_id: uuid.UUID,
+    session_id: uuid.UUID,
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Step 9: everyone still answering is submitted (session_closed). Batch: scoring, or teaching after a pre-test."""
+    now = now or utcnow()
+    es = get_session_row(session, plant_id, session_id, lock=True)
+    b = _batch_of(session, es)
+    if user is not None:
+        _staff(session, user, b)
+    if es.status != "open":
+        raise ProblemError(409, "session-closed", "The session is already closed")
+    for at in adb.open_attempts(session, es.id).values():
+        if at.status == "Answering":
+            _submit(at, "session_closed", now)
+    es.status, es.closed_at = "closed", now
+    b = bsvc.get_batch_row(session, plant_id, b.id, lock=True)
+    if es.phase == "pre":
+        b.status = "Training"
+        bsvc._event(session, b, user, "Pre-test closed")
+    else:
+        b.status = "Scoring"
+        bsvc._event(session, b, user, "Test closed")
+    session.flush()
+    return session_view(session, es, now)
+
+
+def join_code(
+    session: Session, user: CurrentUser, plant_id: uuid.UUID, session_id: uuid.UUID, *, now: datetime | None = None
+) -> dict[str, Any]:
+    """Step 2: a short-lived QR token for the tablets (issued by the auth module, W2-1)."""
+    from app.core.config import get_settings
+    from app.modules.auth.service import issue_join_token
+
+    now = now or utcnow()
+    es = get_session_row(session, plant_id, session_id)
+    _staff(session, user, _batch_of(session, es))
+    if es.status != "open" or es.share_mode != "devices":
+        raise ProblemError(409, "session-closed", "Only an open session on trainee devices has a join code")
+    token = issue_join_token(plant_id, es.id, now=now)
+    exp = now + timedelta(minutes=get_settings().jwt_join_ttl_min)
+    return {"join_url": join_url(es), "qr_token": token, "expires_at": exp.isoformat()}
+
+
+def list_attempts(
+    session: Session, user: CurrentUser, plant_id: uuid.UUID, session_id: uuid.UUID, cursor: str | None, limit: int
+) -> dict[str, Any]:
+    """Step 7: one row per trainee, polled by the evaluator."""
+    plant_of(user, plant_id)
+    es = get_session_row(session, plant_id, session_id)
+    _staff(session, user, _batch_of(session, es))
+    stmt = sa.select(Attempt).where(Attempt.session_id == es.id, Attempt.superseded_at.is_(None))
+    rows, page = paginate(session, stmt, sort_col=Attempt.created_at, id_col=Attempt.id, cursor=cursor, limit=limit)
+    answers = adb.answers_of(session, [a.id for a in rows])
+    data = [
+        {
+            "id": str(a.id),
+            "employee_id": str(a.employee_id),
+            "status": "answering" if a.status == "Answering" else "submitted",
+            "started_at": _iso(a.started_at),
+            "deadline_at": _iso(a.deadline_at),
+            "submitted_at": _iso(a.submitted_at),
+            "answered": sum(1 for x in answers[a.id].values() if _answered(x)),
+            "total": len(a.question_keys or []),
+        }
+        for a in rows
+    ]
+    return {"data": data, "page": page}
+
+
+# ---------------------------------------------------------------- attempts
+@dataclass(frozen=True)
+class Started:
+    body: dict[str, Any]
+    created: bool
+
+
+def _draw(ld: bsvc.Loaded, emp: str, pre: bool) -> list[str]:
+    paper = ld.paper
+    if paper is None:
+        return []
+    seed = rl.seed_of(ld.state, emp) + ("|pre" if pre else "")
+    topics = None if pre else rl.test_topics_of(ld.state, ld.t, emp)
+    qs = rl.draw_questions(paper.questions, topics, seed, paper.draw, objective_only=pre)
+    return [q.key for q in rl.order_sections(qs, ld.t.titles, paper.shuffle, seed)]
+
+
+def start_attempt(
+    session: Session,
+    user: CurrentUser,
+    plant_id: uuid.UUID,
+    session_id: uuid.UUID,
+    employee_id: uuid.UUID | None,
+    *,
+    now: datetime | None = None,
+) -> Started:
+    """Step 4: the server timer starts now. Starting again returns the same attempt (resume, 200)."""
+    now = now or utcnow()
+    plant_of(user, plant_id)
+    es = get_session_row(session, plant_id, session_id)
+    b = _batch_of(session, es)
+    if is_trainee(user):
+        if employee_id is not None and str(employee_id) != user.user_id:
+            raise forbidden("a trainee starts only their own attempt")
+        if es.share_mode != "devices":
+            raise ProblemError(409, "conflict", "This test is given at the trainer's desk")
+        emp = uuid.UUID(user.user_id)
+    else:
+        if employee_id is None:
+            raise ProblemError(422, "validation-failed", "employee_id is required in desk mode")
+        _staff(session, user, b)
+        emp = employee_id
+    if not _is_member(session, b, emp):
+        raise forbidden("not in this batch")
+    paper = _paper(session, es)
+    mine = adb.open_attempts(session, es.id).get(str(emp))
+    if mine is not None:
+        return Started(attempt_view(paper, mine, adb.answers_of(session, [mine.id])[mine.id], now), False)
+    if es.status != "open":
+        raise ProblemError(409, "session-closed", "The session is closed")
+    phase = "pre" if es.phase == "pre" else "post"
+    earlier = session.scalars(
+        sa.select(Attempt).where(
+            Attempt.batch_id == b.id,
+            Attempt.phase == phase,
+            Attempt.employee_id == emp,
+            Attempt.superseded_at.is_(None),
+            Attempt.batch_test_id.is_(None) if es.batch_test_id is None else Attempt.batch_test_id == es.batch_test_id,
+        )
+    ).first()
+    if earlier is not None:
+        raise ProblemError(409, "attempt-submitted", "This test was already taken")
+    ld = bsvc.load(session, b)
+    at = Attempt(
+        id=uuid.uuid4(),
+        plant_id=plant_id,
+        batch_id=b.id,
+        batch_test_id=es.batch_test_id,
+        session_id=es.id,
+        phase=phase,
+        employee_id=emp,
+        status="Answering",
+        started_at=now,
+        deadline_at=rl.deadline(now, es.limit_min),
+        question_keys=_draw(ld, str(emp), phase == "pre"),
+        created_by=bsvc._by(user),
+    )
+    try:
+        with session.begin_nested():
+            session.add(at)
+            session.flush()
+    except IntegrityError:
+        # A second start raced this one: hand back the attempt that won (one open attempt per person).
+        mine = adb.open_attempts(session, es.id).get(str(emp))
+        if mine is None:
+            raise
+        return Started(attempt_view(paper, mine, adb.answers_of(session, [mine.id])[mine.id], now), False)
+    return Started(attempt_view(paper, at, {}, now), True)
+
+
+def get_attempt(
+    session: Session,
+    user: CurrentUser,
+    plant_id: uuid.UUID,
+    session_id: uuid.UUID,
+    attempt_id: uuid.UUID,
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Step 6: saved answers and the remaining time (resume after a Wi-Fi drop or an app restart)."""
+    plant_of(user, plant_id)
+    es = get_session_row(session, plant_id, session_id)
+    at = get_attempt_row(session, es, attempt_id)
+    _actor(session, user, _batch_of(session, es), at.employee_id)
+    return attempt_view(_paper(session, es), at, adb.answers_of(session, [at.id])[at.id], now or utcnow())
+
+
+def _check_answer(q: rl.Question, body: Mapping[str, Any]) -> None:
+    choice = body.get("choice")
+    if q.type in ("single", "multi"):
+        if body.get("okng") is not None or body.get("text") is not None:
+            raise ProblemError(422, "validation-failed", "This question takes a choice")
+        if choice is not None:
+            if any(not 0 <= int(c) < max(1, len(q.options)) for c in choice) or len(set(choice)) != len(choice):
+                raise ProblemError(422, "validation-failed", "Choice is not one of the options")
+            if q.type == "single" and len(choice) > 1:
+                raise ProblemError(422, "validation-failed", "Pick one option")
+    elif q.type == "okng":
+        if choice is not None or body.get("text") is not None:
+            raise ProblemError(422, "validation-failed", "This question takes OK or NG")
+    elif choice is not None or body.get("okng") is not None:
+        raise ProblemError(422, "validation-failed", "This question takes a written answer")
+
+
+def save_answer(
+    session: Session,
+    user: CurrentUser,
+    plant_id: uuid.UUID,
+    session_id: uuid.UUID,
+    attempt_id: uuid.UUID,
+    question_key: str,
+    body: Mapping[str, Any],
+    key_header: str | None,
+    path: str,
+    *,
+    now: datetime | None = None,
+) -> tuple[int, dict[str, Any], bool]:
+    """Step 5: (status, body, replayed). The newest client_seq wins; an older save returns applied=false.
+    A save up to 30 s after the deadline is still taken (network grace); later ones get 409 attempt-time-up."""
+    now = now or utcnow()
+    plant_of(user, plant_id)
+    key = idem.parse_key(key_header)
+    h = idem.request_hash("PUT", path, dict(body))
+    replay = idem.begin(session, plant_id=plant_id, user_id=user.user_id, key=key, request_hash=h, now=now)
+    if replay is not None:
+        return replay.status_code, replay.body, True
+    es = get_session_row(session, plant_id, session_id)
+    at = get_attempt_row(session, es, attempt_id, lock=True)
+    _actor(session, user, _batch_of(session, es), at.employee_id)
+    if at.status != "Answering":
+        raise ProblemError(409, "attempt-submitted", "The attempt was already submitted")
+    if es.status != "open":
+        raise ProblemError(409, "session-closed", "The session is closed")
+    if rl.time_up(at.deadline_at, now):
+        raise ProblemError(409, "attempt-time-up", "Time is up for this attempt")
+    paper = _paper(session, es)
+    q = next((x for x in adb.questions_of(paper, at) if x.key == question_key), None)
+    if q is None:
+        raise ProblemError(404, "not-found", "this question is not in the attempt")
+    _check_answer(q, body)
+    seq = int(body["client_seq"])
+    choice = [int(c) for c in body["choice"]] if body.get("choice") is not None else None
+    stmt = (
+        insert(AttemptAnswer)
+        .values(
+            id=uuid.uuid4(),
+            plant_id=plant_id,
+            attempt_id=at.id,
+            question_key=question_key,
+            choice=choice,
+            okng=body.get("okng"),
+            answer_text=body.get("text"),
+            client_seq=seq,
+            client_time=body.get("client_time"),
+            override=False,
+        )
+        .on_conflict_do_update(
+            index_elements=["attempt_id", "question_key"],
+            set_={
+                "choice": sa.text("excluded.choice"),
+                "okng": sa.text("excluded.okng"),
+                "answer_text": sa.text("excluded.answer_text"),
+                "client_seq": sa.text("excluded.client_seq"),
+                "client_time": sa.text("excluded.client_time"),
+            },
+            where=AttemptAnswer.client_seq < seq,
+        )
+        .returning(AttemptAnswer.id)
+    )
+    applied = session.execute(stmt).first() is not None
+    out = {
+        "question_key": question_key,
+        "client_seq": seq,
+        "saved_at": now.isoformat(),
+        "server_time": now.isoformat(),
+        "deadline_at": _iso(at.deadline_at),
+        "remaining_seconds": rl.remaining_seconds(at.deadline_at, now),
+        "applied": applied,
+    }
+    idem.finish(session, plant_id=plant_id, user_id=user.user_id, key=key, status_code=200, body=out)
+    return 200, out, False
+
+
+def submit_attempt(
+    session: Session,
+    user: CurrentUser,
+    plant_id: uuid.UUID,
+    session_id: uuid.UUID,
+    attempt_id: uuid.UUID,
+    reason: str | None,
+    key_header: str | None,
+    path: str,
+    *,
+    now: datetime | None = None,
+) -> tuple[int, dict[str, Any], bool]:
+    """Step 8. `time_up` is taken only when the server clock agrees; an attempt already submitted (sweeper or
+    close) answers with its receipt."""
+    now = now or utcnow()
+    plant_of(user, plant_id)
+    key = idem.parse_key(key_header)
+    h = idem.request_hash("POST", path, {"reason": reason})
+    replay = idem.begin(session, plant_id=plant_id, user_id=user.user_id, key=key, request_hash=h, now=now)
+    if replay is not None:
+        return replay.status_code, replay.body, True
+    es = get_session_row(session, plant_id, session_id)
+    at = get_attempt_row(session, es, attempt_id, lock=True)
+    _actor(session, user, _batch_of(session, es), at.employee_id)
+    if at.status == "Answering":
+        server_up = at.deadline_at is not None and now >= at.deadline_at - timedelta(seconds=TIME_UP_TOLERANCE_S)
+        _submit(at, "time_up" if reason == "time_up" and server_up else "user", now)
+        session.flush()
+    out = receipt(at, adb.answers_of(session, [at.id])[at.id])
+    idem.finish(session, plant_id=plant_id, user_id=user.user_id, key=key, status_code=200, body=out)
+    return 200, out, False
+
+
+def sweep_deadlines(session: Session, *, now: datetime | None = None, plant_id: uuid.UUID | None = None) -> int:
+    """Deadline sweeper (every 15 s): submits attempts past deadline_at + 30 s with submit_reason time_up."""
+    now = now or utcnow()
+    stmt = (
+        sa.select(Attempt)
+        .where(
+            Attempt.status == "Answering",
+            Attempt.deadline_at.is_not(None),
+            Attempt.deadline_at < now - timedelta(seconds=rl.NETWORK_GRACE_S),
+        )
+        .with_for_update(skip_locked=True)
+    )
+    if plant_id is not None:
+        stmt = stmt.where(Attempt.plant_id == plant_id)
+    n = 0
+    for at in session.scalars(stmt):
+        _submit(at, "time_up", now)
+        n += 1
+    session.flush()
+    return n
+
+
+# ---------------------------------------------------------------- marks and results
+def _result(session: Session, es: ExamSession, at: Attempt) -> dict[str, Any]:
+    b = _batch_of(session, es)
+    tr = reads.load_training(session, b.plant_id, b.training_id)
+    raw = adb.raw_score(_paper(session, es), at, adb.answers_of(session, [at.id])[at.id])
+    s = rl.judge(tr.rules, raw, pre=at.phase == "pre")
+    return {
+        "attempt_id": str(at.id),
+        "pct": s.pct if at.status == "Submitted" else None,
+        "pass": s.passed if at.status == "Submitted" else None,
+        "pending_marks": raw.pending,
+        "subs": s.subs,
+        "groups": [],
+        "sub_fails": s.sub_fails,
+    }
+
+
+def attempt_result(
+    session: Session, user: CurrentUser, plant_id: uuid.UUID, session_id: uuid.UUID, attempt_id: uuid.UUID
+) -> dict[str, Any]:
+    """Step 11. A trainee sees their objective score only once the batch results are final."""
+    plant_of(user, plant_id)
+    es = get_session_row(session, plant_id, session_id)
+    at = get_attempt_row(session, es, attempt_id)
+    b = _batch_of(session, es)
+    _actor(session, user, b, at.employee_id)
+    if is_trainee(user) and b.status != "Done":
+        raise forbidden("results are not final yet")
+    return _result(session, es, at)
+
+
+def set_marks(
+    session: Session,
+    user: CurrentUser,
+    plant_id: uuid.UUID,
+    session_id: uuid.UUID,
+    attempt_id: uuid.UUID,
+    question_key: str,
+    marks: float | None,
+) -> dict[str, Any]:
+    """Step 10. Written answer: the evaluator's marks. Objective answer: an override of the app's marks (kept);
+    None goes back to the app's marks."""
+    plant_of(user, plant_id)
+    es = get_session_row(session, plant_id, session_id)
+    at = get_attempt_row(session, es, attempt_id, lock=True)
+    b = _batch_of(session, es)
+    _staff(session, user, b)
+    if at.status != "Submitted":
+        raise ProblemError(409, "conflict", "The trainee is still answering")
+    if b.status in ("Approval", "Done") or at.superseded_at is not None:
+        raise ProblemError(409, "batch-not-editable", "The marks are fixed")
+    q = next((x for x in adb.questions_of(_paper(session, es), at) if x.key == question_key), None)
+    if q is None:
+        raise ProblemError(404, "not-found", "this question is not in the attempt")
+    if marks is not None and marks > q.marks:
+        raise ProblemError(422, "validation-failed", f"At most {q.marks:g} marks")
+    row = session.scalars(
+        sa.select(AttemptAnswer).where(AttemptAnswer.attempt_id == at.id, AttemptAnswer.question_key == question_key)
+    ).first()
+    if row is None:
+        row = AttemptAnswer(
+            id=uuid.uuid4(),
+            plant_id=plant_id,
+            attempt_id=at.id,
+            question_key=question_key,
+            client_seq=0,
+            override=False,
+        )
+        session.add(row)
+    objective = q.type != "subjective"
+    row.marks = Decimal(str(marks)) if marks is not None else None
+    row.override = objective and marks is not None
+    session.flush()
+    # "Changed" on the trainee while any of their answers carries the evaluator's override.
+    changed = session.scalar(
+        sa.select(sa.func.count())
+        .select_from(AttemptAnswer)
+        .where(AttemptAnswer.attempt_id == at.id, AttemptAnswer.override.is_(True))
+    )
+    m = session.scalars(
+        sa.select(BatchMember).where(
+            BatchMember.batch_id == b.id, BatchMember.employee_id == at.employee_id, BatchMember.deleted_at.is_(None)
+        )
+    ).first()
+    if m is not None and at.phase == "post":
+        m.score_edited = bool(changed) or m.manual_pct is not None
+    session.flush()
+    return _result(session, es, at)

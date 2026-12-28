@@ -3,6 +3,9 @@ import { uid } from "@/lib/util";
 import { getMe, logActivity, toast } from "./core";
 import { usePathways } from "./pathways";
 import { usePeople } from "./people";
+import { isApi } from "@/api/mode";
+import { registerSlice, run } from "@/api/remote";
+import { loadPathwayGroups, remotePathwayGroups } from "@/api/slices/pathwayGroups";
 
 /* ---------- Pathway categories and deleted pathways ----------
    A shop sorts its pathways into categories it defines itself (e.g. "Production", "Supervisory").
@@ -43,11 +46,12 @@ export const usePathwayGroups = create<State>((set, get) => ({
     const list = get().groups[shopId] ?? [];
     const id = uid("pg");
     set((s) => ({ groups: { ...s.groups, [shopId]: [...list, { id, name, color: GROUP_COLORS[list.length % GROUP_COLORS.length] }] } }));
+    if (isApi()) remotePathwayGroups.addGroup(id, shopId, name);
     return id;
   },
-  renameGroup: (shopId, id, name) => set((s) => ({ groups: { ...s.groups, [shopId]: (s.groups[shopId] ?? []).map((g) => (g.id === id ? { ...g, name } : g)) } })),
-  removeGroup: (shopId, id) => set((s) => ({ groups: { ...s.groups, [shopId]: (s.groups[shopId] ?? []).filter((g) => g.id !== id) }, placed: Object.fromEntries(Object.entries(s.placed).filter(([, g]) => g !== id)) })),
-  place: (key, groupId) => set((s) => { const p = { ...s.placed }; if (groupId) p[key] = groupId; else delete p[key]; return { placed: p }; }),
+  renameGroup: (shopId, id, name) => { set((s) => ({ groups: { ...s.groups, [shopId]: (s.groups[shopId] ?? []).map((g) => (g.id === id ? { ...g, name } : g)) } })); if (isApi()) remotePathwayGroups.renameGroup(id, name); },
+  removeGroup: (shopId, id) => { set((s) => ({ groups: { ...s.groups, [shopId]: (s.groups[shopId] ?? []).filter((g) => g.id !== id) }, placed: Object.fromEntries(Object.entries(s.placed).filter(([, g]) => g !== id)) })); if (isApi()) remotePathwayGroups.removeGroup(id); },
+  place: (key, groupId) => { set((s) => { const p = { ...s.placed }; if (groupId) p[key] = groupId; else delete p[key]; return { placed: p }; }); if (isApi()) remotePathwayGroups.place(key, groupId); },
   deleted: (m) => {
     const at = new Date().toISOString();
     const rec: MissingPathway = { ...m, id: uid("miss"), at, by: getMe().name };
@@ -55,11 +59,12 @@ export const usePathwayGroups = create<State>((set, get) => ({
     set((s) => ({ missing: [rec, ...s.missing], placed: Object.fromEntries(Object.entries(s.placed).filter(([k]) => k !== m.key)) }));
     logActivity({ verb: "deleted", what: `${m.name}; ${m.empIds.length} people need a pathway`, to: `/pathways/assign?m=${rec.id}`, shopId: m.shopId });
   },
-  assign: (missingId, empIds, categoryId) => {
+  assign: (missingId, empIds, categoryId) => run(() => {
     empIds.forEach((id) => usePeople.getState().update(id, { categoryId, pathwayHold: undefined }));
     set((s) => ({ missing: s.missing.map((m) => (m.id === missingId ? { ...m, empIds: m.empIds.filter((x) => !empIds.includes(x)) } : m)) }));
     toast(`${empIds.length} ${empIds.length === 1 ? "person" : "people"} given a pathway`, { tone: "ok" });
-  },
+  }, () => { if (isApi()) remotePathwayGroups.assign(missingId, empIds, categoryId); }), // the category change of each person is the server's side effect
 }));
+if (isApi()) registerSlice("pathwayGroups", async () => usePathwayGroups.setState(await loadPathwayGroups()));
 // Seed: Assembly Shop 1's pathways sit in its two categories; other shops have none yet, so they are asked to define them.
 usePathwayGroups.setState({ placed: SEED_PLACED(Object.entries(usePathways.getState().docs).map(([key, d]) => { const sc = (d.live ?? d.draft)!.scope; return { key, categoryId: sc.categoryId, shopId: sc.shopId }; })) });

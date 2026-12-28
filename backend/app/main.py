@@ -7,10 +7,11 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import get_settings
-
+from app.core.errors import install_error_handlers
 from app.modules import include_module_routers
 
 app = FastAPI(title="Skillsense API", version="0.1.0")
+install_error_handlers(app)
 include_module_routers(app)
 
 

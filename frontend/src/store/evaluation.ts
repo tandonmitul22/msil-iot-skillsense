@@ -13,6 +13,9 @@ import { deskillRewards, expiryOn, expiryPlanOf, rewardsOf, dayDate, failRuleOf,
 import { registerApprovalHandler, useApprovals } from "./approvals";
 import { notifyRoles } from "./notices";
 import { flowSteps } from "./workflows";
+import { isApi } from "@/api/mode";
+import { registerSlice } from "@/api/remote";
+import { busy, loadEvaluation, remoteEvaluation, run } from "@/api/slices/evaluation";
 
 /* ---------- Training tab: batches, tests, results (v4 Training Evaluator) ----------
    A batch = one training course for a set of trainees, who can come from several employee categories.
@@ -538,6 +541,7 @@ const tellInformed = (b: Batch) => {
 /** Time limits on result approvals: a step past its time is approved by the system, passed to another role, or
     reminded once. Run when the Evaluator or Approvals screen opens (the prototype has no clock job). */
 export const checkBatchDeadlines = () => {
+  if (isApi()) return; // the server's batch-deadlines job does this
   const late = useEvaluation.getState().batches.filter((b) => b.status === "Approval" && b.approvals.some((s) => s.status === "pending" && s.due && s.dueAt && !s.late && s.dueAt < new Date().toISOString()));
   late.forEach((b) => {
     const i = b.approvals.findIndex((s) => s.status === "pending");
@@ -628,6 +632,8 @@ const resultsFrom = (b: Batch): Result[] => b.employeeIds.flatMap((e) => {
 export const askToStart = (id: string) => {
   const b = useEvaluation.getState().batches.find((x) => x.id === id);
   if (!b) return;
+  // api mode: BatchPage "Send again"; inside create the server asks by itself.
+  if (isApi() && !busy()) remoteEvaluation.askToStart(id);
   const steps = flowSteps("batch", b.shopId);
   if (!steps) { if (b.hold) useEvaluation.getState().update(id, (x) => ({ ...x, hold: undefined })); return; }
   const rid = useApprovals.getState().submit({
@@ -683,14 +689,14 @@ export const formRetrain = (shopId: string, trainingId: string, due: RetrainDue[
   const whole = due.some((d) => !d.focus.length);
   const focus = whole ? [] : [...new Set(due.flatMap((d) => d.focus))];
   const last = useEvaluation.getState().batches.find((b) => b.trainingId === trainingId);
-  return useEvaluation.getState().create({
+  return run(() => useEvaluation.getState().create({
     shopId, trainingId, categoryIds: [], employeeIds: due.map((d) => d.empId), date, shift: last?.shift ?? "A", venue: last?.venue ?? "Training room 2", kind: "new",
     name: `${t.name} · re-training${focus.length ? `: ${focus.join(", ")}` : ""}`,
     // Each person's retest: their own failed sub-topics when the workflow says so, even if the whole training is re-taught.
     focus, retestScope: rule.retest, retestOnly: due.some((d) => d.retest.length) ? Object.fromEntries(due.filter((d) => d.retest.length).map((d) => [d.empId, d.retest])) : undefined,
     retrainRound: Math.max(...due.map((d) => d.round)), days: focus.length ? 1 : undefined,
     tests: [{ id: uid("tst"), name: "Retest", topics: [], day: 1 }], finalBy: "final",
-  });
+  }), (id) => { if (isApi() && id) remoteEvaluation.formRetrain(id, shopId, trainingId, due.map((d) => d.empId), date); });
 };
 const newId = (code: string, date: string, taken: Batch[]) => {
   const d = new Date(date);
@@ -924,6 +930,49 @@ export const useEvaluation = create<State>((set, get) => ({
     toast(`Decision saved: ${choice}`, { tone: "ok" });
   },
 }));
+
+/* api mode: each action keeps its local code above and sends its own endpoint once (run(): an action inside another
+   sends nothing). A direct update() from a screen is diffed into the endpoint of its intent. Nothing is sent when
+   the local code changed nothing (a guard said no). simulateAll is demo only and sends nothing. */
+if (isApi()) {
+  const local = useEvaluation.getState();
+  const R = remoteEvaluation;
+  const batchOf = (id: string) => useEvaluation.getState().batches.find((b) => b.id === id);
+  /** Runs an action on one batch; sends only when the batch changed. */
+  const act = <T,>(id: string, fn: () => T, send: (out: T) => void): T => { const before = batchOf(id); return run(fn, (out) => { if (batchOf(id) !== before) send(out); }); };
+  useEvaluation.setState({
+    create: (p) => run(() => local.create(p), (id) => { const b = batchOf(id); if (b) R.create(id, b, p); }),
+    addPeople: (id, empIds) => act(id, () => local.addPeople(id, empIds), () => R.addPeople(id, empIds)),
+    removePerson: (id, empId) => act(id, () => local.removePerson(id, empId), () => R.removePerson(id, empId)),
+    moveAbsentees: (id, date) => run(() => local.moveAbsentees(id, date), (nid) => { if (nid) R.moveAbsentees(id, nid, date); }),
+    update: (id, fn, what) => { const before = batchOf(id); local.update(id, fn, what); const after = batchOf(id); if (!busy() && before && after && after !== before) R.update(before, after); },
+    setPlan: (id, days, plan, offsets) => act(id, () => local.setPlan(id, days, plan, offsets), () => R.setPlan(id, Math.max(1, days), plan, offsets)),
+    openTest: (id, share, limitMin) => act(id, () => local.openTest(id, share, limitMin), () => R.openTest(id, share, limitMin)),
+    saveTest: (id) => act(id, () => local.saveTest(id), () => R.saveTest(id)),
+    setTests: (id, tests, finalBy) => act(id, () => local.setTests(id, tests, finalBy), () => R.setTests(id, tests, finalBy)),
+    closeTest: (id) => act(id, () => local.closeTest(id), () => R.closeTest(id)),
+    answer: (id, empId, qid, a) => act(id, () => local.answer(id, empId, qid, a), () => R.answer(id, empId, qid, a)),
+    submit: (id, empId) => act(id, () => local.submit(id, empId), () => R.submit(id, empId)),
+    simulateAll: (id) => run(() => local.simulateAll(id), () => undefined),
+    setMarks: (id, empId, qid, marks) => act(id, () => local.setMarks(id, empId, qid, marks), () => R.setMarks(id, empId, qid, marks)),
+    changeMarks: (id, empId, qid, marks) => act(id, () => local.changeMarks(id, empId, qid, marks), () => R.setMarks(id, empId, qid, marks ?? null)),
+    setManual: (id, empId, pct) => act(id, () => local.setManual(id, empId, pct), () => R.setManual(id, empId, "test", pct)),
+    setManualPre: (id, empId, pct) => act(id, () => local.setManualPre(id, empId, pct), () => R.setManual(id, empId, "pre", pct)),
+    setCheck: (id, empId, pointId, v, pre) => act(id, () => local.setCheck(id, empId, pointId, v, pre), () => R.setCheck(id, empId, pointId, v, pre)),
+    endPre: (id) => act(id, () => local.endPre(id), () => R.endPre(id)),
+    setManualSub: (id, empId, title, pct) => act(id, () => local.setManualSub(id, empId, title, pct), () => {
+      const b = batchOf(id);
+      const key = b && trainingById(b.trainingId)?.subtopics.find((s) => s.title === title)?.id;
+      if (key) R.setManualSub(id, empId, key, pct);
+    }),
+    retest: (id, empIds) => act(id, () => local.retest(id, empIds), () => R.retest(id, empIds)),
+    sendForApproval: (id) => act(id, () => local.sendForApproval(id), () => R.sendForApproval(id)),
+    approve: (id, note) => act(id, () => local.approve(id, note), () => R.approve(id, note)),
+    orderSecondTest: (id, note) => act(id, () => local.orderSecondTest(id, note), () => R.orderSecondTest(id, note)),
+    decide: (id, empId, choice) => act(id, () => local.decide(id, empId, choice), () => R.decide(id, empId, choice)),
+  });
+  registerSlice("evaluation", async () => useEvaluation.setState(await loadEvaluation()));
+}
 
 /* ---------- Who can go in a batch ---------- */
 const activeFor = (batches: Batch[], empId: string, trainingId: string) => batches.find((b) => b.status !== "Done" && b.trainingId === trainingId && b.employeeIds.includes(empId));

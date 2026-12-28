@@ -6,6 +6,7 @@
   "description": "Clickable prototype of the reimagined Skillsense Configurator (MSIL IoTSpace). In-memory state only.",
   "scripts": {
     "dev": "vite --port 5180 --host 127.0.0.1",
+    "dev:api": "vite --port 5180 --host 127.0.0.1 --mode api",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b --noEmit",
     "preview": "vite preview --port 5180 --host 127.0.0.1"

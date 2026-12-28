@@ -1,6 +1,9 @@
 import { create } from "zustand";
 import { hoursAgo, now, uid } from "@/lib/util";
-import { logActivity, toast } from "./core";
+import { getShopId, logActivity, toast } from "./core";
+import { isApi } from "@/api/mode";
+import { registerSlice } from "@/api/remote";
+import { loadPeople, remotePeople } from "@/api/slices/people";
 import { registerApprovalHandler, useApprovals } from "./approvals";
 import { flowSteps } from "./workflows";
 
@@ -70,15 +73,17 @@ export const usePeople = create<State>((set, get) => ({
   batches: BATCHES,
   lastSync: hoursAgo(11),
   pendingHr: 2,
-  add: (e) => { const id = uid("emp"); set((s) => ({ people: [...s.people, { ...e, id, joined: now(), overrides: {} }] })); logActivity({ verb: "added", what: `${e.name} to People`, to: "/training" }); askToAdd([id]); },
-  update: (id, p) => set((s) => ({ people: s.people.map((x) => (x.id === id ? { ...x, ...p } : x)) })),
-  remove: (ids) => { set((s) => ({ people: s.people.filter((x) => !ids.includes(x.id)) })); logActivity({ verb: "removed", what: `${ids.length} people`, to: "/training" }); },
-  move: (ids, batchId) => set((s) => ({ people: s.people.map((x) => (ids.includes(x.id) ? { ...x, batchId } : x)) })),
-  override: (ids, tids, o) => set((s) => ({ people: s.people.map((x) => { if (!ids.includes(x.id)) return x; const ov = { ...x.overrides }; tids.forEach((t) => { if (o) ov[t] = o; else delete ov[t]; }); return { ...x, overrides: ov }; }) })),
-  markRetrain: (id, tids, reason, by) => set((s) => ({ people: s.people.map((x) => (x.id === id ? { ...x, retrain: { ...(x.retrain ?? {}), ...Object.fromEntries(tids.map((t) => [t, { reason, at: new Date().toISOString(), by }])) } } : x)) })),
-  addBatch: (b) => { const id = `B-${String(Math.floor(1000 + Math.random() * 8999))}`; set((s) => ({ batches: [...s.batches, { ...b, id, name: `${id} · ${b.name}` }] })); return id; },
-  importRows: (rows) => { const fresh = rows.map((r) => ({ ...r, id: uid("emp"), joined: now(), overrides: {} })); set((s) => ({ people: [...s.people.filter((p) => !rows.some((r) => r.empId === p.empId)), ...fresh] })); logActivity({ verb: "imported", what: `${rows.length} people from a file`, to: "/training" }); askToAdd(fresh.map((x) => x.id)); },
+  add: (e) => { const id = uid("emp"); set((s) => ({ people: [...s.people, { ...e, id, joined: now(), overrides: {} }] })); logActivity({ verb: "added", what: `${e.name} to People`, to: "/training" }); askToAdd([id]); if (isApi()) remotePeople.add(id, e); },
+  update: (id, p) => { set((s) => ({ people: s.people.map((x) => (x.id === id ? { ...x, ...p } : x)) })); if (isApi()) remotePeople.update(id, p); },
+  remove: (ids) => { set((s) => ({ people: s.people.filter((x) => !ids.includes(x.id)) })); logActivity({ verb: "removed", what: `${ids.length} people`, to: "/training" }); if (isApi()) remotePeople.remove(ids); },
+  move: (ids, batchId) => { set((s) => ({ people: s.people.map((x) => (ids.includes(x.id) ? { ...x, batchId } : x)) })); if (isApi()) remotePeople.move(ids, batchId); },
+  override: (ids, tids, o) => { set((s) => ({ people: s.people.map((x) => { if (!ids.includes(x.id)) return x; const ov = { ...x.overrides }; tids.forEach((t) => { if (o) ov[t] = o; else delete ov[t]; }); return { ...x, overrides: ov }; }) })); if (isApi()) remotePeople.override(ids, tids, o); },
+  markRetrain: (id, tids, reason, by) => { set((s) => ({ people: s.people.map((x) => (x.id === id ? { ...x, retrain: { ...(x.retrain ?? {}), ...Object.fromEntries(tids.map((t) => [t, { reason, at: new Date().toISOString(), by }])) } } : x)) })); if (isApi()) remotePeople.markRetrain(id, tids, reason); },
+  addBatch: (b) => { const id = `B-${String(Math.floor(1000 + Math.random() * 8999))}`; set((s) => ({ batches: [...s.batches, { ...b, id, name: `${id} · ${b.name}` }] })); if (isApi()) remotePeople.addBatch(id, b); return id; },
+  importRows: (rows) => { const fresh = rows.map((r) => ({ ...r, id: uid("emp"), joined: now(), overrides: {} })); set((s) => ({ people: [...s.people.filter((p) => !rows.some((r) => r.empId === p.empId)), ...fresh] })); logActivity({ verb: "imported", what: `${rows.length} people from a file`, to: "/training" }); askToAdd(fresh.map((x) => x.id)); if (isApi()) remotePeople.importRows(rows); },
   sync: () => {
+    // api mode: the server pulls the joiners (hr-sync job); the reload shows them.
+    if (isApi()) { remotePeople.sync(getShopId()); toast("Syncing new joiners from HR", { tone: "info" }); return; }
     const n = get().pendingHr;
     const add: Employee[] = [["EMP-4303", "Harish Joshi"], ["EMP-4304", "Nisha Gupta"]].slice(0, n).map(([empId, name]) => ({ ...E(empId, name, "FTE", "A", undefined, "HR", 0) }));
     set((s) => ({ people: [...s.people, ...add], lastSync: now(), pendingHr: 0 }));
@@ -102,6 +107,7 @@ const askToAdd = (ids: string[]) => {
   });
   if (useApprovals.getState().list.find((r) => r.id === rid)?.status === "pending") usePeople.setState((s) => ({ people: s.people.map((p) => (ids.includes(p.id) ? { ...p, pending: rid } : p)) }));
 };
+if (isApi()) registerSlice("people", async () => usePeople.setState(await loadPeople()));
 registerApprovalHandler("employee", {
   onApproved: (ids) => usePeople.setState((s) => ({ people: s.people.map((p) => (ids.includes(p.id) ? { ...p, pending: undefined } : p)) })),
   onSentBack: (ids) => { usePeople.setState((s) => ({ people: s.people.filter((p) => !ids.includes(p.id)) })); toast(`${ids.length === 1 ? "1 person was" : `${ids.length} people were`} not added`, { tone: "info" }); },

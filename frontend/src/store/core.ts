@@ -1,6 +1,9 @@
 import { create } from "zustand";
 import { PEOPLE, SHOPS, personById, type Person } from "@/data/org";
 import { hoursAgo, now, uid } from "@/lib/util";
+import { isApi } from "@/api/mode";
+import { registerSlice } from "@/api/remote";
+import { loadActivity, loadOrg, remoteSession } from "@/api/slices/org";
 
 /* ---------- Session: who is signed in, which shop, and the prototype AI switch ---------- */
 
@@ -21,8 +24,8 @@ export const useSession = create<Session>((set) => ({
       const p = personById(id)!;
       return { personId: id, shopId: p.shopIds.includes(s.shopId) ? s.shopId : p.shopIds[0] };
     }),
-  setShop: (id) => set({ shopId: id }),
-  setAi: (ai) => set({ ai }),
+  setShop: (id) => { set({ shopId: id }); if (isApi()) remoteSession.setShop(id); },
+  setAi: (ai) => { set({ ai }); if (isApi()) remoteSession.setAi(ai); },
 }));
 export const useMe = (): Person => personById(useSession((s) => s.personId))!;
 // The hook is called once, outside find(): inside it, the number of hook calls changed with the shop's place in the list.
@@ -66,5 +69,12 @@ export const useActivity = create<ActivityState>((set) => ({
   log: (a) => set((s) => ({ list: [{ id: uid("act"), at: now(), by: a.by ?? getMe().name, shopId: a.shopId ?? getShopId(), ...a }, ...s.list] })),
 }));
 export const logActivity = (a: Parameters<ActivityState["log"]>[0]) => useActivity.getState().log(a);
+
+/* api mode: the org slice fills the org lists and the session; the server writes the activity log inside each write
+   (the local log line stays until the next reload replaces it). */
+if (isApi()) {
+  registerSlice("org", async () => useSession.setState(await loadOrg()));
+  registerSlice("activity", async () => useActivity.setState(await loadActivity()));
+}
 
 export { PEOPLE };

@@ -1,0 +1,96 @@
+/* Exam sessions and attempts (docs/api/exam-flow.md), shared by the evaluation (batch tests) and assessments
+   (assessment runs) slices. The server keeps the clock, the paper snapshot and the answer key; the browser keeps
+   which session belongs to which test and which attempt belongs to which person, and sends each answer with an
+   Idempotency-Key so a retry after a dropped connection is safe. */
+
+import type { Answer } from "@/store/evaluation";
+import { plantId } from "../auth";
+import { isApiError } from "../client";
+import * as api from "../endpoints";
+import { withIdempotency } from "../idempotency";
+import { realId } from "../idmap";
+import type * as S from "../schema";
+
+/** Session of a test: key "batch:<batch id>" or "run:<run id>:<test index>". */
+const sessions = new Map<string, string>();
+const attempts = new Map<string, string>(); // "<session>|<employee>" -> attempt id
+const starting = new Map<string, Promise<string>>();
+const seq = new Map<string, number>(); // "<attempt>|<question>" -> last client_seq
+
+export const batchSessionKey = (batchId: string) => `batch:${batchId}`;
+export const runSessionKey = (runId: string, test: number) => `run:${runId}:${test}`;
+export const keepSession = (key: string, sessionId: string | null | undefined): void => {
+  if (sessionId) sessions.set(key, sessionId);
+  else sessions.delete(key);
+};
+export const sessionOf = (key: string): string | undefined => sessions.get(key);
+/** An attempt the server already reported (batch member attempt_id), so answers go to it without a start call. */
+export const keepAttempt = (key: string, employeeId: string, attemptId: string | null | undefined): void => {
+  const session = sessions.get(key);
+  if (session && attemptId) attempts.set(`${session}|${employeeId}`, attemptId);
+};
+
+const noSession = () => new Error("The test is not open on the server yet. Reload the page and try again.");
+
+/** Exam writes retry a dropped connection or a 5xx/429 a few times with the SAME key and body (a safe replay). */
+async function retrying<T>(send: () => Promise<T>, tries = 4): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await send();
+    } catch (e) {
+      const again = isApiError(e) && (e.status === 0 || e.status >= 500 || e.status === 429);
+      if (!again || i >= tries) throw e;
+      await new Promise((r) => setTimeout(r, 500 * 2 ** i));
+    }
+  }
+}
+
+/** The person's attempt in the session; starts it (the server clock starts) when there is none. Desk mode: the
+    trainer's token plus employee_id. A second start resumes the same attempt (200). */
+export function ensureAttempt(key: string, employeeId: string): Promise<string> {
+  const session = sessions.get(key);
+  if (!session) return Promise.reject(noSession());
+  const k = `${session}|${employeeId}`;
+  const have = attempts.get(k);
+  if (have) return Promise.resolve(have);
+  let p = starting.get(k);
+  if (!p) {
+    p = api.startAttempt(plantId(), session, { employee_id: realId(employeeId) }).then((a: S.Attempt) => {
+      attempts.set(k, a.id);
+      return a.id;
+    }).finally(() => starting.delete(k));
+    starting.set(k, p);
+  }
+  return p;
+}
+
+/** Saves one answer (Idempotency-Key per question and body; client_seq grows per question so the server keeps the last). */
+export async function saveAnswer(key: string, employeeId: string, questionKey: string, a: Answer): Promise<S.SavedAnswer> {
+  const attempt = await ensureAttempt(key, employeeId);
+  const session = sessions.get(key)!;
+  const sk = `${attempt}|${questionKey}`;
+  const n = (seq.get(sk) ?? 0) + 1;
+  seq.set(sk, n);
+  const body: S.AnswerInput = { choice: a.choice, okng: a.okng, text: a.text, client_seq: n, client_time: new Date().toISOString() };
+  return retrying(() => withIdempotency(`answer:${attempt}:${questionKey}:${n}`, body, (idempotencyKey) => api.saveAnswer(plantId(), session, attempt, questionKey, body, { idempotencyKey })));
+}
+
+/** Submits the attempt; the server scores it (the browser's subs are not sent). */
+export async function submitAttempt(key: string, employeeId: string, reason: "user" | "time_up" = "user"): Promise<S.AttemptReceipt> {
+  const attempt = await ensureAttempt(key, employeeId);
+  const session = sessions.get(key)!;
+  const body: S.AttemptSubmitInput = { reason };
+  return retrying(() => withIdempotency(`submit:${attempt}`, body, (idempotencyKey) => api.submitAttempt(plantId(), session, attempt, body, { idempotencyKey })));
+}
+
+/** Written-answer marks, or an override of the app's marks (`null` goes back to the app's marks). */
+export async function setMarks(key: string, employeeId: string, questionKey: string, marks: number | null): Promise<S.AttemptResult> {
+  const attempt = await ensureAttempt(key, employeeId);
+  return api.setAnswerMarks(plantId(), sessions.get(key)!, attempt, questionKey, { marks });
+}
+
+export async function closeSession(key: string): Promise<S.ExamSession> {
+  const session = sessions.get(key);
+  if (!session) throw noSession();
+  return api.closeExamSession(plantId(), session);
+}

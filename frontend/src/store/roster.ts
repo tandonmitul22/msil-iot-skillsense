@@ -2,6 +2,9 @@ import { create } from "zustand";
 import { ASSIGNMENTS, syncPerson, type RoleScope } from "@/data/org";
 import { getMe, logActivity, toast } from "./core";
 import { bumpRoster, roleName, useMasters } from "./masters";
+import { isApi } from "@/api/mode";
+import { useRemote } from "@/api/remote";
+import { remoteRoster } from "@/api/slices/roster";
 
 /* ---------- Roster: who holds which role in which shop ----------
    Plant control and the central team may change any role. A shop admin may add or remove people
@@ -16,6 +19,7 @@ export const useRoster = create<State>((set) => ({
     syncPerson(personId);
     set((s) => ({ v: s.v + 1 })); bumpRoster();
     logActivity({ verb: "added", what: `a person to ${roleName(roleId)}`, shopId, to: "/masters/roles" });
+    if (isApi()) remoteRoster.add(personId, roleId, shopId);
   },
   remove: (personId, roleId, shopId) => {
     const i = ASSIGNMENTS.findIndex((a) => a.personId === personId && a.roleId === roleId && a.shopId === shopId);
@@ -24,8 +28,11 @@ export const useRoster = create<State>((set) => ({
     syncPerson(personId);
     set((s) => ({ v: s.v + 1 })); bumpRoster();
     logActivity({ verb: "removed", what: `a person from ${roleName(roleId)}`, shopId, to: "/masters/roles" });
+    if (isApi()) remoteRoster.remove(personId, roleId, shopId);
   },
 }));
+// api mode: the org slice reload rewrites the roster lists; draw the screens that read them again.
+if (isApi()) useRemote.subscribe((r, prev) => { if (r.slices.org?.at !== prev.slices.org?.at) { useRoster.setState((s) => ({ v: s.v + 1 })); bumpRoster(); } });
 /** Re-render when the roster changes (people per role are read straight from the data). */
 export const useRosterVersion = () => useRoster((s) => s.v);
 

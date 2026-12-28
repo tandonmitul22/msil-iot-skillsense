@@ -7,6 +7,9 @@ import { usePathways, type PathwayDoc } from "./pathways";
 import { usePathwayGroups } from "./pathwayGroups";
 import { usePeople } from "./people";
 import { useEvaluation } from "./evaluation";
+import { isApi } from "@/api/mode";
+import { registerSlice, run } from "@/api/remote";
+import { loadPathwayDelete, remotePathwayDelete } from "@/api/slices/pathwayDelete";
 
 /* ---------- Deleting a pathway ----------
    One place deletes a pathway: its people move to a placeholder ("Temporary pathway") and the central team is told
@@ -41,8 +44,14 @@ const doDelete = (key: string) => {
   else usePathwayGroups.getState().deleted({ key, shopId: doc.scope.shopId, categoryId: doc.scope.categoryId, name, empIds: mine.map((e) => e.id), inTraining });
   toast(mine.length ? `${name} deleted · the central team will give ${mine.length} people a pathway` : `${name} deleted`, { tone: "info" });
 };
-/** Delete now, or send for approval when the shop has a workflow. Returns true when it was deleted at once. */
+/** Delete now, or send for approval when the shop has a workflow. Returns true when it was deleted at once.
+    api mode: one DELETE; moving the people and dropping the category inside are the server's side effects. */
 export const deletePathway = (key: string): boolean => {
+  const d = usePathways.getState().docs[key];
+  if (!(d?.live ?? d?.draft)) return false;
+  return run(() => deleteLocal(key), () => { if (isApi()) remotePathwayDelete.delete(key); });
+};
+const deleteLocal = (key: string): boolean => {
   const d = usePathways.getState().docs[key];
   const doc = d?.live ?? d?.draft;
   if (!doc) return false;
@@ -60,6 +69,7 @@ export const deletePathway = (key: string): boolean => {
   return !usePathways.getState().docs[key];
 };
 const clear = (ids: string[]) => usePathwayDelete.setState((s) => ({ asked: Object.fromEntries(Object.entries(s.asked).filter(([k]) => !ids.includes(k))) }));
+if (isApi()) registerSlice("pathwayDelete", async () => usePathwayDelete.setState(await loadPathwayDelete()));
 registerApprovalHandler("pathwayDelete", {
   onApproved: (ids) => { clear(ids); ids.forEach(doDelete); },
   onSentBack: (ids) => clear(ids),

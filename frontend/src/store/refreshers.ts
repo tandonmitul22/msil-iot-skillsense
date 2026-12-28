@@ -5,6 +5,9 @@ import { getShopId, logActivity } from "./core";
 import { addDays, batchPath, refreshersDue, today, useEvaluation, type RefresherDue } from "./evaluation";
 import { usePeople } from "./people";
 import { liveRefresherOf, refresherTrainingOf, useTrainings, type Training } from "./trainings";
+import { isApi } from "@/api/mode";
+import { registerSlice } from "@/api/remote";
+import { loadRefreshers, remoteRefreshers } from "@/api/slices/refreshers";
 
 /* ---------- "Refresher training" action (Workflows › Setup approvals › Actions) ----------
    A refresher is a training of its own, and it is made together with its standard training (Add training with a
@@ -58,9 +61,10 @@ type State = {
 export const useRefreshers = create<State>((set) => ({
   flows: { "PA-AS1": { check: { roleId: "sadmin", before: { n: 1, unit: "months" }, wait: { n: 7, unit: "days" } }, batch: { roleId: "ct", wait: { n: 7, unit: "days" } } } },
   tasks: [],
-  setFlow: (shopId, f) => set((s) => { const flows = { ...s.flows }; if (f) flows[shopId] = normFlow(f); else delete flows[shopId]; return { flows, tasks: f ? s.tasks : s.tasks.filter((t) => t.shopId !== shopId || t.status !== "open") }; }),
-  reviewed: (taskId, note = "No changes needed") => set((s) => ({ tasks: s.tasks.map((t) => (t.id === taskId && t.status === "open" ? { ...t, status: "done", closedOn: today(), made: note } : t)) })),
+  setFlow: (shopId, f) => { set((s) => { const flows = { ...s.flows }; if (f) flows[shopId] = normFlow(f); else delete flows[shopId]; return { flows, tasks: f ? s.tasks : s.tasks.filter((t) => t.shopId !== shopId || t.status !== "open") }; }); if (isApi()) remoteRefreshers.setFlow(shopId, f && normFlow(f)); },
+  reviewed: (taskId, note = "No changes needed") => { set((s) => ({ tasks: s.tasks.map((t) => (t.id === taskId && t.status === "open" ? { ...t, status: "done", closedOn: today(), made: note } : t)) })); if (isApi()) remoteRefreshers.reviewed(taskId, note); },
 }));
+if (isApi()) registerSlice("refreshers", async () => useRefreshers.setState(await loadRefreshers()));
 export const refresherFlowOf = (shopId: string) => { const f = useRefreshers.getState().flows[shopId]; return f ? normFlow(f) : undefined; };
 
 const idsOf = (roleId: string, shopId: string, people?: string[]) => (roleId ? stepPeople(roleId, shopId, people).map((p) => p.id) : []);
@@ -70,6 +74,7 @@ const FAR = "9999-12-31";
     the batch when its time has come. Runs when the app opens and when the Training Evaluator, Home or Workflows
     open (`now` is given by the checks). Returns what it did. */
 export const runRefreshers = (shopId = getShopId(), now = today()): string[] => {
+  if (isApi()) return []; // the server's refresher-run job does this
   const f = refresherFlowOf(shopId);
   if (!f || flowIssues(f).length) return [];
   const did: string[] = [];

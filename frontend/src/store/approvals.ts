@@ -5,6 +5,9 @@ import { getMe, logActivity, toast, useMe } from "./core";
 import { roleName, rolesIn } from "./masters";
 import { TOUCHES } from "./workflows";
 import { notifyRoles } from "./notices";
+import { isApi } from "@/api/mode";
+import { registerSlice, run } from "@/api/remote";
+import { loadApprovals, remoteApprovals } from "@/api/slices/approvals";
 
 /* ---------- Approvals ----------
    One queue for every configuration change. A request carries one or more parts (documents), and
@@ -247,6 +250,19 @@ export const useApprovals = create<State>((set, get) => ({
   },
   comment: (id, text) => set((s) => ({ list: update(s.list, id, (r) => ({ ...r, comments: [...r.comments, { id: uid("c"), by: getMe().id, at: now(), text }] })) })),
 }));
+/* api mode: approve, send back, withdraw and comment keep the local code above (the part handlers run at once) and
+   also send their endpoint. submit() sends nothing: the submit endpoints of each document create the request. */
+if (isApi()) {
+  const local = useApprovals.getState();
+  useApprovals.setState({
+    // run(): what the part handlers change locally is the server's side effect, so they send nothing themselves.
+    approve: (id, note) => run(() => local.approve(id, note), () => remoteApprovals.approve(id, note)),
+    sendBack: (id, note) => run(() => local.sendBack(id, note), () => remoteApprovals.sendBack(id, note)),
+    withdraw: (id) => run(() => local.withdraw(id), () => remoteApprovals.withdraw(id)),
+    comment: (id, text) => { local.comment(id, text); remoteApprovals.comment(id, text); },
+  });
+  registerSlice("approvals", async () => useApprovals.setState(await loadApprovals()));
+}
 
 /** "Notify someone" steps: the roles are told once the change is live (a notice in their Notifications). */
 const informLive = (r: Request) => {
@@ -258,6 +274,7 @@ const informLive = (r: Request) => {
 /** Workflow deadlines: a pending step past its due time is approved by the system, passed to another role, or
     reminded once, as its workflow says. Run when the Approvals screen opens (the prototype has no clock job). */
 export const checkDeadlines = () => {
+  if (isApi()) return; // the server's approval-deadlines job does this
   const late = useApprovals.getState().list.filter((r) => r.status === "pending" && r.steps.some((s) => s.status === "pending" && s.due && s.dueAt && !s.escalated && s.dueAt < now()));
   late.forEach((r) => {
     const idx = r.steps.findIndex((s) => s.status === "pending");

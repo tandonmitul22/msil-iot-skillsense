@@ -1,39 +1,37 @@
-# Seed data (W1-A)
+# Seed data (W1-A plan, W2-2 scripts)
 
-Two kinds of seed load into an empty database after `alembic upgrade head`:
+Seeds load into a database after `alembic upgrade head`. Run them from the repo root, in this order:
 
-| Seed | Source | Use |
-|---|---|---|
-| Master data | the 6 Excel templates in `D:\Skillsense\templates` | real stations, seats, skills, leads, classroom and L4 papers for the pilot shop |
-| Demo data | the prototype's seed constants (`src/data/org.ts`, store `SEED` arrays) | UAT and e2e tests, so screens look the same as the prototype |
+| Step | Command | Writes | Use |
+|---|---|---|---|
+| 1 | `python -m db.seed.seed_masters` | plants PA/PB/PC, shops, roles + permissions, categories, outcomes, trigger events, standard catalogue, main heads, sign-in users and their roles (prototype `data/org.ts`) | every install |
+| 2 | `python -m db.seed.load_templates [--plant PA] [--shop PA-AS1] [--dir db/seed/templates]` | the 6 Excel templates: stations + WIS, seats, people on seats, skill levels (+ level events for L3/L4), leads, offline staff, line incharges as users, classroom and L4 trainings with their papers and questions, one `station_import` row with the checks | every install |
+| 3 | `python -m db.seed.seed_demo` | prototype demo employees and intake batches, OJT training TR-031, demo levels, bench people, Maru passes, two demo trainees | UAT and e2e only |
+| 4 | `python -m db.seed.seed_load [--count 200]` | 200 trainees `LOAD-0001`..`LOAD-0200` in one batch (training EMS-7.2-1.0-F4, status Training) for the k6 exam test | load test only |
 
-The column-by-column mapping is in `D:\Skillsense\skillsense\db\seed\seed-plan.md`.
-No seed script exists yet. This folder holds the plan; the script is a wave 2 task (W2-2 owns masters and stations).
+Every command needs `DATABASE_URL` (e.g. `postgresql+psycopg://user:pass@host/skillsense`) and the backend
+dependencies (`backend/requirements.txt`). Each prints a row-count report per table and, for the templates,
+rows read and skipped per sheet with the reason (validation gate L11).
 
-## Planned layout
+The templates are kept in `db/seed/templates/` (copies of `D:\Skillsense\templates`), so the seed and the
+tests run without that folder. The column-by-column mapping is in `db/seed/seed-plan.md`.
 
-```
-db/seed/
-  README.md            this file
-  seed-plan.md         template file/column -> table/column
-  seed_masters.py      (W2) plant, shops, roles, permissions, categories, outcomes, triggers, users
-  seed_templates.py    (W2) reads the 6 .xlsx files with openpyxl, writes stations, seats, skills, leads, papers
-  seed_demo.py         (W2) prototype demo employees, trainings, pathways, batches, results
-  config.yaml          (W2) department -> shop code map, workforce -> category map, default plant
-```
+## Rules the scripts keep
 
-## Planned run order
-
-1. `seed_masters.py`: plant `PA`, its shops, roles (`ROLES`), `role_permission` (`PERMISSIONS`), categories, outcomes, triggers, `catalogue_training` (`STANDARD`), main heads (`common`, `additional`) per shop, sign-in users (`PEOPLE`, `STAFF`) and `user_role` (`ASSIGNMENTS`).
-2. `seed_templates.py --shop PA-AS1 --dir <templates folder>`: in this order, because each step needs the one before: area master, deployment master, skill matrix, role master, classroom, L4 test master. One `station_import` row records the files and the mismatch checks.
-3. `seed_demo.py` (UAT only): demo employees, trainings, workflows, pathways, papers, batches, results.
-
-## Rules for the scripts
-
-- Idempotent: upsert on the business keys (`shop.code`, `station (shop_id, code)`, `employee.emp_no`, `training (shop_id, code)`, `paper.paper_key`). A second run changes nothing.
-- One transaction per file, so a bad file leaves the database as it was.
+- Idempotent: rows are matched on their business keys (`plant.code`, `shop.code`, `station (shop, code)`,
+  `employee.emp_no`, `training (shop, code)`, `paper.paper_key`, role/category/outcome codes). A second run
+  writes no new rows.
+- One transaction per run, so a bad file leaves the database as it was.
 - `created_by` is NULL for seed rows (system).
-- Match stations by CODE, never by name (prototype rule in `stationData.ts`).
-- Print a row-count report per table at the end. The validation gate in the build plan ("seed from the 6 templates matches row counts") compares it with the file row counts.
+- Stations are matched by CODE, never by name (prototype rule in `stationData.ts`).
+- The station files are read with the same parser and loader as the upload endpoint
+  (`backend/app/modules/stations/parse.py`, `service.load_parsed`). `.xlsx` is read with the standard
+  library (`backend/app/modules/stations/xlsx.py`), so no openpyxl is needed.
 - No secrets. Seed users get no `password_hash`; W2-1 sets first passwords or OTP.
-- Read the files with `openpyxl` in read-only mode (`openpyxl==3.1.5`, pinned in the backend manifest by W2).
+
+## Defaults used (open questions)
+
+- Department `AS3` loads into shop `PA-AS1`.
+- The template pass mark `1` is left unset: `criterion_type = 'None'` on the classroom and L4 trainings.
+- Applicable workforce `Operators` = categories RA and FTE; `Supervisors & above` = SUP.
+- Shop Safety Incharge and Shop Quality Incharge columns of the role master are not stored.

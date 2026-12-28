@@ -8,6 +8,9 @@ import { isOpenRequest, mergeChains, registerApprovalHandler, seedRequest, useAp
 import { categoryById, outcomeById, roleName, triggerById, useMasters } from "./masters";
 import { getLiveTrainings, isOjt, rewardsOf, markTrainingsSubmitted, seedCategory, setTrainingCategory, trainingBundle, trainingById, useTrainings, type Rules, type SubTopic, type Training } from "./trainings";
 import { flowSteps } from "./workflows";
+import { isApi } from "@/api/mode";
+import { registerSlice, run } from "@/api/remote";
+import { loadPathways, remotePathways } from "@/api/slices/pathways";
 import { applySequence, discardDraft, docState, editDoc, markApproved, markSentBack, markSubmitted, markWithdrawn, newDoc, restoreDraft, stateBadge, type DocState, type Versioned } from "./versioned";
 
 /* ---------- Pathways: who does what, when, and how they pass ----------
@@ -498,6 +501,7 @@ export const usePathways = create<State>((set, get) => ({
     const key = pathwayKey(doc.scope);
     set((s) => ({ docs: { ...s.docs, [key]: { ...(s.docs[key] ?? EMPTY), draft: clone(doc) } } }));
     logActivity({ verb: "started", what: `the ${categoryById(doc.scope.categoryId)?.name ?? doc.scope.categoryId} pathway`, to: `/pathways/${encodeURIComponent(key)}`, shopId: doc.scope.shopId });
+    if (isApi()) remotePathways.create(key, doc);
     return key;
   },
   sequence: (key, fn, note) => {
@@ -506,6 +510,8 @@ export const usePathways = create<State>((set, get) => ({
     set((s) => ({ docs: { ...s.docs, [key]: next } }));
     const sc = (d.draft ?? d.live)!.scope;
     if (d.live) logActivity({ verb: "moved", what: `${note} in the ${categoryById(sc.categoryId)?.name ?? ""} pathway`, to: `/pathways/${encodeURIComponent(key)}`, shopId: sc.shopId });
+    const seq = d.live ? next.live : next.draft;
+    if (isApi() && seq) remotePathways.sequence(key, seq.items, note);
   },
   edit: (key, fn) => set((s) => ({ docs: { ...s.docs, [key]: editDoc(s.docs[key] ?? EMPTY, (x) => fn(syncItems(x))) } })),
   put: (key, d) => set((s) => { const cur = s.docs[key] ?? EMPTY; return cur.requestId ? s : { docs: { ...s.docs, [key]: { ...cur, draft: clone(d) } } }; }),
@@ -514,6 +520,7 @@ export const usePathways = create<State>((set, get) => ({
     const nk = pathwayKey(scope);
     if (!d || d.live || nk === key) return key;
     set((s) => { const n = { ...s.docs }; delete n[key]; n[nk] = { ...d, draft: { ...d.draft!, scope } }; return { docs: n }; });
+    if (isApi()) remotePathways.rekey(key, nk, scope);
     return nk;
   },
   discard: (key) => set((s) => { const d = s.docs[key]; if (!d.live) { const n = { ...s.docs }; delete n[key]; return { docs: n }; } return { docs: { ...s.docs, [key]: discardDraft(d) } }; }),
@@ -544,8 +551,23 @@ export const usePathways = create<State>((set, get) => ({
     if (isOpenRequest(rid)) set((s) => ({ docs: { ...s.docs, [key]: markSubmitted(s.docs[key], rid) } }));
     if (tb) markTrainingsSubmitted(newTrainings, rid, note || `Needed for the ${cat} pathway`);
     if (pb) paperHook!.markSubmitted(paperIds, rid);
+    if (isApi()) remotePathways.submit(key, note, paperIds);
   },
 }));
+
+/* api mode: edit, put, discard and restore keep the local code above and also send their endpoint. remove() sends
+   nothing: it is only reached through deletePathway, which sends the DELETE. */
+if (isApi()) {
+  const local = usePathways.getState();
+  const docOf = (key: string) => usePathways.getState().docs[key];
+  usePathways.setState({
+    edit: (key, fn) => { const before = docOf(key); local.edit(key, fn); const d = docOf(key); if (d && d !== before) remotePathways.save(key, d.draft); },
+    put: (key, doc) => { const before = docOf(key); local.put(key, doc); const d = docOf(key); if (d && d !== before) remotePathways.save(key, d.draft); },
+    discard: (key) => { local.discard(key); remotePathways.discard(key); },
+    restore: (key, doc) => { const d = docOf(key); local.restore(key, doc); remotePathways.restore(key, d, doc); },
+  });
+  registerSlice("pathways", async () => usePathways.setState(await loadPathways()));
+}
 export const usePathwayDoc = (key: string) => usePathways((s) => s.docs[key]) ?? EMPTY;
 
 /* Keep every pathway's stored trainings equal to what applies to its category (what the screen shows),
@@ -590,7 +612,9 @@ export const copyPreview = (fromKey: string, shopId: string) => {
   return { found, missing };
 };
 /** Copies trainings, rules and journey into another pathway, matching trainings by code, then by name. */
-export const copyPathway = (fromKey: string, to: Scope) => {
+/** api mode: one POST /copies; the category the copied trainings now apply to is the server's side effect. */
+export const copyPathway = (fromKey: string, to: Scope) => run(() => copyLocal(fromKey, to), (out) => { if (isApi() && out.key && !out.locked) remotePathways.copy(fromKey, to, out.key); });
+const copyLocal = (fromKey: string, to: Scope): { key: string; matched: number; missing: string[]; locked?: boolean } => {
   const src = usePathways.getState().docs[fromKey];
   const d = src?.live ?? src?.draft;
   if (!d) return { key: "", matched: 0, missing: [] as string[] };

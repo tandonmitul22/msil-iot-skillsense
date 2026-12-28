@@ -7,6 +7,9 @@ import { isOpenRequest, mergeChains, registerApprovalHandler, seedRequest, useAp
 import { makeSlides, type Slide } from "./ai";
 import { outcomeById, roleName, stationsForShop, useMasters } from "./masters";
 import { flowSteps, templateMaker, templatesOf, useWorkflows } from "./workflows";
+import { isApi } from "@/api/mode";
+import { registerSlice } from "@/api/remote";
+import { loadTrainings, remoteTrainings } from "@/api/slices/trainings";
 import { discardDraft, docState, editDoc, markApproved, markSentBack, markSubmitted, markWithdrawn, newDoc, restoreDraft, same, stateBadge, working, type Versioned } from "./versioned";
 const templateName = (id?: string) => { const d = id ? useWorkflows.getState().docs[id] : undefined; return (d?.live ?? d?.draft)?.name ?? "None"; };
 
@@ -520,6 +523,7 @@ export const setTrainingCategory = (id: string, categoryId: string, on: boolean)
   const t = d ? d.draft ?? d.live : null;
   // "For all" trainings need no category: a pathway adds or removes them without changing the training.
   if (!t || d.requestId || t.forAll || t.categories.includes(categoryId) === on) return;
+  if (isApi()) remoteTrainings.setCategory(id, categoryId, on);
   useTrainings.getState().edit(id, (x) => ({ ...x, categories: on ? [...x.categories, categoryId] : x.categories.filter((c) => c !== categoryId) }));
 };
 /** Working copy (draft, else live) applies to the category. */
@@ -587,6 +591,7 @@ export const useTrainings = create<State>((set, get) => ({
     t.subtopics = subtopics ?? [];
     if (rules) t.rules = rules;
     set((s) => ({ docs: { ...s.docs, [t.id]: { ...newDoc<Training>(null), draft: t } }, logs: addLog(s.logs, t.id, "Add started", note) }));
+    if (isApi()) remoteTrainings.create(t.id, shopId, t, note);
     logActivity({ verb: "added", what: `${t.name || code} as a new training`, to: `/trainings/${encodeURIComponent(t.id)}`, shopId });
     return t.id;
   },
@@ -595,6 +600,7 @@ export const useTrainings = create<State>((set, get) => ({
     const w = refresherCloseWarning(id);
     set((s) => ({ docs: { ...s.docs, [id]: editDoc(s.docs[id], (t) => ({ ...t, closed: true })) }, logs: addLog(s.logs, id, "Close started", w ?? undefined) }));
     if (w) toast(w, { tone: "bad" });
+    if (isApi()) remoteTrainings.close(id);
   },
   discard: (id) => set((s) => {
     const d = s.docs[id];
@@ -609,11 +615,25 @@ export const useTrainings = create<State>((set, get) => ({
     const title = ids.length === 1 ? (one.draft ?? one.live)!.name || ids[0] : `${ids.length} trainings`;
     const rid = useApprovals.getState().submit({ kind: "training", shopId, parts: b.parts, title, version: ids.length === 1 ? b.parts[0].version : `${ids.length} changes`, link: ids.length === 1 ? `/trainings/${encodeURIComponent(ids[0])}` : "/trainings", diff: b.diff, note: reason, steps: b.chain });
     markTrainingsSubmitted(ids, rid, reason);
+    if (isApi()) remoteTrainings.submit(ids, reason);
   },
-  setHeads: (shopId, fn) => set((s) => ({ heads: { ...s.heads, [shopId]: fn(s.heads[shopId] ?? DEFAULT_HEADS) } })),
-  dismiss: (shopId, sugId) => set((s) => ({ dismissed: { ...s.dismissed, [shopId]: [...(s.dismissed[shopId] ?? []), sugId] } })),
+  setHeads: (shopId, fn) => { set((s) => ({ heads: { ...s.heads, [shopId]: fn(s.heads[shopId] ?? DEFAULT_HEADS) } })); if (isApi()) remoteTrainings.setHeads(shopId, get().heads[shopId] ?? DEFAULT_HEADS); },
+  dismiss: (shopId, sugId) => { set((s) => ({ dismissed: { ...s.dismissed, [shopId]: [...(s.dismissed[shopId] ?? []), sugId] } })); if (isApi()) remoteTrainings.dismiss(shopId, sugId); },
   log: (id, action, note) => set((s) => ({ logs: addLog(s.logs, id, action, note) })),
 }));
+
+/* api mode: setWorkflow, edit, discard and restore keep the local code above and also send their endpoint. */
+if (isApi()) {
+  const local = useTrainings.getState();
+  const docOf = (id: string) => useTrainings.getState().docs[id];
+  useTrainings.setState({
+    setWorkflow: (id, fn) => { local.setWorkflow(id, fn); const d = docOf(id); remoteTrainings.setWorkflow(id, d ? d.live ?? d.draft : null); },
+    edit: (id, fn) => { const before = docOf(id); local.edit(id, fn); const d = docOf(id); if (d && d !== before) remoteTrainings.edit(id, d.draft); },
+    discard: (id) => { local.discard(id); remoteTrainings.discard(id); },
+    restore: (id, snap) => { const d = docOf(id); local.restore(id, snap); remoteTrainings.restore(id, d, snap); },
+  });
+  registerSlice("trainings", async () => useTrainings.setState(await loadTrainings()));
+}
 
 /** Parts, diff and chain for sending trainings, alone or together with a pathway. */
 export const trainingBundle = (ids: string[]) => {
@@ -740,6 +760,7 @@ export const makeRefresherTraining = (mainId: string, auto = false): string | nu
   const shopId = shopOf(m.id);
   useTrainings.setState((s) => ({ docs: { ...s.docs, [t.id]: { ...newDoc<Training>(null), draft: t } }, logs: addLog(s.logs, t.id, auto ? "Made automatically" : "Add started", `Refresher of ${m.name}`, auto ? "Skillsense" : undefined) }));
   logActivity({ verb: "added", what: `${t.name} as the refresher of ${m.name}`, to: `/trainings/${encodeURIComponent(t.id)}`, shopId });
+  if (isApi()) remoteTrainings.makeRefresher(t.id, mainId);
   if (auto) useTrainings.getState().submit([t.id], `Refresher of ${m.name}. Made automatically: it was not made by the refresher date.`);
   return t.id;
 };

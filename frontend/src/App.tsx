@@ -19,6 +19,15 @@ import TrainingScreen from "@/screens/training";
 import AssessmentList from "@/screens/assessments/AssessmentList";
 import StationsScreen from "@/screens/stations";
 import PhoneTest from "@/screens/training/PhoneTest";
+import { resumeSession, useAuth } from "@/api/auth";
+import { isApi } from "@/api/mode";
+import { loadAll, setNotifier, type SliceName } from "@/api/remote";
+import { Login } from "@/app/Login";
+import { RemoteGate } from "@/app/RemoteGate";
+import { toast } from "@/store/core";
+
+// api mode: a write that fails shows the server's problem text as a toast.
+setNotifier((text, tone) => toast(text, { tone }));
 
 /** Old links from the Graphite build point to the new tabs. */
 const MOVED: Record<string, string> = { catalogue: "/trainings", matrix: "/pathways", content: "/papers" };
@@ -26,11 +35,26 @@ const MOVED: Record<string, string> = { catalogue: "/trainings", matrix: "/pathw
 /** Which skeleton fits a page: tables for the Training tab, lists for the Setup lists, two columns for details. */
 const skeletonFor = (seg: string[]): SkeletonKind => (!seg[0] ? "home" : seg[0] === "training" ? (seg[1] === "batch" || seg[1] === "people" ? "detail" : "table") : seg[1] ? "detail" : "list");
 
+/** The lists each page reads (api mode): it shows a skeleton until they load, or the error and a retry. */
+const SLICES: Record<string, SliceName[]> = {
+  trainings: ["trainings", "masters", "workflows"],
+  pathways: ["pathways", "trainings", "pathwayGroups"],
+  assessments: ["assessments", "papers"],
+  papers: ["papers", "trainings", "assessments"],
+  workflows: ["workflows", "trainings"],
+  approvals: ["approvals", "notices"],
+  notifications: ["approvals", "notices"],
+  stations: ["stations", "people", "masters"],
+  masters: ["masters"],
+  training: ["evaluation", "people", "trainings", "papers"],
+};
+const slicesFor = (seg: string[]): SliceName[] => ["org", ...(SLICES[seg[0]] ?? ["trainings"])];
+
 function Routes() {
   const seg = useSegments();
   // One skeleton per kind of page (a list, any batch, any detail), so moving between items does not flash it.
   const kindKey = `${seg[0] ?? ""}|${seg[0] === "training" ? seg[1] ?? "" : seg[1] ? "detail" : ""}`;
-  return <SkeletonGate path={kindKey} kind={skeletonFor(seg)}><Suspense fallback={<PageSkeleton kind={skeletonFor(seg)} />}><Screen seg={seg} /></Suspense></SkeletonGate>;
+  return <SkeletonGate path={kindKey} kind={skeletonFor(seg)}><Suspense fallback={<PageSkeleton kind={skeletonFor(seg)} />}><RemoteGate slices={slicesFor(seg)} kind={skeletonFor(seg)}><Screen seg={seg} /></RemoteGate></Suspense></SkeletonGate>;
 }
 
 const KNOWN = ["stations", "trainings", "pathways", "assessments", "papers", "workflows", "approvals", "notifications", "masters", "training"];
@@ -55,6 +79,12 @@ function Screen({ seg }: { seg: string[] }) {
 export default function App() {
   useApplyScale(true);
   const seg = useSegments();
+  const auth = useAuth((s) => s.status);
+  // api mode: renew the session from the stored refresh token, then load every list once signed in.
+  useEffect(() => { void resumeSession(); }, []);
+  useEffect(() => { if (isApi() && auth === "signed-in") void loadAll(); }, [auth]);
+  if (auth === "checking") return <div id="app-root" data-theme="skillsense" className="contents"><PageSkeleton kind="home" /></div>;
+  if (auth === "signed-out") return <div id="app-root" data-theme="skillsense" className="contents"><Login qrToken={seg[0] === "test" ? seg[1] : undefined} /><Toaster /></div>;
   // The phone test page (the QR code opens it) has no menu: just the test.
   if (seg[0] === "test") return <div id="app-root" data-theme="skillsense" className="contents"><PhoneTest code={seg[1] ?? ""} /><Toaster /></div>;
   return (

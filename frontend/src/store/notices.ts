@@ -1,6 +1,9 @@
 import { create } from "zustand";
 import { stepPeople } from "@/data/org";
 import { now, uid } from "@/lib/util";
+import { isApi } from "@/api/mode";
+import { registerSlice } from "@/api/remote";
+import { loadNotices, remoteNotices } from "@/api/slices/notices";
 
 /* ---------- Notices (25 Dec): what a person is told, kept so it shows in Notifications ----------
    "info": a workflow's "Notify someone" step (a change is live, results are final). Read it, then it goes to History.
@@ -23,8 +26,9 @@ type State = {
 export const useNotices = create<State>((set) => ({
   list: [],
   push: (n) => { const id = uid("ntc"); set((s) => ({ list: [{ ...n, id, at: n.at ?? now(), read: [] }, ...s.list] })); return id; },
-  read: (ids, personId) => set((s) => ({ list: s.list.map((x) => (ids.includes(x.id) && !x.read.includes(personId) ? { ...x, read: [...x.read, personId] } : x)) })),
+  read: (ids, personId) => { set((s) => ({ list: s.list.map((x) => (ids.includes(x.id) && !x.read.includes(personId) ? { ...x, read: [...x.read, personId] } : x)) })); if (isApi()) remoteNotices.read(ids, personId); },
 }));
+if (isApi()) registerSlice("notices", async () => useNotices.setState(await loadNotices()));
 
 /** "Notify someone": everyone holding these roles in the shop gets the notice. */
 export const notifyRoles = (shopId: string, roleIds: string[], title: string, to: string, sub?: string) => {
@@ -34,6 +38,7 @@ export const notifyRoles = (shopId: string, roleIds: string[], title: string, to
 
 /** Ask the paper owners to write a missing paper. One open request per paper; a second ask adds the name. */
 export const requestPaper = (p: { shopId: string; key: string; training: string; owners: string[]; by: string; batch?: string }) => {
+  if (isApi()) remoteNotices.requestPaper(p);
   const S = useNotices.getState();
   const open = S.list.find((x) => x.kind === "paper" && x.key === p.key);
   if (open) {

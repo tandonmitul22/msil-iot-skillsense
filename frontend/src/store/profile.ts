@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { shopById } from "@/data/org";
 import type { Employee } from "./people";
+import { isApi } from "@/api/mode";
+import { remotePhotos } from "@/api/slices/profile";
 
 /* Digital profile details that come from HR (personal, education, MSIL history). In the prototype they are
    made up from the employee ID so they look the same on every load. Photos can be uploaded (kept in memory). */
@@ -74,5 +76,5 @@ export const profileOf = (e: Employee, levels: { at: string; code: string; to: n
 /** Photos uploaded in the prototype (object URLs), by employee id. */
 export const usePhotos = create<{ photos: Record<string, string>; set: (id: string, url: string) => void }>((set) => ({
   photos: {},
-  set: (id, url) => set((s) => ({ photos: { ...s.photos, [id]: url } })),
+  set: (id, url) => { set((s) => ({ photos: { ...s.photos, [id]: url } })); if (isApi()) remotePhotos.set(id, url); },
 }));

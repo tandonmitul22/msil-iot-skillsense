@@ -7,6 +7,9 @@ import { roleName } from "./masters";
 import { stepPeople } from "@/data/org";
 import { getShopId } from "./core";
 import { docState, newDoc, stateBadge, type DocState, type Versioned } from "./versioned";
+import { isApi } from "@/api/mode";
+import { registerSlice } from "@/api/remote";
+import { loadWorkflows, remoteWorkflows } from "@/api/slices/workflows";
 
 /* ---------- Approval workflows for Setup changes ----------
    Four screens can need an approval: Pathways, Topics (a training's set-up and sub-topics), Content
@@ -116,6 +119,20 @@ export const useWorkflows = create<State>((set, get) => ({
   },
   setSetup: (shopId, v) => set((s) => ({ setup: { ...s.setup, [shopId]: v } })),
 }));
+/* api mode: every action keeps its local code above and also sends its endpoint. */
+if (isApi()) {
+  const local = useWorkflows.getState();
+  const liveNow = (id: string) => liveOf(useWorkflows.getState().docs[id]);
+  useWorkflows.setState({
+    edit: (id, fn) => { local.edit(id, fn); remoteWorkflows.save(id, liveNow(id)); },
+    save: (id, w) => { local.save(id, w); remoteWorkflows.save(id, w); },
+    create: (w) => { const id = local.create(w); remoteWorkflows.create(id, w); return id; },
+    remove: (id) => { local.remove(id); remoteWorkflows.remove(id); },
+    own: (use, shopId) => { const had = !!useWorkflows.getState().docs[singleId(use, shopId)]; const id = local.own(use, shopId); if (!had) remoteWorkflows.own(id, use, shopId); return id; },
+    setSetup: (shopId, v) => { local.setSetup(shopId, v); remoteWorkflows.setSetup(shopId, v); },
+  });
+  registerSlice("workflows", async () => useWorkflows.setState(await loadWorkflows()));
+}
 export const getSetup = (shopId: string) => useWorkflows.getState().setup[shopId] ?? DEFAULT_SETUP;
 export const useSetup = (shopId: string) => useWorkflows((s) => s.setup[shopId]) ?? DEFAULT_SETUP;
 

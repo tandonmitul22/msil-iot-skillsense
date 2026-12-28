@@ -13,6 +13,9 @@ import { categoryById, holders, stationByCode, useMasters, useMyCaps } from "./m
 import { needsPaper, registerPaperHook, seedRaRequest, usePathways, viewItems, type PathwayItem, type Scope } from "./pathways";
 import { isOjt, paperSteps, paperLang, paperTypeOf, refresherTrainingOf, trainingById, useTrainings, type Rules, type Training } from "./trainings";
 import { discardDraft, docState, editDoc, markApproved, markSentBack, markSubmitted, markWithdrawn, newDoc, restoreDraft, stateBadge, type Versioned } from "./versioned";
+import { isApi } from "@/api/mode";
+import { registerSlice } from "@/api/remote";
+import { loadPapers, remotePapers } from "@/api/slices/papers";
 
 /* ---------- Question papers ----------
    One paper per training in a shop, shared by every category whose pathway has the training (a
@@ -201,6 +204,7 @@ export const usePapers = create<State>((set, get) => ({
     if (src && !p.checklist && parsePaperKey(key).station) p.checklist = blankFor(key).checklist;
     set((s) => ({ docs: { ...s.docs, [key]: { ...(s.docs[key] ?? EMPTY), draft: p } } }));
     if (src) logActivity({ verb: "copied", what: `the ${paperLabel(from!)} paper to ${paperLabel(key)}`, to: `/papers/${encodeURIComponent(key)}` });
+    if (isApi()) remotePapers.start(key, from, get().docs[key]?.draft ?? null);
   },
   discard: (key) => set((s) => { const d = s.docs[key]; if (!d.live) { const n = { ...s.docs }; delete n[key]; return { docs: n }; } return { docs: { ...s.docs, [key]: discardDraft(d) } }; }),
   restore: (key, p) => set((s) => ({ docs: { ...s.docs, [key]: restoreDraft(s.docs[key], p) } })),
@@ -209,8 +213,20 @@ export const usePapers = create<State>((set, get) => ({
     const r = parsePaperKey(keys[0]);
     const rid = useApprovals.getState().submit({ kind: "paper", shopId: shopOfKey(r.pathwayKey), parts: b.parts, title: keys.length === 1 ? paperLabel(keys[0]) : `${keys.length} papers`, version: keys.length === 1 ? b.parts[0].version : `${keys.length} versions`, link: `/papers/${encodeURIComponent(keys[0])}`, diff: b.diff, note, steps: paperChain(keys) });
     markPapersSubmitted(keys, rid);
+    if (isApi()) remotePapers.submit(keys, note);
   },
 }));
+/* api mode: edit, discard and restore keep the local code above and also send their endpoint. */
+if (isApi()) {
+  const local = usePapers.getState();
+  const docOf = (key: string) => usePapers.getState().docs[key];
+  usePapers.setState({
+    edit: (key, fn) => { const before = docOf(key); local.edit(key, fn); const d = docOf(key); if (d && d !== before) remotePapers.edit(key, d.draft); },
+    discard: (key) => { local.discard(key); remotePapers.discard(key); },
+    restore: (key, p) => { const d = docOf(key); local.restore(key, p); remotePapers.restore(key, d, p); },
+  });
+  registerSlice("papers", async () => usePapers.setState(await loadPapers()));
+}
 export const usePaperDoc = (key: string) => usePapers((s) => s.docs[key]) ?? EMPTY;
 
 registerApprovalHandler("paper", {
