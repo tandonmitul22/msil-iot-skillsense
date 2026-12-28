@@ -1,0 +1,95 @@
+# Skillsense on the dev EC2: t4g.small (2 vCPU ARM64, 1.5 GB RAM), k3s single node,
+# air-gapped, built-in Traefik ingress, local-path storage.
+#
+#   helm upgrade --install skillsense deploy/helm/skillsense \
+#     -n skillsense --create-namespace -f deploy/values-ec2.yaml
+#
+# Memory budget (brief): k3s ~500 MB, postgres <= 256 MiB, backend <= 256 MiB,
+# frontend <= 32 MiB. Steady-state limits below add up to 544 MiB; the nightly jobs
+# (backup 128 MiB, hr-sync 256 MiB) run one at a time at night.
+
+persistence:
+  storageClass: local-path
+
+database:
+  # In-chart PostgreSQL Service.
+  host: ""
+  sslmode: disable
+
+frontend:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      cpu: 200m
+      memory: 32Mi
+
+backend:
+  replicas: 1
+  env:
+    SKILLSENSE_ENVIRONMENT: ec2
+    SKILLSENSE_LOG_LEVEL: INFO
+    WEB_CONCURRENCY: "1"
+    FORWARDED_ALLOW_IPS: "*"
+  uploads:
+    enabled: true
+    size: 2Gi
+    accessMode: ReadWriteOnce
+  resources:
+    requests:
+      cpu: 50m
+      memory: 160Mi
+    limits:
+      cpu: "1"
+      memory: 256Mi
+
+postgres:
+  enabled: true
+  storage:
+    size: 5Gi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 160Mi
+    limits:
+      cpu: "1"
+      memory: 256Mi
+
+backup:
+  storage:
+    size: 5Gi
+  resources:
+    requests:
+      cpu: 20m
+      memory: 32Mi
+    limits:
+      cpu: 500m
+      memory: 128Mi
+
+ingress:
+  enabled: true
+  className: traefik
+  # Reached by IP through the SSH tunnel for now; set a name once DNS exists.
+  host: ""
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+  tls:
+    enabled: true
+    secretName: skillsense-tls
+
+networkPolicy:
+  enabled: true
+  # k3s runs Traefik in kube-system.
+  ingressController:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: kube-system
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: traefik
+
+pdb:
+  enabled: false

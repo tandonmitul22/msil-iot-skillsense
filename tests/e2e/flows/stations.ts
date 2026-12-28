@@ -1,0 +1,197 @@
+/*
+ * Page-side steps for stations and seat allocation, ported from tools/sim-stations.mjs (same order, same rules).
+ * Each returns named checks (see support/checks.ts). Names: "ST-<n> <rule>"; the sim's own label is in docs/test-plan.md.
+ * Run them in order in one page: later steps build on the seats freed and filled by earlier ones.
+ */
+import type { Sk } from "../support/store";
+
+/** ST-01..ST-16 Seed data: real stations, seats, data checks, skill levels, Maru rule, L4 per station. */
+export const seedAndRules = (sk: Sk) => {
+  const { ST: S, M, Pe, Pa, SHOP, checker } = sk;
+  const c = checker();
+  const st = () => S.useStations.getState();
+  const ctx = () => S.ctxNow();
+  const emp = (empId: string) => Pe.usePeople.getState().people.find((p: Sk) => p.empId === empId);
+  const seat = (id: string) => st().seats.find((s: Sk) => s.id === id);
+  const codes = M.useMasters.getState().stations.filter((s: Sk) => s.group === "Assembly").map((s: Sk) => s.code);
+  c.ok("ST-01 Assembly stations are the 7 real codes", codes.join() === "24R,24RA,24RB,24L,24C,25R,25RB", codes);
+  c.ok("ST-02 No made-up ST-xx station is left", !codes.some((x: string) => x.startsWith("ST-")));
+  const maru = M.useMasters.getState().stations.filter((s: Sk) => s.group === "Assembly").map((s: Sk) => s.maru);
+  c.ok("ST-03 Maru value per station (24R and 24L are A/AR)", maru.join() === "A/AR,A,A,A/AR,A,A,A", maru);
+  const seats = st().seats;
+  c.ok("ST-04 20 seats (7 stations + 3 cover seats, 2 groups), all filled", seats.length === 20 && seats.every((s: Sk) => s.empId), seats.length);
+  c.ok("ST-05 Surplus, Reliever, Absenteeism are cover seats, not stations", seats.filter((s: Sk) => s.kind === "cover").map((s: Sk) => s.code).sort().join() === "absentee,absentee,reliever,reliever,surplus,surplus");
+  c.ok("ST-06 Lead rows and offline rows are kept apart from the stations", st().leads.length === 6 && st().offline.some((o: Sk) => o.label === "DPM"), { leads: st().leads.length });
+  c.ok("ST-07 Seats match by code: 24R is 6072189 (A) and 639544 (B)", seat("A-24R")?.empId === "emp-6072189" && seat("B-24R")?.empId === "emp-639544");
+  const txt = st().checks.map((x: Sk) => x.text).join(" | ");
+  c.ok("ST-08 Data check: 6072189 group A vs B", /6072189: group A in deployment, group B/.test(txt));
+  c.ok("ST-09 Data check: line name written 3 ways", /Chassis Line, Chassis line, Chassis sLine/.test(txt));
+  c.ok("ST-10 Data check: station 25R has 2 names", /Station 25R has 2 names/.test(txt));
+  c.ok("ST-11 Data check: line incharge IDs differ", /Line incharge group A: deployment 639459, role master 147214/.test(txt));
+  c.ok("ST-12 Nobody dropped: all 20 people are in the app", Pe.usePeople.getState().people.filter((p: Sk) => seats.some((s: Sk) => s.empId === p.id)).length === 20);
+  c.ok("ST-13 Skill-matrix file levels kept (6072189: 24R L3, 24RA L4)", st().skills["emp-6072189"]["24RA"] === 4 && st().skills["emp-6072189"]["24R"] === 3, st().skills["emp-6072189"]);
+  const v24R = S.verdictFor(ctx(), "emp-6072189", seat("A-24R"));
+  c.ok("ST-14 Skilled and Maru passed: can sit", v24R.kind === "ok" && v24R.level === 3, v24R);
+  const vivek = emp("EMP-4301");
+  c.ok("ST-15 No Maru pass: Maru test first (24R)", S.verdictFor(ctx(), vivek.id, seat("A-24R")).kind === "maru");
+  Pe.usePeople.getState().override([vivek.id], [S.MARU_ID], { status: "done", reason: "test", by: "x", at: new Date().toISOString() });
+  c.ok("ST-16 With the Maru pass but no level: needs OJT", S.verdictFor(ctx(), vivek.id, seat("A-24R")).kind === "ojt");
+  Pe.usePeople.getState().override([vivek.id], [S.MARU_ID], null);
+  const kav = emp("EMP-2034");
+  c.ok("ST-17 Staff with a Maru result and no level: needs OJT", S.maruPassed(ctx(), kav.id) && S.verdictFor(ctx(), kav.id, seat("A-24R")).kind === "ojt");
+  const maruPaper = Pa.usePapers.getState().docs[Pa.trainingPaperKey(SHOP, "AS1-TE-022")];
+  c.ok("ST-18 Maru test paper is live with the 20 file questions", (maruPaper?.live?.questions?.length ?? 0) === 20, maruPaper?.live?.questions?.length);
+  const gA = S.gapsOf(ctx(), "A"), gB = S.gapsOf(ctx(), "B");
+  c.ok("ST-19 Healthy by default: no gaps in either group", gA.length === 0 && gB.length === 0, { a: gA.map((g: Sk) => g.text), b: gB.map((g: Sk) => g.text) });
+  const l4n = ["A", "B"].flatMap((g) => codes.map((x: string) => S.l4Of(ctx(), g, x).length));
+  c.ok("ST-20 Every station of both groups has at least one L4", l4n.length === 14 && l4n.every((n: number) => n >= 1), l4n);
+  c.ok("ST-21 Several stations have 2 or more L4 people", l4n.filter((n: number) => n >= 2).length >= 6, l4n);
+  c.ok("ST-22 Everyone listed as L4 is level 4 at that station", ["A", "B"].every((g) => codes.every((x: string) => S.l4Of(ctx(), g, x).every((e: Sk) => S.levelOf(ctx(), e.id, x) >= 4))));
+  c.ok("ST-23 Demo has a few trainees, each with an L4 of the station", st().placements.length >= 2 && st().placements.every((p: Sk) => S.l4Of(ctx(), p.group, p.code).some((e: Sk) => e.id === p.mentorId)), st().placements.map((p: Sk) => p.code));
+  const keep = JSON.parse(JSON.stringify(st().skills));
+  S.l4Of(ctx(), "A", "24C").forEach((e: Sk) => S.useStations.setState((x: Sk) => ({ skills: { ...x.skills, [e.id]: { ...x.skills[e.id], "24C": 3 } } })));
+  c.ok("ST-24 No L4 left at a station shows the No L4 gap", S.gapsOf(ctx(), "A").some((g: Sk) => g.kind === "no-l4" && g.seat.code === "24C"));
+  S.useStations.setState({ skills: keep });
+  c.ok("ST-25 L4 people back: the gap closes", S.gapsOf(ctx(), "A").length === 0);
+  c.ok("ST-26 The screens say L4; no single assigned senior any more", S.SENIOR_LABEL === "L4" && !("setSenior" in st()));
+  const rel = S.seatRows(ctx(), "A").find((r: Sk) => r.seat.code === "reliever");
+  c.ok("ST-27 Reliever A is ready (level at all 7 stations)", rel?.state === "ok");
+  return c.out();
+};
+
+/** ST-30..ST-44 Allocation: one person one seat, auto allocate (propose saves nothing, L4 first), open seat -> OJT. */
+export const allocation = (sk: Sk) => {
+  const { ST: S, Pe, checker } = sk;
+  const c = checker();
+  const st = () => S.useStations.getState();
+  const ctx = () => S.ctxNow();
+  const emp = (empId: string) => Pe.usePeople.getState().people.find((p: Sk) => p.empId === empId);
+  const seat = (id: string) => st().seats.find((s: Sk) => s.id === id);
+  const bench = emp("EMP-1057"); // L3 at 24C and 25R, Maru passed
+  const ok25 = S.verdictFor(ctx(), bench.id, seat("A-25R"));
+  c.ok("ST-30 Bench person with level 3 at 25R can sit there", ok25.kind === "ok", ok25);
+  st().allocate("A-25R", bench.id);
+  c.ok("ST-31 Allocate: new person on the seat; the old one is off it", seat("A-25R").empId === bench.id && !st().seats.some((s: Sk) => s.empId === "emp-6072214"));
+  c.ok("ST-32 Allocation is logged (feeds the Allocated to station rule)", st().events[0].empId === bench.id && st().events[0].how === "allocated");
+  st().free("A-24C"); st().free("A-24L"); st().free("A-24RB");
+  const before = JSON.stringify(st().seats);
+  const pl = S.propose(ctx(), "A");
+  c.ok("ST-33 Proposing saves nothing", JSON.stringify(st().seats) === before);
+  const fillOf = (code: string) => pl.fills.find((f: Sk) => f.seat.code === code);
+  c.ok("ST-34 Open seats 24C and 24RB get a qualified person", !!fillOf("24RB") && !!fillOf("24C"), pl.fills.map((f: Sk) => f.seat.code));
+  c.ok("ST-35 Everyone proposed is qualified (level and Maru)", pl.fills.every((f: Sk) => S.verdictFor(ctx(), f.empId, f.seat).kind === "ok"));
+  c.ok("ST-36 24L is filled or left open with a next step", pl.left.some((l: Sk) => l.seat.code === "24L") || !!fillOf("24L"), { fills: pl.fills.map((f: Sk) => f.seat.code), left: pl.left.map((l: Sk) => `${l.seat.code}:${l.step}`) });
+  c.ok("ST-37 Filled seats are left alone", seat("A-25R").empId === bench.id && !pl.fills.some((f: Sk) => f.seat.id === "A-25R"));
+  const used = pl.fills.map((f: Sk) => f.empId);
+  c.ok("ST-38 Nobody is proposed twice", new Set(used).size === used.length);
+  const nl = pl.left[0];
+  c.ok("ST-39 A seat it cannot fill stays open with Start OJT or Maru test as next step", !nl || nl.step === "ojt" || nl.step === "maru", pl.left.map((l: Sk) => `${l.seat.code}:${l.step}`));
+  st().apply(pl.fills.map((f: Sk) => ({ seatId: f.seat.id, empId: f.empId })));
+  c.ok("ST-40 Accept saves the proposal", pl.fills.every((f: Sk) => seat(f.seat.id).empId === f.empId));
+  st().free("B-24RA");
+  const l4 = emp("EMP-2011"), l3 = emp("EMP-1063");
+  S.useStations.setState((s: Sk) => ({ skills: { ...s.skills, [l4.id]: { ...(s.skills[l4.id] ?? {}), "24RA": 4 }, [l3.id]: { ...(s.skills[l3.id] ?? {}), "24RA": 3 } } }));
+  const pl4 = S.propose(ctx(), "B");
+  const f24 = pl4.fills.find((f: Sk) => f.seat.code === "24RA");
+  c.ok("ST-41 Level 4 is placed before level 3", f24?.level === 4 && f24?.empId !== l3.id, pl4.fills.map((f: Sk) => `${f.seat.code}:${f.level}`));
+  S.useStations.setState((s: Sk) => ({ skills: Object.fromEntries(Object.entries(s.skills).map(([k, m]: [string, Sk]) => [k, Object.fromEntries(Object.entries(m).filter(([x, l]: [string, Sk]) => x !== "25RB" || (l >= 4 && s.seats.some((y: Sk) => y.empId === k))))])) }));
+  st().free("A-25RB");
+  const plL = S.propose(ctx(), "A");
+  const lf = plL.left.find((l: Sk) => l.seat.code === "25RB");
+  c.ok("ST-42 Nobody qualified: seat stays open with Start OJT for the best candidate", !plL.fills.some((f: Sk) => f.seat.code === "25RB") && lf?.step === "ojt" && !!lf?.empId, lf && { step: lf.step });
+  c.ok("ST-43 The open seat is listed as a gap", S.gapsOf(ctx(), "A").some((g: Sk) => g.seat.code === "25RB" && g.kind === "open"));
+  return c.out();
+};
+
+/** ST-50..ST-66 OJT: one-person batch at the station, evaluator, one trainee per station, 4M, Maru conditional, file parser. */
+export const ojtAndFiles = (sk: Sk) => {
+  const { ST: S, SD: D, E, Pe, T, M, P, StationFiles: files, checker } = sk;
+  const c = checker();
+  const st = () => S.useStations.getState();
+  const ctx = () => S.ctxNow();
+  const emp = (empId: string) => Pe.usePeople.getState().people.find((p: Sk) => p.empId === empId);
+  const seat = (id: string) => st().seats.find((s: Sk) => s.id === id);
+  const lost = emp("EMP-2034");
+  const nBefore = E.useEvaluation.getState().batches.length;
+  const path = S.startOjt("A-24L", lost.id, "24L");
+  const nb = E.useEvaluation.getState().batches[0];
+  c.ok("ST-50 Start OJT makes an OJT batch for that station", E.useEvaluation.getState().batches.length === nBefore + 1 && nb.trainingId === S.OJT_ID && nb.stationOf?.[lost.id] === "24L", { path, st: nb.stationOf });
+  c.ok("ST-51 Evaluator is the line incharge of the group from the role master", nb.evaluatorId === "lic-147214", nb.evaluatorId);
+  c.ok("ST-52 New station marks the OJT retrain trigger", Object.keys(Pe.usePeople.getState().people.find((p: Sk) => p.id === lost.id).retrain ?? {}).includes(S.OJT_ID));
+  const tr = T.trainingById(S.OJT_ID);
+  c.ok("ST-53 Station OJT training: Line incharge is evaluator and first approver", tr.evaluatorRole === "lic" && tr.approverRoles[0] === "lic", { e: tr.evaluatorRole, a: tr.approverRoles });
+  c.ok("ST-54 Allocated to station reads from the deployment master", M.useMasters.getState().triggers.find((t: Sk) => t.id === "station")?.source === "Deployment master");
+  c.ok("ST-55 4M: same text is skipped, different text becomes a step", D.fourMStep({ name: "Break pipe S/A", fourM: "Break pipe S/A " }) === "" && D.fourMStep({ name: "Break pipe S/A", fourM: "Check clip colour" }) === "Check clip colour");
+  c.ok("ST-56 Station OK/NG sheet has 4 standard steps (no 4M step: files repeat the description)", M.useMasters.getState().stations.find((s: Sk) => s.code === "24R").wis.length === 4);
+  const it = P.usePathways.getState().docs[P.RA_KEY]?.live?.items.find((i: Sk) => i.trainingId === S.MARU_ID);
+  c.ok("ST-57 Maru test sits in the RA pathway as Conditional", it?.req === "Conditional", it?.req);
+  const p2 = D.parseFiles({ area: files.AREA_ROWS, deployment: files.DEPLOYMENT_ROWS, skill: files.SKILL_ROWS, supervisor: files.SUPERVISOR_ROWS, incharge: files.INCHARGE_ROWS });
+  c.ok("ST-58 Parser: 7 stations, 20 seats, 9+ checks", p2.stations.length === 7 && p2.seats.length === 20 && p2.checks.length >= 9, { checks: p2.checks.length });
+  const flat = JSON.stringify(files.DEPLOYMENT_ROWS);
+  c.ok("ST-59 Every seat staff ID comes from the deployment file", p2.seats.every((s: Sk) => flat.includes(String(s.staffId))));
+  const other = emp("EMP-1063");
+  const pl1 = st().placements.find((p: Sk) => p.empId === lost.id);
+  c.ok("ST-60 Start OJT writes a placement with an L4 of the station", pl1?.status === "ojt" && pl1.code === "24L" && S.l4Of(ctx(), "A", "24L").some((e: Sk) => e.id === pl1.mentorId), pl1);
+  c.ok("ST-61 The station shows it already has a trainee", S.mentorFor(ctx(), "A", "24L").reason === `24L already has a trainee: ${S.nameOf(lost.id)}`, S.mentorFor(ctx(), "A", "24L"));
+  const nPl = st().placements.length;
+  c.ok("ST-62 A second trainee on the same station is refused", S.startOjt("A-24L", other.id, "24L") === null && st().placements.length === nPl);
+  c.ok("ST-63 The same station in the other group is separate and still free", S.mentorFor(ctx(), "B", "24L").id !== null);
+  const keep = JSON.parse(JSON.stringify(st().skills));
+  S.l4Of(ctx(), "A", "24RB").forEach((e: Sk) => S.useStations.setState((x: Sk) => ({ skills: { ...x.skills, [e.id]: { ...x.skills[e.id], "24RB": 3 } } })));
+  c.ok("ST-64 No L4 at the station: trainee blocked, Start OJT refused", S.verdictFor(ctx(), other.id, seat("A-24RB")).kind === "nomentor" && S.startOjt("A-24RB", other.id, "24RB") === null);
+  c.ok("ST-65 The missing L4 is listed once", S.gapsOf(ctx(), "A").filter((g: Sk) => g.seat.code === "24RB" && g.kind === "no-l4").length === 1);
+  const plNo = S.propose(ctx(), "A");
+  c.ok("ST-66 Auto allocate offers OJT only where the station can take a trainee", plNo.left.every((l: Sk) => l.step !== "ojt" || S.mentorFor(ctx(), "A", l.code).id));
+  S.useStations.setState({ skills: keep });
+  return c.out();
+};
+
+/** ST-70..ST-84 Area gate, manual level changes by request, level sync, area master changes, trainee reaches L3. */
+export const levelsAndArea = (sk: Sk) => {
+  const { ST: S, SD: D, G, A, M, T, P, Pe, StationFiles: files, checker } = sk;
+  const c = checker();
+  const st = () => S.useStations.getState();
+  const ctx = () => S.ctxNow();
+  const emp = (empId: string) => Pe.usePeople.getState().people.find((p: Sk) => p.empId === empId);
+  const seat = (id: string) => st().seats.find((s: Sk) => s.id === id);
+  const lost2 = emp("EMP-2034"), other = emp("EMP-1063");
+  const nPass = G.useGates.getState().passes.length;
+  const passed = S.passAreaGate(other.id, "test");
+  c.ok("ST-70 Gate pass only when it is the current stage", G.useGates.getState().passes.length === nPass + (passed ? 1 : 0), { passed });
+  const pending = (rid: string) => A.useApprovals.getState().list.find((r: Sk) => r.id === rid)?.status === "pending";
+  const settle = (rid: string | null) => { let n = 0; while (rid && pending(rid) && n++ < 6) A.useApprovals.getState().approve(rid); };
+  const rid = S.askLevelChange(other.id, "24C", 3, "test reason");
+  const rq = A.useApprovals.getState().list.find((r: Sk) => r.id === rid);
+  c.ok("ST-71 A manual level change is sent as a request (shop manager approves)", rq && rq.kind === "level" && rq.status === "pending", rq && { s: rq.status });
+  c.ok("ST-72 A second change for the same person and station is blocked while one waits", S.askLevelChange(other.id, "24C", 4, "again") === null);
+  settle(rid);
+  c.ok("ST-73 Approved: level 3 and a manual event", S.levelOf(ctx(), other.id, "24C") === 3 && st().levels[0]?.source === "manual", st().levels[0]);
+  S.askLevelChange(other.id, "24C", 0, "drop");
+  settle(A.useApprovals.getState().list[0].id);
+  c.ok("ST-74 A manual drop to none counts as it was set", S.levelOf(ctx(), other.id, "24C") === 0);
+  const nLv = st().levels.length; S.syncLevels(); S.syncLevels();
+  c.ok("ST-75 syncLevels is safe to run again", st().levels.length >= nLv && st().levels.length === S.ctxNow().levels.length);
+  const sl = st().levels.length; S.syncLevels();
+  c.ok("ST-76 No duplicate level events on a second run", st().levels.length === sl, sl);
+  const p2 = D.parseFiles({ area: files.AREA_ROWS, deployment: files.DEPLOYMENT_ROWS, skill: files.SKILL_ROWS, supervisor: files.SUPERVISOR_ROWS, incharge: files.INCHARGE_ROWS });
+  const d2 = S.diffStations(p2);
+  c.ok("ST-77 The same file shows no differences against the app", d2.added.length === 0 && d2.removed.length === 0 && d2.changed.length === 0, { a: d2.added.length, r: d2.removed.length, c: d2.changed.length });
+  const s24C = M.useMasters.getState().stations.find((s: Sk) => s.group === "Assembly" && s.code === "24C");
+  settle(S.askArea([{ ...s24C, name: "Renamed 24C" }], [], "Edit station 24C"));
+  c.ok("ST-78 Station edit goes live after approval", M.useMasters.getState().stations.find((s: Sk) => s.group === "Assembly" && s.code === "24C").name === "Renamed 24C");
+  c.ok("ST-79 A later import lists the station that differs", S.diffStations(p2).changed.some((n: Sk) => n.code === "24C"));
+  c.ok("ST-80 A station with people on it cannot be retired", S.askArea([], ["24R"], "Retire 24R") === null);
+  settle(S.askArea([S.newStation({ code: "99X", name: "Test station", line: "L", area: "A", maru: "", fourM: "" })], [], "Add station 99X"));
+  c.ok("ST-81 Added station has its seats in both groups", M.useMasters.getState().stations.some((s: Sk) => s.code === "99X") && !!seat("A-99X") && !!seat("B-99X"));
+  settle(S.askArea([], ["99X"], "Retire station 99X"));
+  c.ok("ST-82 An empty station can be retired", !M.useMasters.getState().stations.some((s: Sk) => s.code === "99X") && !seat("A-99X"));
+  const l4t = T.trainingById("PA-AS1:AS3-TRN-021");
+  const l4i = P.usePathways.getState().docs[P.FTE_KEY]?.live?.items.find((i: Sk) => i.trainingId === "PA-AS1:AS3-TRN-021");
+  c.ok("ST-83 L4 area test AS3-TRN-021 exists and is a Conditional pathway step", !!l4t && l4i?.req === "Conditional", l4i?.req);
+  c.ok("ST-84 Its pass mark is left empty (flagged for the shop)", l4t?.rules?.criterion?.type === "None");
+  S.useStations.setState((x: Sk) => ({ levels: [{ id: "t-l3", at: new Date().toISOString(), by: "test", empId: lost2.id, code: "24L", from: 0, to: 3, source: "manual", note: "test" }, ...x.levels] }));
+  c.ok("ST-85 Trainee reached L3: the station has room for a new trainee", S.mentorFor(ctx(), "A", "24L").id !== null);
+  S.syncLevels();
+  c.ok("ST-86 The placement closes by itself at L3", st().placements.find((p: Sk) => p.empId === lost2.id)?.status === "passed");
+  return c.out();
+};

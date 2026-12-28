@@ -1,0 +1,14 @@
+apiVersion: v2
+name: skillsense
+description: Skillsense training and skills app (React UI, FastAPI API, PostgreSQL 16). One chart for the dev EC2 (k3s) and the plant LAN (MicroK8s).
+type: application
+# Chart version and app version move together with the monorepo release tag.
+version: 0.1.0
+appVersion: "0.1.0"
+# CronJob timeZone is GA from 1.27.
+kubeVersion: ">=1.27.0-0"
+keywords:
+  - skillsense
+  - training
+maintainers:
+  - name: Skillsense team

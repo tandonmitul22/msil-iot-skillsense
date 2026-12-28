@@ -1,0 +1,18 @@
+# BuildKit reads <Dockerfile>.dockerignore next to the Dockerfile, so this file applies
+# only to backend.Dockerfile (build context = repository root).
+.git
+.github
+**/__pycache__
+**/*.pyc
+**/.venv
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/.env
+**/.env.*
+**/*.log
+backend/tests
+frontend
+docs
+tests
+deploy

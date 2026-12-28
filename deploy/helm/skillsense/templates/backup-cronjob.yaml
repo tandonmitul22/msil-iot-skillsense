@@ -1,0 +1,90 @@
+{{- if .Values.backup.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "skillsense.fullname" . }}-backup
+  labels:
+    {{- include "skillsense.componentLabels" (dict "root" . "component" "backup") | nindent 4 }}
+  annotations:
+    # Backups survive `helm uninstall`.
+    "helm.sh/resource-policy": keep
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with .Values.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.backup.storage.size }}
+---
+# Nightly pg_dump (custom format, restore with pg_restore) to the backup PVC.
+# Writes to a .partial file first, so a failed run never counts as a backup,
+# then keeps the newest {{ int .Values.backup.keep }} dumps.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "skillsense.fullname" . }}-backup
+  labels:
+    {{- include "skillsense.componentLabels" (dict "root" . "component" "backup") | nindent 4 }}
+spec:
+  schedule: {{ .Values.backup.schedule | quote }}
+  {{- with .Values.backup.timeZone }}
+  timeZone: {{ . | quote }}
+  {{- end }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: {{ .Values.backup.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            {{- include "skillsense.componentLabels" (dict "root" . "component" "backup") | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "skillsense.serviceAccountName" . }}
+          automountServiceAccountToken: false
+          securityContext:
+            {{- include "skillsense.podSecurityContext" (dict "root" . "uid" 999) | nindent 12 }}
+          containers:
+            - name: backup
+              image: {{ include "skillsense.image" (dict "root" . "image" .Values.postgres.image) }}
+              imagePullPolicy: {{ .Values.imagePullPolicy }}
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  rm -f /backups/*.partial
+                  out="/backups/${PGDATABASE}-$(date -u +%Y%m%dT%H%M%SZ).dump"
+                  pg_dump --format=custom --no-owner --no-privileges --file="${out}.partial"
+                  mv "${out}.partial" "${out}"
+                  echo "wrote ${out}"
+                  ls -1t /backups/*.dump | tail -n +$((KEEP + 1)) | while read -r old; do
+                    rm -f -- "${old}"
+                    echo "removed ${old}"
+                  done
+                  ls -l /backups
+              env:
+                {{- include "skillsense.pgEnv" . | nindent 16 }}
+                - name: KEEP
+                  value: {{ int .Values.backup.keep | quote }}
+              resources:
+                {{- toYaml .Values.backup.resources | nindent 16 }}
+              securityContext:
+                {{- include "skillsense.containerSecurityContext" . | nindent 16 }}
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: {{ include "skillsense.fullname" . }}-backup
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+{{- end }}

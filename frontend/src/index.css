@@ -1,0 +1,533 @@
+@import "tailwindcss";
+
+/* Every component reads semantic tokens below. A visual direction is only a set of
+   values for these tokens, scoped by [data-theme]. Nested scopes are allowed, which is
+   how the style board previews three directions on one page. */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-subtle: var(--subtle);
+  --color-hover: var(--hover);
+  --color-sidebar: var(--sidebar);
+  --color-sb-fg: var(--sb-fg);
+  --color-sb-fg-2: var(--sb-fg-2);
+  --color-sb-active: var(--sb-active);
+  --color-sb-active-fg: var(--sb-active-fg);
+  --color-sb-line: var(--sb-line);
+  --color-sb-input: var(--sb-input);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fg: var(--fg);
+  --color-fg-2: var(--fg-2);
+  --color-fg-3: var(--fg-3);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-fg: var(--primary-fg);
+  --color-primary-soft: var(--primary-soft);
+  --color-primary-text: var(--primary-text);
+  --color-primary-dark: var(--primary-dark);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-ink: var(--accent-ink);
+  --color-cat-fte: var(--cat-fte);
+  --color-cat-ra: var(--cat-ra);
+  --color-cat-sup: var(--cat-sup);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-award: var(--award);
+  --color-award-soft: var(--award-soft);
+  --color-ai: var(--ai);
+  --color-ai-soft: var(--ai-soft);
+  --color-lane-a: var(--lane-a);
+  --color-lane-a-soft: var(--lane-a-soft);
+  --color-lane-b: var(--lane-b);
+  --color-lane-b-soft: var(--lane-b-soft);
+  --color-lane-c: var(--lane-c);
+  --color-lane-c-soft: var(--lane-c-soft);
+  --color-lane-d: var(--lane-d);
+  --color-lane-d-soft: var(--lane-d-soft);
+  /* Darker text colours for words on a soft tint (badges, icon tiles): 4.5:1 contrast. */
+  --color-ok-ink: var(--ok-ink, var(--ok));
+  --color-warn-ink: var(--warn-ink, var(--warn));
+  --color-bad-ink: var(--bad-ink, var(--bad));
+  --color-award-ink: var(--award-ink, var(--award));
+  --color-ai-ink: var(--ai-ink, var(--ai));
+  --color-lane-a-ink: var(--lane-a-ink, var(--lane-a));
+  --color-lane-c-ink: var(--lane-c-ink, var(--lane-c));
+  --color-lane-d-ink: var(--lane-d-ink, var(--lane-d));
+
+  --radius-sm: var(--r-sm);
+  --radius-md: var(--r-md);
+  --radius-lg: var(--r-lg);
+  --radius-xl: var(--r-xl);
+
+  --shadow-card: var(--sh-card);
+  --shadow-pop: var(--sh-pop);
+  --shadow-focus: 0 0 0 3px var(--focus);
+
+  --font-sans: var(--font-body);
+  --font-display: var(--font-head);
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+}
+
+/* ---------- Skillsense (chosen): B · Expressive ----------
+   Material 3 Expressive shapes and emphasis on a Fluent 2 (Teams) structure, Duolingo pressable
+   buttons and progress paths, light Liquid Glass on chrome only. v4 navy + gold brand. */
+[data-theme="skillsense"] {
+  --sb-fg: #16213d; --sb-fg-2: #4f5a74; --sb-active: rgb(255 255 255 / 0.85); --sb-active-fg: #1f3fb0; --sb-line: #e2e6ef; --sb-input: rgb(255 255 255 / 0.7);
+  --bg: #f4f6fb;
+  /* Coloured light behind the glass, so the glass has something to bend and tint (light mode stays). */
+  --wash: radial-gradient(520px 420px at -2% 8%, #b9c8ff 0%, transparent 70%), radial-gradient(460px 300px at 38% -8%, #d7cbff 0%, transparent 70%), radial-gradient(620px 360px at 92% -6%, #ffdc8f 0%, transparent 68%), radial-gradient(520px 520px at 0% 100%, #bfeee2 0%, transparent 70%), radial-gradient(700px 500px at 70% 115%, #cfe0ff 0%, transparent 65%), #f1f4fb;
+  --surface: #ffffff;
+  --subtle: #f2f4f9;
+  --hover: #edf0f8;
+  --sidebar: rgb(255 255 255 / 0.55);
+  --glass: rgb(255 255 255 / 0.62);
+  --glass-line: rgb(255 255 255 / 0.85);
+  --line: #e2e6ef;
+  --line-strong: #cdd4e2;
+  --fg: #16213d;
+  --fg-2: #4f5a74;
+  --fg-3: #667087;
+  --ok-ink: #137636; --warn-ink: #a85200; --bad-ink: #c42b2b; --award-ink: #8a5f00; --ai-ink: #7a2ee8;
+  --lane-a-ink: #56627a; --lane-c-ink: #0a7466; --lane-d-ink: #b0450f;
+  --primary: #2347c5;
+  --primary-hover: #1f3fb0;
+  --primary-dark: #142c86;
+  --primary-fg: #ffffff;
+  --primary-soft: #e6ecff;
+  --primary-text: #1f3fb0;
+  --accent: #f5b301; --accent-soft: #fff3cf; --accent-ink: #6b4a00;
+  --focus: rgb(35 71 197 / 0.25);
+  --ok: #1a9a49; --ok-soft: #e1f6e8;
+  --warn: #c46200; --warn-soft: #ffefd9;
+  --bad: #d93a3a; --bad-soft: #fde9e9;
+  --info: #2347c5; --info-soft: #e6ecff;
+  --award: #a87300; --award-soft: #fff3cf;
+  --ai: #8a3ffc; --ai-soft: #f1e8ff;
+  --lane-a: #64748b; --lane-a-soft: #eef1f5;
+  --lane-b: #2347c5; --lane-b-soft: #e6ecff;
+  --lane-c: #0f9d8a; --lane-c-soft: #def5f1;
+  --lane-d: #ea6a2c; --lane-d-soft: #fdeee5;
+  --cat-fte: #2563eb; --cat-ra: #0d9488; --cat-sup: #c2410c;
+  --r-sm: 10px; --r-md: 14px; --r-lg: 20px; --r-xl: 28px;
+  --press: 3px;
+  /* Layered shadows: a hairline, a near contact shadow and a soft far one read as real light. */
+  --sh-card: 0 0 0 1px rgb(22 33 61 / 0.035), 0 1px 2px rgb(22 33 61 / 0.05), 0 4px 10px -4px rgb(22 33 61 / 0.07), 0 14px 28px -14px rgb(22 33 61 / 0.12);
+  --sh-pop: 0 0 0 1px rgb(22 33 61 / 0.05), 0 2px 4px rgb(22 33 61 / 0.06), 0 10px 20px -8px rgb(22 33 61 / 0.14), 0 28px 48px -18px rgb(22 33 61 / 0.26);
+  --sh-lift: 0 0 0 1px rgb(22 33 61 / 0.05), 0 6px 12px -4px rgb(22 33 61 / 0.14), 0 22px 40px -14px rgb(22 33 61 / 0.34);
+  --font-body: "Segoe UI Variable Text", "Segoe UI", "Inter Variable", system-ui, sans-serif;
+  --font-head: "Nunito Variable", "Segoe UI Variable Display", "Segoe UI", sans-serif;
+  --head-weight: 800;
+  --head-track: -0.01em;
+  --fs: 16px;
+  --ctl-h: 38px;
+  --row-h: 52px;
+  --pad: 20px;
+}
+
+[data-theme="graphite"] {
+  --sb-fg: #18181b; --sb-fg-2: #63636b; --sb-active: #e9e9ec; --sb-active-fg: #18181b; --sb-line: #e8e8eb; --sb-input: #ffffff;
+  --bg: #fbfbfb;
+  --surface: #ffffff;
+  --subtle: #f6f6f7;
+  --hover: #f1f1f3;
+  --sidebar: #f7f7f8;
+  --line: #e8e8eb;
+  --line-strong: #d4d4d9;
+  --fg: #18181b;
+  --fg-2: #52525b;
+  --fg-3: #8b8b94;
+  --primary: #18181b;
+  --primary-hover: #2e2e33;
+  --primary-fg: #ffffff;
+  --primary-soft: #eef0fd;
+  --primary-text: #4f5bd5;
+  --focus: rgb(94 106 210 / 0.28);
+  --ok: #1f8a4c; --ok-soft: #e9f6ee;
+  --warn: #a15c07; --warn-soft: #fdf3e2;
+  --bad: #cd2b31; --bad-soft: #fdecec;
+  --info: #4f5bd5; --info-soft: #eef0fd;
+  --award: #b7791f; --award-soft: #fbf3e3;
+  --ai: #7c4ddb; --ai-soft: #f3eefd;
+  --lane-a: #6b7280; --lane-a-soft: #f2f3f5;
+  --lane-b: #4f5bd5; --lane-b-soft: #eef0fd;
+  --lane-c: #0f8b8d; --lane-c-soft: #e6f5f5;
+  --lane-d: #c2410c; --lane-d-soft: #fdf0e8;
+  --r-sm: 5px; --r-md: 7px; --r-lg: 10px; --r-xl: 14px;
+  --sh-card: 0 0 0 1px var(--line);
+  --sh-pop: 0 0 0 1px var(--line), 0 8px 24px -6px rgb(0 0 0 / 0.14);
+  --font-body: "Geist Variable", system-ui, sans-serif;
+  --font-head: "Geist Variable", system-ui, sans-serif;
+  --head-weight: 600;
+  --head-track: -0.02em;
+  --fs: 13px;
+  --ctl-h: 30px;
+  --row-h: 38px;
+  --pad: 16px;
+}
+
+/* ---------- B · Harbor — Stripe / Attio: calm, roomy, soft depth ---------- */
+[data-theme="harbor"] {
+  --sb-fg: #1a1f36; --sb-fg-2: #5b6478; --sb-active: #efeeff; --sb-active-fg: #5146e5; --sb-line: #e3e8ee; --sb-input: #f6f8fa;
+  --bg: #f6f8fa;
+  --surface: #ffffff;
+  --subtle: #f6f8fa;
+  --hover: #eef2f6;
+  --sidebar: #ffffff;
+  --line: #e3e8ee;
+  --line-strong: #cfd7df;
+  --fg: #1a1f36;
+  --fg-2: #4f566b;
+  --fg-3: #8792a2;
+  --primary: #635bff;
+  --primary-hover: #5149f0;
+  --primary-fg: #ffffff;
+  --primary-soft: #efeeff;
+  --primary-text: #5146e5;
+  --focus: rgb(99 91 255 / 0.25);
+  --ok: #0e7a43; --ok-soft: #e3f7ec;
+  --warn: #a6570a; --warn-soft: #fff4e0;
+  --bad: #c9283e; --bad-soft: #fdebee;
+  --info: #0a6dc2; --info-soft: #e7f2fd;
+  --award: #b7791f; --award-soft: #fff6e0;
+  --ai: #8b3fd9; --ai-soft: #f5edfe;
+  --lane-a: #687385; --lane-a-soft: #f1f4f7;
+  --lane-b: #635bff; --lane-b-soft: #efeeff;
+  --lane-c: #0b8f8f; --lane-c-soft: #e3f6f6;
+  --lane-d: #d9480f; --lane-d-soft: #fff0e6;
+  --r-sm: 6px; --r-md: 8px; --r-lg: 12px; --r-xl: 16px;
+  --sh-card: 0 0 0 1px rgb(26 31 54 / 0.06), 0 1px 2px rgb(26 31 54 / 0.06), 0 2px 6px -2px rgb(26 31 54 / 0.06);
+  --sh-pop: 0 0 0 1px rgb(26 31 54 / 0.06), 0 12px 32px -8px rgb(26 31 54 / 0.2);
+  --font-body: "Inter Variable", system-ui, sans-serif;
+  --font-head: "Inter Variable", system-ui, sans-serif;
+  --head-weight: 650;
+  --head-track: -0.018em;
+  --fs: 14px;
+  --ctl-h: 34px;
+  --row-h: 46px;
+  --pad: 20px;
+}
+
+/* ---------- C · Shopfloor — SafetyCulture / Untitled UI: friendly, bold, larger targets ---------- */
+[data-theme="shopfloor"] {
+  --sb-fg: #ffffff; --sb-fg-2: #a6b0cc; --sb-active: rgb(255 255 255 / 0.1); --sb-active-fg: #ffffff; --sb-line: rgb(255 255 255 / 0.09); --sb-input: rgb(255 255 255 / 0.07);
+  --bg: #f8f9fb;
+  --surface: #ffffff;
+  --subtle: #f4f6f9;
+  --hover: #eef1f6;
+  --sidebar: #0f1b3d;
+  --line: #e6e9ef;
+  --line-strong: #d0d5dd;
+  --fg: #101828;
+  --fg-2: #475467;
+  --fg-3: #98a2b3;
+  --primary: #1d4ed8;
+  --primary-hover: #1a43bd;
+  --primary-fg: #ffffff;
+  --primary-soft: #eaf0ff;
+  --primary-text: #1d4ed8;
+  --focus: rgb(29 78 216 / 0.22);
+  --ok: #067647; --ok-soft: #e7f8ef;
+  --warn: #b54708; --warn-soft: #fff6e5;
+  --bad: #d92d20; --bad-soft: #fef1f0;
+  --info: #1d4ed8; --info-soft: #eaf0ff;
+  --award: #c27c0e; --award-soft: #fff5db;
+  --ai: #7a3ff2; --ai-soft: #f4effe;
+  --lane-a: #475467; --lane-a-soft: #f2f4f7;
+  --lane-b: #1d4ed8; --lane-b-soft: #eaf0ff;
+  --lane-c: #0e9384; --lane-c-soft: #e6f7f4;
+  --lane-d: #e04f16; --lane-d-soft: #fff1ea;
+  --r-sm: 8px; --r-md: 10px; --r-lg: 14px; --r-xl: 20px;
+  --sh-card: 0 0 0 1px var(--line), 0 1px 3px rgb(16 24 40 / 0.06);
+  --sh-pop: 0 0 0 1px var(--line), 0 16px 32px -8px rgb(16 24 40 / 0.18);
+  --font-body: "Inter Variable", system-ui, sans-serif;
+  --font-head: "Plus Jakarta Sans Variable", system-ui, sans-serif;
+  --head-weight: 700;
+  --head-track: -0.02em;
+  --fs: 14px;
+  --ctl-h: 38px;
+  --row-h: 52px;
+  --pad: 20px;
+}
+
+[data-theme] {
+  font-family: var(--font-body);
+  font-size: var(--fs);
+  color: var(--fg);
+  font-feature-settings: "cv11", "ss01";
+}
+
+@layer base {
+  html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+  body { margin: 0; background: #ececee; }
+  button, a, [role="button"] { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  ::selection { background: var(--primary-soft); }
+}
+
+/* Keyboard focus: an outline, so it shows on every control (the pressable buttons use box-shadow
+   for their press edge, which used to hide a box-shadow focus ring). Text fields keep their own ring. */
+:focus-visible { outline: 2.5px solid var(--primary); outline-offset: 2px; }
+input:focus-visible, textarea:focus-visible, select:focus-visible { outline: none; }
+
+/* Less motion for people who ask for it in Windows (Settings > Accessibility > Animation effects). */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; animation-delay: 0ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+  .ch-line { stroke-dashoffset: 0; }
+  /* The edge fade follows scrolling, not time, so it stays. */
+  .edge-fade-x, .edge-fade-y { animation-duration: auto !important; }
+}
+
+.font-display { font-weight: var(--head-weight); letter-spacing: var(--head-track); }
+/* Type scale: one fixed set of steps on the 16px body (ratio ~1.2). Every size in the app is one of these.
+     page 1.875em (30) · section 1.25em (20) · sub 1.125em (18) · body / title / label 1em (16) · meta 0.875em (14) · tiny 0.75em (12)
+   A heading or label is never smaller than the text under it: a label is body size and bold, a title is
+   bigger than its content, and only helper text (meta) is smaller. Body is regular weight so bold stands out. */
+[data-theme] { line-height: 1.5; }
+.t-page { font-family: var(--font-head); font-weight: 800; font-size: 2.125em; line-height: 1.15; letter-spacing: -0.02em; color: var(--fg); }
+.t-section { font-family: var(--font-head); font-weight: 800; font-size: 1.4em; line-height: 1.25; letter-spacing: -0.01em; color: var(--fg); }
+.t-sub { font-family: var(--font-head); font-weight: 800; font-size: 1.25em; line-height: 1.3; color: var(--fg); }
+.t-title { font-weight: 700; font-size: 1.125em; line-height: 1.35; color: var(--fg); }
+.t-label { font-size: 1em; font-weight: 700; line-height: 1.35; color: var(--fg); }
+.t-meta { font-size: 0.8em; font-weight: 500; line-height: 1.4; color: var(--fg-3); }
+/* Headings break into even lines (no lone word on the last line); paragraphs avoid orphans and stay readable. */
+.t-page, .t-section, .t-sub, h1, h2, h3 { text-wrap: balance; }
+[data-theme] p { text-wrap: pretty; }
+.measure { max-width: 68ch; }
+/* Layers, lowest to highest. Use `z-(--z-…)`, never a raw number, so overlays always stack the same way. */
+:root {
+  --z-raised: 10;     /* inside content: a lifted card, a sticky first column, a chart tooltip */
+  --z-sticky: 20;     /* sticky page headers and table headers */
+  --z-bar: 30;        /* side rail, top bar, fixed action bars, a card being dragged */
+  --z-sheet: 40;      /* side panels */
+  --z-modal: 50;      /* dialogs and Ctrl K search */
+  --z-toast: 60;      /* messages bottom right */
+  --z-popover: 70;    /* menus, "?" help, date picker, notifications */
+  --z-fullscreen: 100; /* slide presenter */
+  /* Colours that used to be typed into screens as hex. */
+  --scrim: #16213d;          /* the dimmed page behind dialogs and sheets */
+  --ok-press: #126b33;       /* the 3 px press edge under a filled OK button */
+  --bad-press: #a32727;      /* ... under a filled NG / red button */
+  --accent-press: #c98f00;   /* ... under the gold button */
+  --lane-d-press: #a8481c;
+  --heat-ok-strong-ink: #0d5a2b; /* heat cell text: well above the mark */
+  --heat-ok-ink: #17663a;        /* at or above the mark */
+  --heat-near-ink: #6b4a00;      /* just below */
+  --heat-bad-ink: #8f1d1d;       /* well below */
+  --toast-ok: #7ee2a8;       /* icons and links on the dark toast */
+  --toast-bad: #ff9a9a;
+  --toast-info: #a9bcff;
+  --toast-action: #ffd25e;
+  --toast-bg: #16213d;       /* solid toast when transparency is off */
+  --device-frame: #1c2033;   /* the phone frame in the paper preview */
+  --device-screen: #f4f6fb;
+}
+.h-ctl { height: var(--ctl-h); }
+.h-row { height: var(--row-h); }
+.p-pad { padding: var(--pad); }
+.px-pad { padding-left: var(--pad); padding-right: var(--pad); }
+.py-pad { padding-top: var(--pad); padding-bottom: var(--pad); }
+.tnum { font-variant-numeric: tabular-nums; }
+
+
+/* ---------- Motion (docs/Frontend UIUX Design & Engineering Reference.md) ----------
+   Ease-out curve, popovers start at 95 % scale from their trigger, entrances at 97 %, lists stagger 50 ms,
+   dropdowns 150–250 ms. Only transform and opacity move (GPU friendly). No bounce on everyday UI. */
+:root { --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1); --ease-io: cubic-bezier(0.65, 0, 0.35, 1); }
+/* A drop that is not allowed (e.g. a test before its sub-topics are taught): a short side-to-side shake. */
+@keyframes shake { 0%, 100% { transform: none } 20% { transform: translateX(-7px) } 40% { transform: translateX(7px) } 60% { transform: translateX(-4px) } 80% { transform: translateX(4px) } }
+.shake { animation: shake .42s var(--ease-io) both; }
+@keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+@keyframes pop { from { opacity: 0; transform: scale(.95) } to { opacity: 1; transform: none } }
+@keyframes slide { from { transform: translateX(24px); opacity: .6 } to { transform: none; opacity: 1 } }
+@keyframes enter { from { opacity: 0; transform: scale(.97) } to { opacity: 1; transform: none } }
+@keyframes rise { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }
+@keyframes step-r { from { opacity: 0; transform: translateX(28px) } to { opacity: 1; transform: none } }
+@keyframes step-l { from { opacity: 0; transform: translateX(-28px) } to { opacity: 1; transform: none } }
+/* A page settles in once when it opens (not on every change inside it: frequent actions should not animate). */
+.page-enter { animation: enter 220ms var(--ease-out) both; transform-origin: 50% 0; }
+/* Rows of a list or table come in one after another, 50 ms apart (first 12 rows; the rest come with the last). */
+.stagger > * { animation: rise 260ms var(--ease-out) both; }
+.stagger > :nth-child(2) { animation-delay: 50ms } .stagger > :nth-child(3) { animation-delay: 100ms } .stagger > :nth-child(4) { animation-delay: 150ms }
+.stagger > :nth-child(5) { animation-delay: 200ms } .stagger > :nth-child(6) { animation-delay: 250ms } .stagger > :nth-child(7) { animation-delay: 300ms }
+.stagger > :nth-child(8) { animation-delay: 350ms } .stagger > :nth-child(9) { animation-delay: 400ms } .stagger > :nth-child(10) { animation-delay: 450ms }
+.stagger > :nth-child(11) { animation-delay: 500ms } .stagger > :nth-child(n+12) { animation-delay: 550ms }
+/* Steps of a wizard slide in from the side you are heading to. */
+.step-in-r { animation: step-r 240ms var(--ease-out) both; }
+.step-in-l { animation: step-l 240ms var(--ease-out) both; }
+/* Popovers and menus grow from their trigger: 180 ms in, exits are instant. */
+.pop-in { animation: pop 180ms var(--ease-out) both; }
+/* Dragged cards lift off the page. */
+.lifted { box-shadow: var(--sh-lift) !important; scale: 1.03; }
+
+/* Success tick: the circle draws, then the check. */
+@keyframes tick-draw { from { stroke-dashoffset: 1 } to { stroke-dashoffset: 0 } }
+.tick-circle { stroke-dasharray: 1; stroke-dashoffset: 1; animation: tick-draw 380ms var(--ease-out) forwards; }
+.tick-check { stroke-dasharray: 1; stroke-dashoffset: 1; animation: tick-draw 240ms var(--ease-out) 300ms forwards; }
+
+/* Toasts stack into a compact pile and fan out on hover or focus. */
+/* Collapsed: every toast sits in the same grid cell, older ones peek out above, a bit smaller and fainter. */
+.toast-stack > .toast { transition: translate 220ms var(--ease-out), scale 220ms var(--ease-out), opacity 220ms var(--ease-out); transform-origin: 50% 0; }
+.toast-stack:not(:hover):not(:focus-within) { display: grid; align-items: end; }
+.toast-stack:not(:hover):not(:focus-within) > .toast { grid-area: 1 / 1; translate: 0 calc(var(--k, 0) * -10px); scale: calc(1 - var(--k, 0) * 0.05); opacity: calc(1 - var(--k, 0) * 0.3); }
+.toast-stack:not(:hover):not(:focus-within) > .toast:not(:last-child) > * { visibility: hidden; }
+
+/* Category / face dots overlap, and spread apart on hover so each one can be read. */
+.fan > * { transition: margin 180ms var(--ease-out); }
+.fan:hover > * { margin-inline-start: 0 !important; margin-inline-end: 3px !important; }
+.fan:hover > :last-child { margin-inline-end: 0 !important; }
+
+/* Horizontal scrollers fade at an edge while more content is hidden past it (scroll-driven; no effect elsewhere). */
+@property --fade-l { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --fade-r { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes edge-fade { 0% { --fade-l: 0px; --fade-r: 36px; } 6% { --fade-l: 36px; } 94% { --fade-r: 36px; } 100% { --fade-l: 36px; --fade-r: 0px; } }
+@property --fade-t { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --fade-b { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes edge-fade-y { 0% { --fade-t: 0px; --fade-b: 28px; } 4% { --fade-t: 28px; } 96% { --fade-b: 28px; } 100% { --fade-t: 28px; --fade-b: 0px; } }
+@supports (animation-timeline: scroll()) {
+  /* Same for lists that scroll inside the page: shows there is more above or below. */
+  .edge-fade-y { mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-t), #000 calc(100% - var(--fade-b)), transparent 100%); animation: edge-fade-y linear both; animation-timeline: scroll(self block); }
+  .edge-fade-x { mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent 100%); animation: edge-fade linear both; animation-timeline: scroll(self inline); }
+}
+@keyframes shimmer { from { background-position: -200% 0 } to { background-position: 200% 0 } }
+.shimmer { background: linear-gradient(90deg, #e9edf5 25%, #f6f8fc 50%, #e9edf5 75%); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; }
+/* Skeleton handoff: the page fades in where the grey shapes were, with a soft top-down wipe. */
+/* (Opacity only: a mask on this wrapper would stop the glass headers inside from blurring the page.) */
+@keyframes sk-reveal { from { opacity: 0; } to { opacity: 1; } }
+.sk-reveal { animation: sk-reveal 300ms var(--ease-out) both; }
+
+/* Thin scrollbars inside the app. */
+[data-theme] * { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+
+/* ---------- Direction B building blocks ---------- */
+[data-theme="skillsense"] .app-wash { background: var(--wash); }
+/* ---------- Liquid glass (chrome only: bars, menus, toasts; content cards stay solid so text reads well) ----------
+   Frosted fill that bends the colours behind it (blur + saturate), a bright rim that catches light on the
+   top-left and bottom-right edges, a soft highlight on top, and a layered shadow under it.
+   The element must be positioned (relative / sticky / fixed / absolute) for the rim to show. */
+.glass, .glass-thin, .glass-dark { isolation: isolate; }
+.glass {
+  background: linear-gradient(160deg, rgb(255 255 255 / 0.42), rgb(255 255 255 / 0.16) 55%, rgb(255 255 255 / 0.3));
+  backdrop-filter: blur(10px) saturate(2.2) brightness(1.06);
+  -webkit-backdrop-filter: blur(10px) saturate(2.2) brightness(1.06);
+  /* Chromium (Edge, Chrome): the lens bends the colours behind; other browsers keep the line above. */
+  backdrop-filter: url(#lg-lens) blur(4px) saturate(2.2) brightness(1.06);
+  box-shadow:
+    inset 0 1.5px 0 rgb(255 255 255 / 1), inset 0 -1px 0 rgb(255 255 255 / 0.55),
+    inset 0 0 18px rgb(255 255 255 / 0.45), inset 0 -10px 20px -14px rgb(22 33 61 / 0.12),
+    0 0 0 1px rgb(22 33 61 / 0.06), 0 2px 4px rgb(22 33 61 / 0.06), 0 14px 34px -14px rgb(22 33 61 / 0.3);
+}
+/* Sticky page headers sit over content (text, tables): plain frosted blur, no lens, so the words under them
+   are never bent. The lens stays on the rail and top bar, which sit over the coloured wash only. */
+.glass.glass-bar {
+  background: linear-gradient(160deg, rgb(255 255 255 / 0.72), rgb(255 255 255 / 0.56) 55%, rgb(255 255 255 / 0.66));
+  backdrop-filter: blur(16px) saturate(1.6);
+  -webkit-backdrop-filter: blur(16px) saturate(1.6);
+}
+/* Keyboard focus never lands under a sticky header: scrolling to a focused item leaves room for it. */
+[data-scroll-root] { scroll-padding-top: 96px; scroll-padding-bottom: 16px; }
+/* Menus and popovers: more frosted so their words stay crisp. */
+.glass-thin {
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.86), rgb(255 255 255 / 0.74));
+  backdrop-filter: blur(20px) saturate(1.8);
+  -webkit-backdrop-filter: blur(20px) saturate(1.8);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.95), var(--sh-pop);
+}
+/* Dark glass for toasts. */
+.glass-dark {
+  background: linear-gradient(180deg, rgb(30 42 76 / 0.82), rgb(18 27 52 / 0.88));
+  backdrop-filter: blur(18px) saturate(1.6);
+  -webkit-backdrop-filter: blur(18px) saturate(1.6);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), var(--sh-pop);
+}
+/* Floating panels (notifications, menus such as shop switch and profile, "?" help): mostly solid, with a heavy
+   blur so the page behind is only a soft colour wash. They are drawn on the page root, never inside a glass bar. */
+.note-panel, .float-panel {
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.9), rgb(255 255 255 / 0.82));
+  backdrop-filter: blur(28px) saturate(1.6);
+  -webkit-backdrop-filter: blur(28px) saturate(1.6);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.9), inset 0 1px 0 #fff, var(--sh-pop);
+}
+/* The rim: a 1 px gradient border, bright where light hits, almost clear in between. */
+.glass::before, .glass-thin::before, .glass-dark::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none; z-index: 1;
+  padding: 1.5px;
+  background: linear-gradient(140deg, rgb(255 255 255 / 1), rgb(255 255 255 / 0.35) 28%, rgb(170 190 255 / 0.25) 55%, rgb(255 255 255 / 0.9));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+.glass-dark::before { background: linear-gradient(140deg, rgb(255 255 255 / 0.4), rgb(255 255 255 / 0.06) 35%, rgb(255 255 255 / 0.02) 60%, rgb(255 255 255 / 0.22)); }
+/* The sheen: a soft light on the top half, like light on a curved glass edge. */
+.glass::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: -1;
+  background: radial-gradient(90% 60% at 18% -10%, rgb(255 255 255 / 0.75), transparent 62%), radial-gradient(60% 50% at 100% 120%, rgb(255 255 255 / 0.35), transparent 60%);
+}
+/* Windows "Transparency effects" off: solid surfaces instead. */
+@media (prefers-reduced-transparency: reduce) {
+  .glass, .glass-thin, .glass.glass-bar { background: var(--surface); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .glass-dark { background: var(--toast-bg); backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+.card-b { background: var(--surface); border-radius: var(--r-xl); box-shadow: var(--sh-card); }
+.num { font-family: var(--font-head); font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+/* Pressable pill: a 3 px "press" shadow that the button sinks into on click. */
+.press { transition: transform 0.08s, box-shadow 0.08s, filter 0.15s, scale 150ms var(--ease-out), background-color 0.15s; }
+/* Flat buttons (no press edge) shrink a little while pressed so they still feel physical. */
+.press-flat:active:not(:disabled) { scale: 0.97; }
+.press:active:not(:disabled) { transform: translateY(var(--press)); }
+.press-primary { box-shadow: 0 var(--press) 0 var(--primary-dark); }
+.press-primary:active:not(:disabled) { box-shadow: 0 0 0 var(--primary-dark); }
+.press-quiet { box-shadow: inset 0 0 0 1.5px var(--line), 0 var(--press) 0 var(--line); }
+.press-quiet:active:not(:disabled) { box-shadow: inset 0 0 0 1.5px var(--line); }
+.rail-item { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 0 6px; border-radius: var(--r-md); color: var(--fg-2); font-size: 12px; font-weight: 650; letter-spacing: -0.01em; position: relative; }
+.rail-item svg { width: 22px; height: 22px; }
+.rail-long { font-size: 10.5px; letter-spacing: -0.03em; white-space: nowrap; }
+.rail-item:hover { background: rgb(255 255 255 / 0.6); color: var(--fg); }
+.rail-item.is-on { color: var(--primary-text); background: rgb(255 255 255 / 0.92); box-shadow: var(--sh-card); }
+.rail-item.is-on::before { content: ""; position: absolute; left: -8px; top: 12px; bottom: 12px; width: 3px; border-radius: 3px; background: var(--primary); }
+.range-b { -webkit-appearance: none; appearance: none; width: 100%; height: 10px; border-radius: 999px; background: var(--subtle); box-shadow: inset 0 0 0 1px var(--line); outline: none; }
+.range-b::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 3px solid var(--range-c, var(--primary)); box-shadow: 0 2px 6px rgb(0 0 0 / 0.2); cursor: grab; }
+.range-b::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 3px solid var(--range-c, var(--primary)); cursor: grab; }
+.range-b:disabled::-webkit-slider-thumb { cursor: default; border-color: var(--line-strong); }
+@keyframes pulse-b { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 45%, transparent); } 50% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--primary) 0%, transparent); } }
+.pulse-b { animation: pulse-b 1.8s ease-in-out infinite; }
+@keyframes bob-b { 0%, 100% { transform: translate(-50%, 0); } 50% { transform: translate(-50%, -4px); } }
+.bob-b { animation: bob-b 2s ease-in-out infinite; }
+
+/* React Flow: keep the canvas light whatever the OS colour scheme. */
+[data-theme] .react-flow { --xy-background-color: var(--bg); --xy-controls-button-background-color: var(--surface); --xy-controls-button-color: var(--fg-2); --xy-controls-button-border-color: var(--line); --xy-edge-label-background-color: var(--surface); background: var(--bg); color-scheme: light; }
+[data-theme] .react-flow__controls { box-shadow: var(--sh-card); border-radius: var(--r-md); overflow: hidden; }
+
+
+/* Chart load-in animations (ui/charts.tsx) */
+@keyframes ch-grow-y { from { transform: scaleY(0) } to { transform: none } }
+@keyframes ch-grow-x { from { transform: scaleX(0) } to { transform: none } }
+@keyframes ch-draw { from { stroke-dashoffset: 1 } to { stroke-dashoffset: 0 } }
+@keyframes ch-sweep { from { opacity: 0; transform: scale(.85) } to { opacity: 1; transform: none } }
+.ch-bar-y { transform-origin: bottom; animation: ch-grow-y .7s cubic-bezier(.2,.8,.2,1) both; }
+.ch-bar-x { transform-origin: left; animation: ch-grow-x .7s cubic-bezier(.2,.8,.2,1) both; }
+.ch-line { stroke-dasharray: 1; stroke-dashoffset: 1; animation: ch-draw 1s ease-out .1s forwards; }
+.ch-sweep { animation: ch-sweep .6s cubic-bezier(.2,.8,.2,1) both; }
+
+/* A refused drag: the course shakes and stays where it was. */
+@keyframes shake { 0%, 100% { transform: none } 20%, 60% { transform: translateX(-6px) } 40%, 80% { transform: translateX(6px) } }
+.shake { animation: shake .45s var(--ease-io); }
+@media (prefers-reduced-motion: reduce) { .shake { animation: none; } }
+
+
+/* ---------- App frame, option I ----------
+   Solid brand-blue side bar touching the left edge, with a soft shadow where it meets the page.
+   Glass top bar touching the top edge, with a hairline under it. The page sits right below; nothing floats. */
+.frame-i > aside { background: linear-gradient(180deg, var(--primary), #171c8f); box-shadow: 4px 0 14px rgb(23 28 143 / 0.2); }
+.frame-i .rail-item { color: rgb(255 255 255 / 0.8); }
+.frame-i .rail-item:hover { background: rgb(255 255 255 / 0.14); color: #fff; }
+.frame-i .rail-item.is-on { color: #fff; background: rgb(255 255 255 / 0.22); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.25); }
+.frame-i .rail-item.is-on::before { background: var(--accent); }
+.frame-top.glass { border-radius: 0; border: 0; border-bottom: 1px solid rgb(22 33 61 / 0.12); box-shadow: none; }
+.frame-sheet { padding-top: 18px; }

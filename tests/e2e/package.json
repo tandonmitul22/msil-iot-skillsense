@@ -1,0 +1,22 @@
+{
+  "name": "skillsense-e2e",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Playwright end-to-end tests for Skillsense (owner: chunk W1-F).",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "playwright test",
+    "test:store": "playwright test --grep @store",
+    "test:ui": "playwright test --grep @ui",
+    "typecheck": "tsc --noEmit",
+    "report": "playwright show-report results/html"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "22.20.8",
+    "typescript": "5.9.3"
+  }
+}

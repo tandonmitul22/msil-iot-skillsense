@@ -1,0 +1,7 @@
+# Same style as backend/pyproject.toml. Tests may use assert (S101).
+line-length = 120
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "N"]
+ignore = ["S101"]

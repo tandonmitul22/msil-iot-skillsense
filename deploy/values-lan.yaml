@@ -1,0 +1,109 @@
+# Skillsense on the plant LAN: MicroK8s on RHEL 8, 3 nodes (x86_64), Nginx ingress,
+# external PostgreSQL (Patroni), no internet.
+#
+#   helm upgrade --install skillsense deploy/helm/skillsense \
+#     -n skillsense --create-namespace -f deploy/values-lan.yaml
+#
+# Every CHANGE_ME / change-me value must be replaced with the plant's real value first.
+
+persistence:
+  # CHANGE_ME: a storage class every node can mount. microk8s-hostpath is node-local only.
+  storageClass: change-me-storage-class
+
+database:
+  # CHANGE_ME: Patroni primary endpoint (HAProxy / VIP), not a single replica node.
+  host: patroni.change-me.plant.local
+  port: 5432
+  name: skillsense
+  user: skillsense
+  # CHANGE_ME: use "require" (or "verify-full") once the plant confirms TLS on Patroni.
+  sslmode: prefer
+
+frontend:
+  replicas: 2
+  resources:
+    requests:
+      cpu: 20m
+      memory: 32Mi
+    limits:
+      cpu: 500m
+      memory: 64Mi
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: skillsense
+                app.kubernetes.io/component: frontend
+
+backend:
+  replicas: 2
+  env:
+    SKILLSENSE_ENVIRONMENT: lan
+    SKILLSENSE_LOG_LEVEL: INFO
+    WEB_CONCURRENCY: "2"
+    FORWARDED_ALLOW_IPS: "*"
+  uploads:
+    enabled: true
+    size: 20Gi
+    # Two replicas on different nodes share the uploads volume, so the storage class
+    # must support ReadWriteMany.
+    accessMode: ReadWriteMany
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: "2"
+      memory: 512Mi
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: skillsense
+                app.kubernetes.io/component: backend
+
+# External Patroni cluster instead of the in-chart StatefulSet.
+postgres:
+  enabled: false
+
+backup:
+  storage:
+    size: 50Gi
+
+ingress:
+  enabled: true
+  className: nginx
+  # CHANGE_ME: plant host name.
+  host: skillsense.change-me.plant.local
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: 20m
+  tls:
+    enabled: true
+    secretName: skillsense-tls
+
+networkPolicy:
+  enabled: true
+  # MicroK8s ingress addon runs the Nginx controller in the "ingress" namespace.
+  ingressController:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: ingress
+    podSelector:
+      matchLabels:
+        name: nginx-ingress-microk8s
+  # CHANGE_ME: Patroni / HAProxy addresses. 192.0.2.0/24 is a documentation range.
+  databaseCIDRs:
+    - 192.0.2.0/24
+
+pdb:
+  enabled: true
+  minAvailable: 1

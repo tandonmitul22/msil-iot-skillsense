@@ -1,0 +1,163 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- if and (not .Values.postgres.enabled) (empty .Values.networkPolicy.databaseCIDRs) }}
+{{- fail "networkPolicy.databaseCIDRs must list the external database addresses when postgres.enabled=false" }}
+{{- end }}
+{{- $fullname := include "skillsense.fullname" . }}
+{{- $np := .Values.networkPolicy }}
+# 1. Deny all traffic in and out of every pod of this release; the policies below open
+#    only what each component needs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-default-deny
+  labels:
+    {{- include "skillsense.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "skillsense.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: ["Ingress", "Egress"]
+---
+# 2. Ingress controller -> frontend (8080).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-frontend
+  labels:
+    {{- include "skillsense.componentLabels" (dict "root" . "component" "frontend") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "skillsense.selectorLabels" (dict "root" . "component" "frontend") | nindent 6 }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            {{- toYaml $np.ingressController.namespaceSelector | nindent 12 }}
+          podSelector:
+            {{- toYaml $np.ingressController.podSelector | nindent 12 }}
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+# 3. Ingress controller -> backend (8000).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-backend
+  labels:
+    {{- include "skillsense.componentLabels" (dict "root" . "component" "backend") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "skillsense.selectorLabels" (dict "root" . "component" "backend") | nindent 6 }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            {{- toYaml $np.ingressController.namespaceSelector | nindent 12 }}
+          podSelector:
+            {{- toYaml $np.ingressController.podSelector | nindent 12 }}
+      ports:
+        - protocol: TCP
+          port: 8000
+---
+# 4. Database clients (backend, migrate, hr-sync, backup) -> DNS and the database.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-db-clients
+  labels:
+    {{- include "skillsense.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "skillsense.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values: ["backend", "migrate", "hr-sync", "backup"]
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            {{- toYaml $np.dns.namespaceSelector | nindent 12 }}
+          podSelector:
+            {{- toYaml $np.dns.podSelector | nindent 12 }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        {{- if .Values.postgres.enabled }}
+        - podSelector:
+            matchLabels:
+              {{- include "skillsense.selectorLabels" (dict "root" . "component" "postgres") | nindent 14 }}
+        {{- end }}
+        {{- range $np.databaseCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.database.port }}
+{{- if .Values.postgres.enabled }}
+---
+# 5. Database clients -> in-chart PostgreSQL.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-postgres
+  labels:
+    {{- include "skillsense.componentLabels" (dict "root" . "component" "postgres") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "skillsense.selectorLabels" (dict "root" . "component" "postgres") | nindent 6 }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ include "skillsense.name" . }}
+              app.kubernetes.io/instance: {{ .Release.Name }}
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values: ["backend", "migrate", "hr-sync", "backup"]
+      ports:
+        - protocol: TCP
+          port: {{ .Values.database.port }}
+{{- end }}
+{{- if and .Values.hrSync.enabled .Values.hrSync.egress }}
+---
+# 6. hr-sync -> HR source.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-hr-sync
+  labels:
+    {{- include "skillsense.componentLabels" (dict "root" . "component" "hr-sync") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "skillsense.selectorLabels" (dict "root" . "component" "hr-sync") | nindent 6 }}
+  policyTypes: ["Egress"]
+  egress:
+    {{- range .Values.hrSync.egress }}
+    - to:
+        - ipBlock:
+            cidr: {{ .cidr | quote }}
+      {{- with .ports }}
+      ports:
+        {{- range . }}
+        - protocol: TCP
+          port: {{ . }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,16 @@
+{{- if .Values.pdb.enabled }}
+{{- range $component := list "frontend" "backend" }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "skillsense.fullname" $ }}-{{ $component }}
+  labels:
+    {{- include "skillsense.componentLabels" (dict "root" $ "component" $component) | nindent 4 }}
+spec:
+  minAvailable: {{ $.Values.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "skillsense.selectorLabels" (dict "root" $ "component" $component) | nindent 6 }}
+{{- end }}
+{{- end }}

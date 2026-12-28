@@ -1,0 +1,58 @@
+{{- if .Values.hrSync.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "skillsense.fullname" . }}-hr-sync
+  labels:
+    {{- include "skillsense.componentLabels" (dict "root" . "component" "hr-sync") | nindent 4 }}
+spec:
+  schedule: {{ .Values.hrSync.schedule | quote }}
+  {{- with .Values.hrSync.timeZone }}
+  timeZone: {{ . | quote }}
+  {{- end }}
+  suspend: {{ .Values.hrSync.suspend }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: {{ .Values.hrSync.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            {{- include "skillsense.componentLabels" (dict "root" . "component" "hr-sync") | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "skillsense.serviceAccountName" . }}
+          automountServiceAccountToken: false
+          securityContext:
+            {{- include "skillsense.podSecurityContext" (dict "root" . "uid" 10001) | nindent 12 }}
+          containers:
+            - name: hr-sync
+              image: {{ include "skillsense.image" (dict "root" . "image" .Values.backend.image) }}
+              imagePullPolicy: {{ .Values.imagePullPolicy }}
+              command:
+                {{- toYaml .Values.hrSync.command | nindent 16 }}
+              env:
+                {{- include "skillsense.dbEnv" . | nindent 16 }}
+                {{- range $key, $value := .Values.backend.env }}
+                - name: {{ $key }}
+                  value: {{ $value | quote }}
+                {{- end }}
+              envFrom:
+                - secretRef:
+                    name: {{ .Values.app.existingSecret }}
+              resources:
+                {{- toYaml .Values.hrSync.resources | nindent 16 }}
+              securityContext:
+                {{- include "skillsense.containerSecurityContext" . | nindent 16 }}
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+{{- end }}

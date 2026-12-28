@@ -1,0 +1,315 @@
+# Default values for the Skillsense chart.
+# Environment files override only what differs per site:
+#   deploy/values-ec2.yaml  dev EC2, k3s single node, Traefik
+#   deploy/values-lan.yaml  plant LAN, MicroK8s 3 nodes, Nginx ingress, external Patroni
+#
+# Secrets are never set here. The chart only references Secrets by name; create them
+# before install (see NOTES.txt and docs/runbooks).
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Prefix put in front of every image repository, e.g. "registry.plant.local/".
+# Empty for the air-gapped install: images are imported into containerd from the bundle.
+imageRegistry: ""
+# Images come from the offline bundle, never pulled at install time.
+imagePullPolicy: IfNotPresent
+
+serviceAccount:
+  # One ServiceAccount for all app pods. No Kubernetes API access is needed, so no
+  # Role is bound and the token is not mounted.
+  create: true
+  name: ""
+
+# Default StorageClass for every PVC in the chart ("" = the cluster default class).
+persistence:
+  storageClass: ""
+
+# Pod and container security defaults applied to every pod in the chart.
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  capabilities:
+    drop: ["ALL"]
+
+# ---------------------------------------------------------------------------------------
+# Secrets (referenced by name only)
+# ---------------------------------------------------------------------------------------
+app:
+  # Every key in this Secret becomes an env var of the backend and hr-sync pods,
+  # e.g. JWT_SECRET. Create it before install.
+  existingSecret: skillsense-app
+
+# ---------------------------------------------------------------------------------------
+# Database connection (used by backend, migrate, hr-sync and backup)
+# ---------------------------------------------------------------------------------------
+database:
+  # Empty host = the in-chart PostgreSQL (postgres.enabled=true).
+  # Set it to the Patroni primary (or its HAProxy/VIP) when postgres.enabled=false.
+  host: ""
+  port: 5432
+  name: skillsense
+  user: skillsense
+  # SQLAlchemy URL scheme. DATABASE_URL is assembled from these parts in the pod, so the
+  # password (from the Secret below) must be URL-safe, e.g. `openssl rand -hex 24`.
+  driver: postgresql+psycopg
+  sslmode: disable
+  # Secret holding the database password; the in-chart PostgreSQL uses it too.
+  existingSecret: skillsense-db
+  passwordKey: password
+
+# ---------------------------------------------------------------------------------------
+# Frontend: Nginx serving the React build (port 8080, uid 101)
+# ---------------------------------------------------------------------------------------
+frontend:
+  replicas: 1
+  image:
+    repository: skillsense/frontend
+    tag: "0.1.0"
+  service:
+    port: 8080
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      cpu: 200m
+      memory: 32Mi
+  livenessProbe:
+    httpGet:
+      path: /healthz
+      port: http
+    periodSeconds: 20
+    timeoutSeconds: 3
+    failureThreshold: 3
+  readinessProbe:
+    httpGet:
+      path: /healthz
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# ---------------------------------------------------------------------------------------
+# Backend: FastAPI on uvicorn (port 8000, uid 10001)
+# ---------------------------------------------------------------------------------------
+backend:
+  replicas: 1
+  image:
+    repository: skillsense/backend
+    tag: "0.1.0"
+  service:
+    port: 8000
+  # Plain (non-secret) settings, read by backend/app/core/config.py (prefix SKILLSENSE_).
+  # Secrets go in app.existingSecret.
+  env:
+    SKILLSENSE_ENVIRONMENT: dev
+    SKILLSENSE_LOG_LEVEL: INFO
+    # Read by uvicorn: worker processes per pod.
+    WEB_CONCURRENCY: "1"
+    # Read by uvicorn: trust X-Forwarded-* from the ingress. Only the ingress controller
+    # can reach the backend (NetworkPolicy), so "*" is safe here.
+    FORWARDED_ALLOW_IPS: "*"
+  # Uploaded files live on this volume (no S3, ADR-7). SKILLSENSE_UPLOAD_DIR = mountPath.
+  uploads:
+    enabled: true
+    mountPath: /data/uploads
+    size: 2Gi
+    # ReadWriteOnce is fine for one replica or one node. More than one replica across
+    # nodes needs ReadWriteMany from the storage class.
+    accessMode: ReadWriteOnce
+  resources:
+    requests:
+      cpu: 50m
+      memory: 160Mi
+    limits:
+      cpu: "1"
+      memory: 256Mi
+  startupProbe:
+    httpGet:
+      path: /healthz
+      port: http
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 24
+  livenessProbe:
+    httpGet:
+      path: /healthz
+      port: http
+    periodSeconds: 20
+    timeoutSeconds: 3
+    failureThreshold: 3
+  # /readyz answers 503 until the database accepts `SELECT 1`.
+  readinessProbe:
+    httpGet:
+      path: /readyz
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# ---------------------------------------------------------------------------------------
+# In-chart PostgreSQL 16 (dev EC2). Set enabled=false to use an external server (LAN Patroni).
+# The image is also used by the backup CronJob (pg_dump) and the migrate wait step,
+# so it ships in the bundle even when enabled=false.
+# ---------------------------------------------------------------------------------------
+postgres:
+  enabled: true
+  image:
+    repository: postgres
+    tag: "16.16-trixie"
+  storage:
+    size: 5Gi
+  # Passed as `-c key=value`. Sized for a 256 MiB container limit.
+  parameters:
+    max_connections: "30"
+    shared_buffers: 48MB
+    effective_cache_size: 96MB
+    work_mem: 2MB
+    maintenance_work_mem: 16MB
+    min_wal_size: 64MB
+    max_wal_size: 256MB
+    huge_pages: "off"
+  resources:
+    requests:
+      cpu: 50m
+      memory: 160Mi
+    limits:
+      cpu: "1"
+      memory: 256Mi
+  startupProbe:
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 60
+  livenessProbe:
+    periodSeconds: 20
+    timeoutSeconds: 5
+    failureThreshold: 3
+  readinessProbe:
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# ---------------------------------------------------------------------------------------
+# Migrations: Alembic in the backend image, as a Helm hook Job.
+# With an external database it runs pre-install,pre-upgrade. With the in-chart PostgreSQL
+# the first install runs it post-install (the database does not exist before install);
+# upgrades still run it pre-upgrade.
+# ---------------------------------------------------------------------------------------
+migrate:
+  enabled: true
+  command: ["alembic", "upgrade", "head"]
+  workingDir: /app/db
+  backoffLimit: 2
+  activeDeadlineSeconds: 900
+  # How long the wait step polls the database before giving up (seconds).
+  waitTimeoutSeconds: 300
+  resources:
+    requests:
+      cpu: 50m
+      memory: 96Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+# ---------------------------------------------------------------------------------------
+# HR sync: nightly pull of HR fields (backend image). Suspended until the job module
+# (wave 2) and the HR source are in place; set suspend=false then.
+# ---------------------------------------------------------------------------------------
+hrSync:
+  enabled: true
+  suspend: true
+  schedule: "30 1 * * *"
+  timeZone: Asia/Kolkata
+  command: ["python", "-m", "app.jobs.hr_sync"]
+  activeDeadlineSeconds: 1800
+  # Extra egress for the HR source when networkPolicy.enabled, e.g.
+  #   - cidr: 10.20.30.40/32
+  #     ports: [443]
+  egress: []
+  resources:
+    requests:
+      cpu: 50m
+      memory: 96Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+# ---------------------------------------------------------------------------------------
+# Backup: nightly pg_dump (custom format) to a PVC, newest `keep` dumps are kept.
+# ---------------------------------------------------------------------------------------
+backup:
+  enabled: true
+  schedule: "0 2 * * *"
+  timeZone: Asia/Kolkata
+  keep: 7
+  activeDeadlineSeconds: 3600
+  storage:
+    size: 5Gi
+  resources:
+    requests:
+      cpu: 20m
+      memory: 32Mi
+    limits:
+      cpu: 500m
+      memory: 128Mi
+
+# ---------------------------------------------------------------------------------------
+# Ingress: "/" -> frontend, "/api" -> backend (no path rewrite).
+# ---------------------------------------------------------------------------------------
+ingress:
+  enabled: true
+  className: traefik
+  # Empty host = match any host name.
+  host: ""
+  annotations: {}
+  tls:
+    enabled: true
+    # Existing kubernetes.io/tls Secret; create it before install.
+    secretName: skillsense-tls
+
+# ---------------------------------------------------------------------------------------
+# NetworkPolicies: default deny for every pod of this release, then explicit allows.
+# ---------------------------------------------------------------------------------------
+networkPolicy:
+  enabled: true
+  # Where the ingress controller pods run (allowed to reach frontend and backend).
+  # Helm merges maps, so the default podSelector stays empty (any pod in that namespace)
+  # and each values-<site>.yaml adds its own controller label without inheriting another.
+  ingressController:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: kube-system
+    podSelector: {}
+  # Cluster DNS (CoreDNS in kube-system on both k3s and MicroK8s).
+  dns:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: kube-system
+    podSelector:
+      matchLabels:
+        k8s-app: kube-dns
+  # External database addresses (required when postgres.enabled=false), e.g. the
+  # Patroni nodes and HAProxy/VIP. Ports come from database.port.
+  databaseCIDRs: []
+
+# PodDisruptionBudgets for frontend and backend. Only useful with 2+ replicas (LAN).
+pdb:
+  enabled: false
+  minAvailable: 1

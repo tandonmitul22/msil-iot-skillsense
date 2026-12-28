@@ -1,0 +1,16 @@
+# BuildKit reads <Dockerfile>.dockerignore next to the Dockerfile, so this file applies
+# only to frontend.Dockerfile (build context = repository root).
+.git
+.github
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+**/*.log
+backend
+db
+docs
+tests
+deploy/helm
+deploy/bootstrap
+deploy/offline

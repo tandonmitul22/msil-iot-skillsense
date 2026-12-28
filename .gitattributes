@@ -1,0 +1,28 @@
+# Normalise text to LF in the repo; scripts run on Linux (k3s / MicroK8s hosts).
+* text=auto eol=lf
+
+*.sh    text eol=lf
+*.yaml  text eol=lf
+*.yml   text eol=lf
+*.py    text eol=lf
+*.ps1   text eol=crlf
+*.bat   text eol=crlf
+*.cmd   text eol=crlf
+
+# Binary
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.ico   binary
+*.woff  binary
+*.woff2 binary
+*.xlsx  binary
+*.xls   binary
+*.pdf   binary
+*.tar   binary
+*.tgz   binary
+*.gz    binary
+
+# Lock files: no textual merge
+package-lock.json -diff merge=binary linguist-generated=true

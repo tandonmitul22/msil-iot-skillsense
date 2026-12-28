@@ -1,0 +1,51 @@
+{{- if .Values.migrate.enabled }}
+# Alembic migrations, run by Helm as a hook (never at backend start).
+# Hook phases: see "skillsense.migrateHook" in _helpers.tpl.
+# Env is rendered inline (no ConfigMap): in pre-install the release objects do not exist yet.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "skillsense.fullname" . }}-migrate
+  labels:
+    {{- include "skillsense.componentLabels" (dict "root" . "component" "migrate") | nindent 4 }}
+  annotations:
+    "helm.sh/hook": {{ include "skillsense.migrateHook" . }}
+    "helm.sh/hook-weight": "0"
+    # Keep a failed Job for `kubectl logs`; the next run replaces it.
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ .Values.migrate.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.migrate.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "skillsense.componentLabels" (dict "root" . "component" "migrate") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "skillsense.fullname" . }}-migrate
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "skillsense.podSecurityContext" (dict "root" . "uid" 10001) | nindent 8 }}
+      initContainers:
+        {{- include "skillsense.waitForDbContainer" . | nindent 8 }}
+      containers:
+        - name: migrate
+          image: {{ include "skillsense.image" (dict "root" . "image" .Values.backend.image) }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          workingDir: {{ .Values.migrate.workingDir }}
+          command:
+            {{- toYaml .Values.migrate.command | nindent 12 }}
+          env:
+            {{- include "skillsense.dbEnv" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.migrate.resources | nindent 12 }}
+          securityContext:
+            {{- include "skillsense.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+{{- end }}

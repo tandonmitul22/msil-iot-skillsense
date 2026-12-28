@@ -1,0 +1,7 @@
+# API contract tests (tests/api). Exact pins; the hash-locked requirements.txt is made from this file with:
+#   uv pip compile tests/api/requirements.in --universal --generate-hashes --python-version 3.12 -o tests/api/requirements.txt
+# pytest and httpx match backend/pyproject.toml.
+pytest==9.2.0
+httpx==0.29.0
+PyYAML==6.0.5
+jsonschema==4.26.0
