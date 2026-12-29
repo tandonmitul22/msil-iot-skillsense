@@ -490,9 +490,9 @@ type State = {
   submit: (key: string, note: string, paperIds: string[]) => void;
 };
 const EMPTY = newDoc<PathwayDoc>(null);
-/* The prototype names its demo trigger "join" and its demo results workflow "w-results". In api mode a new pathway only
-   names them when the server has them; otherwise it starts with none (the person picks one on the Journey step). */
-const defaultTrigger = () => (!isApi() || useMasters.getState().triggers.some((t) => t.id === "join") ? "join" : "");
+/* The prototype names its demo trigger "join" and its demo results workflow "w-results". The api build names
+   neither: a new pathway starts with none (the person picks one on the Journey step). */
+const defaultTrigger = () => (__LOCAL_DATA__ ? "join" : "");
 const defaultResults = () => (__LOCAL_DATA__ ? "w-results" : undefined);
 export const blankJourney = (): Journey => ({ startTrigger: defaultTrigger(), resultsWorkflow: defaultResults(), stages: [blankStage({ name: "Classroom", needsPrevious: false, evaluators: [ev("ct")], paperBy: "ct" })] });
 

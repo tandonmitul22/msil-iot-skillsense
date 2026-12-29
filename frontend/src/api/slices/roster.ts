@@ -3,13 +3,13 @@
 
 import { plantId } from "../auth";
 import * as api from "../endpoints";
-import { roleKeys, shopKeys } from "../idmap";
+import { apiId, roleKeys, shopKeys } from "../idmap";
 import { sendWrite } from "../remote";
 import { keepUserRoleId, userRoleId } from "./org";
 
 export const remoteRoster = {
   add(personId: string, roleId: string, shopId: string): void {
-    sendWrite("Adding the person to the role", () => api.addUserRole(plantId(), { user_id: personId, role_id: roleKeys.toApi(roleId), shop_id: shopKeys.toApi(shopId) }), {
+    sendWrite("Adding the person to the role", () => api.addUserRole(plantId(), { user_id: apiId("person", personId), role_id: roleKeys.toApi(roleId), shop_id: shopKeys.toApi(shopId) }), {
       reload: ["org"],
       onDone: keepUserRoleId,
     });

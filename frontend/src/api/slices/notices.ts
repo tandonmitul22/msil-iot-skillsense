@@ -5,7 +5,7 @@ import type { Notice } from "@/store/notices";
 import { plantId, useAuth } from "../auth";
 import { readAll } from "../client";
 import * as api from "../endpoints";
-import { shopKeys, trainingKeys } from "../idmap";
+import { isUuid, shopKeys, trainingKeys } from "../idmap";
 import { sendWrite } from "../remote";
 import type * as S from "../schema";
 
@@ -55,8 +55,10 @@ export async function loadNotices(): Promise<{ list: Notice[] }> {
 export const remoteNotices = {
   /** Read receipts are the caller's own; marking someone else's notice is not an API action. */
   read(ids: string[], personId: string): void {
-    if (personId !== me() || !ids.length) return;
-    sendWrite("Marking as read", () => api.markNoticesRead(plantId(), { notice_ids: ids }));
+    // Only server notices have a uuid; a notice made in this tab (notifyRoles) has a local id the server never saw.
+    const real = ids.filter(isUuid);
+    if (personId !== me() || !real.length) return;
+    sendWrite("Marking as read", () => api.markNoticesRead(plantId(), { notice_ids: real }));
   },
   /** One open request per paper; the server adds the caller's name to an open one. */
   requestPaper(p: { shopId: string; key: string }): void {
