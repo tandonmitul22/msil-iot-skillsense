@@ -346,6 +346,7 @@ export type PathwayIssue = { trainingId?: string; stageId?: string; msg: string;
 export const pathwayIssues = (doc: PathwayDoc): PathwayIssue[] => {
   const out: PathwayIssue[] = [];
   const items = viewItems(doc);
+  // W5b: one training (in any stage, or in none yet) is enough to send. A stage is not required.
   if (!items.length) out.push({ msg: "Add at least one training", block: true, step: 2 });
   doc.items.filter((i) => !trainingById(i.trainingId)).forEach((i) => out.push({ trainingId: i.trainingId, msg: `${i.trainingId} no longer exists in Trainings`, block: true, step: 2 }));
   items.filter((i) => i.training.closed).forEach((i) => out.push({ trainingId: i.trainingId, msg: `${i.training.name} was closed in Trainings. Remove it.`, block: true, step: 2 }));
@@ -354,7 +355,6 @@ export const pathwayIssues = (doc: PathwayDoc): PathwayIssue[] => {
   const weighted = items.filter((i) => i.weightage !== undefined);
   if (weighted.length) { const sum = weighted.reduce((s, i) => s + (i.weightage ?? 0), 0); if (sum !== 100) out.push({ msg: `Weightage adds up to ${sum}%, not 100%`, block: false, step: 2 }); }
   const j = doc.journey;
-  if (!j.stages.length) out.push({ msg: "Add at least one stage", block: true, step: 2 });
   let lastLevel = -1;
   j.stages.forEach((s, i) => {
     const tag = `Stage ${i + 1}`;

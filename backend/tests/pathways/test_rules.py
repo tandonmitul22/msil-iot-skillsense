@@ -161,10 +161,11 @@ def test_pathway_issues() -> None:
     assert ("Stage 3: its level is not higher than an earlier stage's", False) in msgs
     assert ("Stage 4: name missing", True) in msgs
     assert ("N is not in any stage", False) in msgs
-    assert {i["msg"] for i in pathway_issues(doc([]), {}, {})} == {
-        "Add at least one training",
-        "Add at least one stage",
-    }
+    assert {i["msg"] for i in pathway_issues(doc([]), {}, {})} == {"Add at least one training"}
+    # W5b: one training (in any stage, or none yet) is enough to send; no stage is needed.
+    one = pathway_issues(doc([it("a")]), {"a": tv("a")}, {})
+    assert not [i for i in one if i["block"]], one
+    assert ("A is not in any stage", False) in {(i["msg"], i["block"]) for i in one}
 
 
 def test_is_pending() -> None:

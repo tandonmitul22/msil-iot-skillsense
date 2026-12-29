@@ -284,7 +284,7 @@ def pathway_issues(
     out: list[dict[str, Any]] = []
     cat = str(doc["scope"]["category_id"])
     items = doc["items"]
-    if not items:
+    if not items:  # W5b: the one send rule for an empty pathway (no "Add at least one stage" any more)
         out.append({"msg": "Add at least one training", "block": True})
     for i in items:
         t = trainings.get(i["training_id"])
@@ -311,8 +311,6 @@ def pathway_issues(
         if abs(total - 100) > 1e-9:
             out.append({"msg": f"Weightage adds up to {total:g}%, not 100%", "block": False})
     stages = doc["journey"]["stages"]
-    if not stages:
-        out.append({"msg": "Add at least one stage", "block": True})
     last_level = -1
     for k, s in enumerate(stages):
         tag = f"Stage {k + 1}"

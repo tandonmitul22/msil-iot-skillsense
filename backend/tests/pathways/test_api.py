@@ -258,3 +258,16 @@ def test_non_uuid_path_id_names_the_record_w5(api: Api) -> None:
     r = api.as_("anil").get("/pathways/SHOP:AS-001")
     assert r.status_code == 422, r.text
     assert r.json()["errors"][0]["message"].startswith("The pathway 'SHOP:AS-001' is not a record on the server.")
+
+
+def test_one_training_and_no_stage_can_be_sent_w5b(api: Api) -> None:
+    p = api.as_("anil").post("/pathways", json=pathway_body(api, [])).json()
+    assert p["draft"]["items"] == [] and p["draft"]["journey"]["stages"] == []
+    empty = api.post(f"/pathways/{p['id']}/submissions", json={})
+    assert empty.status_code == 422 and "Add at least one training" in empty.text, empty.text
+    assert "stage" not in empty.text.lower(), empty.text
+    t1 = live_training(api, "Safety Orientation")  # applies to the category: the pathway picks it up
+    doc = api.get(f"/pathways/{p['id']}").json()
+    assert [i["training_id"] for i in doc["draft"]["items"]] == [t1] and doc["draft"]["journey"]["stages"] == []
+    res = api.post(f"/pathways/{p['id']}/submissions", json={})
+    assert res.status_code == 201 and res.json()["status"] == "done", res.text
