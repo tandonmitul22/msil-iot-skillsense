@@ -31,16 +31,13 @@ Read this first in a new chat. Then read the newest reports in `reports/`.
 
 | Part | How |
 |---|---|
-| DB + backend | `C:\Users\878035\.kiro\crew\scratch\56fd524f\venv\Scripts\python.exe C:\Users\878035\.kiro\crew\scratch\56fd524f\local\run_backend.py` (pgserver PostgreSQL, migrations, uvicorn on 127.0.0.1:8000). Set `LOCAL_ADMIN_PASSWORD` to create admin `admin` on an empty DB. |
+| DB + backend | `D:\Skillsense\local-run\venv\Scripts\python.exe D:\Skillsense\local-run\run_backend.py` (pgserver PostgreSQL, migrations, uvicorn on 127.0.0.1:8000). Set `LOCAL_ADMIN_PASSWORD` to create admin `admin` on an empty DB. |
 | Screens | `cd frontend; npx vite build --mode api` then `npx vite preview --port 5191 --host 127.0.0.1 --strictPort` (proxies `/api` to :8000) |
 | App | http://127.0.0.1:5191 |
 | Admin | http://127.0.0.1:5191/#/admin |
-| Data | Flushed at 15:35 on 29 Dec: empty DB, no uploads, admin only |
+| Data | `D:\Skillsense\local-run\data` (DB + uploads). Delete it to flush. Rebuilt empty at ~15:55 on 29 Dec: admin only |
 
-Warning: the scratch folder above belongs to the old chat and may be cleaned up. If it is gone, make a new venv with
-`backend/requirements-dev.txt` + `pgserver`, and copy `run_backend.py` logic (it is short: start pgserver, create DB
-`skillsense`, set `DATABASE_URL`, `JWT_SECRET`, `SKILLSENSE_REFRESH_COOKIE_SECURE=false`, `SKILLSENSE_UPLOAD_DIR`,
-run alembic `upgrade head`, create admin, run uvicorn).
+The venv and script live in `D:\Skillsense\local-run` (outside any chat scratch, so they survive new chats).
 
 ## EC2 (dev box)
 
