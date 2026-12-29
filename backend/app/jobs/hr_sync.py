@@ -30,13 +30,16 @@ Rows (upsert by plant + emp_no, so re-running is safe):
     are kept, so dept/category/shift are not checked.
   - people removed in the app (soft deleted) are never brought back or changed; a person missing from the feed is
     never touched.
-designation, supervisor_emp_no and mobile_last4 are read but not stored (no column yet).
+Profile fields (employee_profile, PROFILE_FIELDS; designation and supervisor_emp_no since 0009) are stored when
+their column is in the feed; an empty or unreadable value (bad date, number or gender) is stored as NULL.
+mobile_last4 is read but not stored (identity hint only; the full number is the mobile profile field).
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import json
 import logging
 import re
 import sys
@@ -44,7 +47,7 @@ import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Literal
 
@@ -241,18 +244,49 @@ def load_rows(s: Settings, plant_code: str, cmap: Mapping[str, str], since: date
 
 
 # ---------------------------------------------------------------- apply
+GENDERS = {"m": "Male", "male": "Male", "f": "Female", "female": "Female"}  # ck_employee_profile_gender
+
+
+def _education(v: Any) -> Any:
+    """education: a JSON list of {level, subject, place, year, score} (or one such object), else plain text."""
+    if not isinstance(v, str):
+        return v
+    s = v.strip()
+    if s[:1] in "[{":
+        try:
+            parsed = json.loads(s)
+        except ValueError:
+            return s
+        return [parsed] if isinstance(parsed, dict) else parsed
+    return s
+
+
 def _profile_value(field: str, v: Any) -> Any:
-    if v is None:
+    """One HR profile value as stored. Empty or unreadable values (bad date, number, gender) are None."""
+    if isinstance(v, str):
+        v = v.strip()
+    if v is None or v == "":
         return None
     if field == "dob":
         return _as_date(v)
-    if field == "languages" and isinstance(v, str):
-        return [p.strip() for p in v.split(",") if p.strip()]
+    if field == "gender":
+        return GENDERS.get(str(v).lower())
+    if field == "languages":
+        parts = v.split(",") if isinstance(v, str) else v if isinstance(v, list | tuple) else [v]
+        return [str(p).strip() for p in parts if str(p).strip()] or None
     if field == "attendance_pct":
-        return Decimal(str(v)).quantize(Decimal("0.01"))
-    if field in ("kaizens", "safety_days") and isinstance(v, str):
-        return int(v) if v.strip().isdigit() else None
-    return v
+        try:
+            pct = Decimal(str(v)).quantize(Decimal("0.01"))
+        except (InvalidOperation, ValueError):
+            return None
+        return pct if 0 <= pct <= 100 else None
+    if field in ("kaizens", "safety_days"):
+        if isinstance(v, int):
+            return v
+        return int(v) if isinstance(v, str) and v.isdigit() else None
+    if field == "education":
+        return _education(v)
+    return v if isinstance(v, str) else str(v)
 
 
 def row_state(r: Mapping[str, Any]) -> Literal["active", "inactive", "left"] | None:

@@ -329,6 +329,46 @@ def test_hr_import_full_load(client: TestClient, h: dict[str, str], db: Session,
     assert n == 0  # the nightly delta keeps its own watermark
 
 
+def test_hr_import_fills_profile_fields(client: TestClient, h: dict[str, str], db: Session) -> None:
+    p = _plant(client, h, "ZHP")
+    _shop(client, h, p["id"], "ZHP-AS1")
+    db.execute(
+        text("INSERT INTO category (id, plant_id, code, name) VALUES (gen_random_uuid(), :p, 'RA', 'Regular')"),
+        {"p": p["id"]},
+    )
+    head = "plant_code,emp_no,name,dept_code,category_code,shift,joined_on,status,dob,mobile,line,supervisor_name,"
+    head += "supervisor_emp_no,designation,education,gender\n"
+    csv = head + (
+        "ZHP,HR-0101,Person One,ZHP-AS1,RA,A,2025-01-02,active,1998-07-08,+91 90000,Line 2,Rekha Nair,HR-0050,"
+        "Operator,ITI Fitter 2019,M\n"
+        "ZHP,HR-0102,Person Two,ZHP-AS1,RA,B,2025-01-02,active,,,,,,,,\n"
+    )
+    r = _upload(client, f"{A}/plants/{p['id']}/hr-imports", h, {"file": ("hr.csv", csv.encode())})
+    assert r.status_code == 200 and r.json()["created"] == 2, r.text
+    rows = db.execute(
+        text(
+            "SELECT e.emp_no, p.dob::text, p.mobile, p.line, p.supervisor_name, p.supervisor_emp_no, p.designation, "
+            "p.education, p.gender FROM employee_profile p JOIN employee e ON e.id = p.employee_id "
+            "WHERE e.plant_id = :p ORDER BY e.emp_no"
+        ),
+        {"p": p["id"]},
+    ).all()
+    assert [tuple(x) for x in rows] == [
+        (
+            "HR-0101",
+            "1998-07-08",
+            "+91 90000",
+            "Line 2",
+            "Rekha Nair",
+            "HR-0050",
+            "Operator",
+            "ITI Fitter 2019",
+            "Male",
+        ),
+        ("HR-0102", None, None, None, None, None, None, None, None),
+    ]
+
+
 # ---------------------------------------------------------------- station files
 def test_station_import_preview_and_apply(client: TestClient, h: dict[str, str], db: Session) -> None:
     p = _plant(client, h)

@@ -109,9 +109,32 @@ class HistoryItem(BaseModel):
     text: str | None = None
 
 
+class EmployeeDetails(BaseModel):
+    """HR profile fields (employee_profile, docs/hr-feed.md). null = not recorded."""
+
+    dob: date | None = None
+    gender: Literal["Male", "Female"] | None = None
+    blood_group: str | None = None
+    mobile: str | None = None
+    emergency_contact: str | None = None
+    home_address: str | None = None
+    languages: list[str] | None = None
+    designation: str | None = None
+    supervisor_name: str | None = None
+    supervisor_emp_no: str | None = None
+    line: str | None = None
+    station_text: str | None = None
+    contract: str | None = None
+    skill_level_text: str | None = None
+    attendance_pct: float | None = None
+    kaizens: int | None = None
+    safety_days: int | None = None
+    education: list[dict[str, Any]] | str | None = None
+
+
 class EmployeeProfile(BaseModel):
     employee_id: uuid.UUID
-    details: dict[str, Any]
+    details: EmployeeDetails
     history: list[HistoryItem]
     photo_url: str | None
 

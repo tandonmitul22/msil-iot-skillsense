@@ -84,6 +84,8 @@ class EmployeeProfile(PlantScoped, Base):
     kaizens: Mapped[int | None] = mapped_column(Integer)
     safety_days: Mapped[int | None] = mapped_column(Integer)
     education: Mapped[Any | None] = mapped_column(JSONB)
+    designation: Mapped[str | None] = mapped_column(Text)  # 0009
+    supervisor_emp_no: Mapped[str | None] = mapped_column(Text)  # 0009
 
 
 PROFILE_FIELDS = (
@@ -103,6 +105,8 @@ PROFILE_FIELDS = (
     "kaizens",
     "safety_days",
     "education",
+    "designation",
+    "supervisor_emp_no",
 )
 
 

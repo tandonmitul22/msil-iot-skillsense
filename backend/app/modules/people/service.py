@@ -8,6 +8,7 @@ Adding an employee workflow: the approvals module (W2-3) owns approval requests.
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from collections.abc import Callable, Iterable, Sequence
@@ -517,6 +518,10 @@ def profile(session: Session, e: Employee, photo_url: str | None) -> dict[str, A
     details: dict[str, Any] = {}
     if row is not None:
         details = {f: _plain(getattr(row, f)) for f in PROFILE_FIELDS if getattr(row, f) is not None}
+        edu = details.get("education")
+        if edu is not None and not isinstance(edu, str):
+            ok = isinstance(edu, list) and all(isinstance(x, dict) for x in edu)
+            details["education"] = edu if ok else json.dumps(edu, ensure_ascii=False)
     history = session.scalars(
         select(EmployeeHistory)
         .where(EmployeeHistory.employee_id == e.id)

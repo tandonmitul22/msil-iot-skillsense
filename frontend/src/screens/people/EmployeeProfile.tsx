@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Award, BadgeCheck, Briefcase, Camera, Check, CircleSlash, ClipboardCheck, GraduationCap, HeartPulse, History, Home, Languages, MapPin, Phone, RotateCcw, ShieldCheck, Sparkles, ThumbsDown, ThumbsUp, TrendingUp, Undo2, UserRound, Wrench } from "lucide-react";
 import { shopById } from "@/data/org";
 import { cn } from "@/lib/cn";
@@ -9,6 +9,9 @@ import { batchPath, isDone, missLabel, missText, missesOf, passMark, requiredFor
 import { useCan, useMasters } from "@/store/masters";
 import { usePathways } from "@/store/pathways";
 import { profileOf, usePhotos } from "@/store/profile";
+import { isApi } from "@/api/mode";
+import { readHrDetails } from "@/api/slices/profile";
+import type { EmployeeDetails } from "@/api/schema";
 import { usePeople, type Employee } from "@/store/people";
 import { seatLabel, useStations } from "@/store/stations";
 import { StationLevels } from "../stations/StationLevels";
@@ -67,7 +70,7 @@ const Card = ({ title, icon, tone, aside, children, className }: { title: ReactN
 const Fact = ({ icon, label, value }: { icon: ReactNode; label: string; value: ReactNode }) => (
   <div className="flex items-start gap-2.5 rounded-[14px] bg-subtle px-3 py-2.5">
     <span className="mt-0.5 text-fg-3 [&_svg]:size-4">{icon}</span>
-    <span className="min-w-0"><span className="t-label block">{label}</span><span className="block font-semibold">{value || <span className="text-fg-3">Not recorded</span>}</span></span>
+    <span className="min-w-0"><span className="t-label block">{label}</span><span className="block font-semibold">{value === "" || value === null || value === undefined || value === false ? <span className="text-fg-3">Not recorded</span> : value}</span></span>
   </div>
 );
 
@@ -82,7 +85,16 @@ export function EmployeeProfile({ e }: { e: Employee }) {
   const can = useCan("people");
   const [tab, setTab] = useState<Tab>("summary");
   const levelEvents = useStations((s) => s.levels);
-  const d = useMemo(() => profileOf(e, levelEvents.filter((l) => l.empId === e.id)), [e, levelEvents]);
+  // api build: the HR fields come from the server (GET .../profile); until it answers they read "Not recorded".
+  const [hr, setHr] = useState<EmployeeDetails | null>(null);
+  useEffect(() => {
+    if (!isApi()) return;
+    let live = true;
+    setHr(null);
+    readHrDetails(e.id).then((x) => { if (live) setHr(x); }, () => { if (live) setHr(null); });
+    return () => { live = false; };
+  }, [e.id]);
+  const d = useMemo(() => profileOf(e, levelEvents.filter((l) => l.empId === e.id), hr), [e, levelEvents, hr]);
   const cat = cats.find((c) => c.id === e.categoryId);
   const rows = useMemo(() => { void pw; void tr; return requiredFor(e).map((t) => ({ t, ...stateOf(e, t, batches, results) })); }, [e, batches, results, pw, tr]);
   // Oldest first; on the same day a later re-training round comes after the earlier one.
@@ -158,7 +170,7 @@ export function EmployeeProfile({ e }: { e: Employee }) {
             <div className="grid grid-cols-2 gap-2">
               <Fact icon={<BadgeCheck />} label="Passed first time" value={firstTry === null ? "–" : `${firstTry}%`} />
               <Fact icon={<ShieldCheck />} label="Days without incident" value={d.safetyDays} />
-              <Fact icon={<Briefcase />} label="Attendance (12 months)" value={`${d.attendance}%`} />
+              <Fact icon={<Briefcase />} label="Attendance (12 months)" value={d.attendance === null ? "" : `${d.attendance}%`} />
               <Fact icon={<Wrench />} label="Kaizens given" value={d.kaizens} />
             </div>
             {rows.filter((r) => ["in batch", "refresher due", "de-skilled", "retrain", "in series"].includes(r.state)).map((r) => (
@@ -293,7 +305,7 @@ function Details({ e, d, can }: { e: Employee; d: ReturnType<typeof profileOf>; 
         <div className="grid grid-cols-2 gap-2">
           <Fact icon={<MapPin />} label="Line" value={d.line} />
           <Fact icon={<Wrench />} label="Station" value={seat ? `${seatLabel(seat)}, group ${seat.group}` : d.station} />
-          <Fact icon={<UserRound />} label="Reports to" value={d.supervisor} />
+          <Fact icon={<Briefcase />} label="Designation" value={d.designation} />
           <Fact icon={<Briefcase />} label="Contract" value={d.contract} />
         </div>
         {can && (
@@ -307,9 +319,9 @@ function Details({ e, d, can }: { e: Employee; d: ReturnType<typeof profileOf>; 
         <div className="grid grid-cols-3 gap-3">
           {!d.education.length && <p className="text-fg-3">Not recorded</p>}
           {d.education.map((x) => (
-            <div key={x.level} className="flex items-start gap-3 rounded-[16px] bg-subtle p-3">
+            <div key={`${x.level}|${x.subject}|${x.year}`} className="flex items-start gap-3 rounded-[16px] bg-subtle p-3">
               <span className="grid size-11 shrink-0 place-items-center rounded-[14px] bg-accent-soft text-accent-ink"><GraduationCap className="size-5" /></span>
-              <span className="min-w-0"><span className="block font-bold">{x.level} · {x.subject}</span><span className="t-meta block truncate">{x.place}</span><span className="mt-1 flex gap-2"><Badge>{x.year}</Badge><Badge tone="ok">{x.score}</Badge></span></span>
+              <span className="min-w-0"><span className="block font-bold">{[x.level, x.subject].filter(Boolean).join(" · ")}</span>{x.place && <span className="t-meta block truncate">{x.place}</span>}{(x.year || x.score) && <span className="mt-1 flex gap-2">{x.year && <Badge>{x.year}</Badge>}{x.score && <Badge tone="ok">{x.score}</Badge>}</span>}</span>
             </div>
           ))}
         </div>

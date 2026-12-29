@@ -438,10 +438,32 @@ export type HistoryItem = {
   text?: string;
 };
 
+/** HR profile fields (employee_profile, docs/hr-feed.md). Every field is present; null = not recorded. */
+export type EmployeeDetails = {
+  dob?: string | null;
+  gender?: "Male" | "Female" | null;
+  blood_group?: string | null;
+  mobile?: string | null;
+  emergency_contact?: string | null;
+  home_address?: string | null;
+  languages?: string[] | null;
+  designation?: string | null;
+  supervisor_name?: string | null;
+  supervisor_emp_no?: string | null;
+  line?: string | null;
+  station_text?: string | null;
+  contract?: string | null;
+  skill_level_text?: string | null;
+  attendance_pct?: number | null;
+  kaizens?: number | null;
+  safety_days?: number | null;
+  /** A list of {level, subject, place, year, score}, or plain text as HR sent it */
+  education?: Record<string, unknown>[] | string | null;
+};
+
 export type EmployeeProfile = {
   employee_id: string;
-  /** employee_profile fields (HR data); shape set by W1-A */
-  details?: Record<string, unknown>;
+  details?: EmployeeDetails;
   history?: HistoryItem[];
   photo_url?: string | null;
 };

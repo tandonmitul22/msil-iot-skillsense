@@ -12,18 +12,46 @@ Code: `backend/app/jobs/hr_sync.py`. Tests: `backend/tests/hrsync/`.
 | `name` | text | yes | Full name (HR owns it: updated on every sync) |
 | `dept_code` | text | new people | Mapped to shop (e.g. `AS3` -> `PA-AS1`), or a shop code itself |
 | `category_code` | text | new people | Category code or name (FTE, RA, APP ...) |
-| `designation` | text | no | Job title (read, not stored yet) |
+| `designation` | text | no | Job title (`employee_profile.designation`, 0009) |
 | `shift` | text | new people | `A` / `B` / `C`. `G` (general) or blank: see section 5 |
 | `joined_on` | date | new people | Joining date (triggers induction pathway) |
 | `left_on` | date | no | Set when the person leaves |
 | `status` | text | yes | `active` / `inactive` / `left` (any case) |
-| `supervisor_emp_no` | text | no | Reporting line (read, not stored yet) |
-| `mobile_last4` | text | no | Masked; for identity hints only (read, not stored yet) |
+| `supervisor_emp_no` | text | no | Employee number of the person they report to (`employee_profile.supervisor_emp_no`, 0009) |
+| `mobile_last4` | text | no | Masked; for identity hints only (read, not stored; the full number is `mobile` below) |
 | `updated_at` | timestamp | yes | Last change in HR; drives the delta sync. A time without a zone is read as UTC |
 
-Optional: any `employee_profile` field (`dob`, `gender`, `blood_group`, `mobile`, `emergency_contact`, `home_address`,
-`languages` (comma list), `supervisor_name`, `line`, `station_text`, `contract`, `skill_level_text`, `attendance_pct`,
-`kaizens`, `safety_days`, `education`). When the column is there, HR owns the value.
+### Profile columns (optional, one per `employee_profile` column)
+
+The employee profile screen shows these. Each one has a column in `employee_profile`, so when the feed sends it the
+value appears with no code change. When the column is in the feed, HR owns the value (every sync overwrites it).
+An empty cell, or a value that cannot be read (a bad date, number or gender), is stored as NULL and the screen shows
+"Not recorded". A column that is not in the feed leaves the stored value alone.
+
+| Column | Type | Screen label | Notes |
+|---|---|---|---|
+| `dob` | date | Date of birth (and age) | `YYYY-MM-DD` |
+| `gender` | text | Gender | `M` / `Male` / `F` / `Female` (any case); anything else is NULL |
+| `blood_group` | text | Blood group | |
+| `mobile` | text | Mobile | |
+| `emergency_contact` | text | Emergency contact | |
+| `home_address` | text | Home town | |
+| `languages` | text | Languages | comma list (`Hindi, English`) |
+| `designation` | text | Designation | also a feed column (section 1) |
+| `supervisor_name` | text | Reports to | |
+| `supervisor_emp_no` | text | (with Reports to) | also a feed column (section 1) |
+| `line` | text | Line | |
+| `station_text` | text | Station | shown when the person has no seat in Stations |
+| `contract` | text | Contract | e.g. `Permanent`, `Fixed-term till 2027-06` |
+| `skill_level_text` | text | Skill badge | e.g. `L3` |
+| `attendance_pct` | number | Attendance (12 months) | 0..100, two decimals |
+| `kaizens` | integer | Kaizens given | |
+| `safety_days` | integer | Days without incident | |
+| `education` | text | Education | JSON list of `{"level", "subject", "place", "year", "score"}` (or one object), else plain text shown as one line |
+
+The API returns them in `GET /plants/{plant_id}/employees/{employee_id}/profile` as `details` (schema
+`EmployeeDetails`: every field present, null = not recorded). The developer admin HR CSV import
+(`POST /admin/plants/{plant_id}/hr-imports`) takes the same columns with these names.
 
 "New people" columns are checked only when the person is not in Skillsense yet. For people already in, the app owns
 shop, category and shift, so those HR columns are ignored.
@@ -59,7 +87,8 @@ section 1. Example when the real feed differs:
 - Keys must be names from section 1 (feed columns or profile fields); values must be plain column names
   (`[A-Za-z_][A-Za-z0-9_]*`); two names may not share a source column. Otherwise the run fails with 503.
 - Source columns are matched without regard to case; columns not in the map are ignored.
-- Department -> shop mapping stays in `SKILLSENSE_HR_SHOP_MAP` (default `{"AS3": "PA-AS1"}`).
+- Profile columns can be mapped too, e.g. `{"dob": "GBDAT", "designation": "PLSTX", "supervisor_emp_no": "SUP_PERNR"}`.
+- Department -> shop mapping stays in `SKILLSENSE_HR_SHOP_MAP` (default empty: set it per install, e.g. `{"AS3": "PA-AS1"}`).
 
 Other settings: `SKILLSENSE_HR_SOURCE` (`db` default, or `csv`), `HR_SOURCE_URL` (secret, SQLAlchemy URL),
 `SKILLSENSE_HR_SOURCE_VIEW` (default `skillsense_employees`, `name` or `schema.name`), `SKILLSENSE_HR_SAMPLE_PATH`,

@@ -8207,6 +8207,54 @@ components:
           format: date
         text:
           type: string
+    EmployeeDetails:
+      type: object
+      description: "HR profile fields (employee_profile, docs/hr-feed.md). Every field is present; null = not recorded."
+      properties:
+        dob:
+          type: [string, "null"]
+          format: date
+        gender:
+          type: [string, "null"]
+          enum: [Male, Female, null]
+        blood_group:
+          type: [string, "null"]
+        mobile:
+          type: [string, "null"]
+        emergency_contact:
+          type: [string, "null"]
+        home_address:
+          type: [string, "null"]
+        languages:
+          type: [array, "null"]
+          items: { type: string }
+        designation:
+          type: [string, "null"]
+        supervisor_name:
+          type: [string, "null"]
+        supervisor_emp_no:
+          type: [string, "null"]
+        line:
+          type: [string, "null"]
+        station_text:
+          type: [string, "null"]
+        contract:
+          type: [string, "null"]
+        skill_level_text:
+          type: [string, "null"]
+        attendance_pct:
+          type: [number, "null"]
+        kaizens:
+          type: [integer, "null"]
+        safety_days:
+          type: [integer, "null"]
+        education:
+          description: "A list of {level, subject, place, year, score}, or plain text as HR sent it"
+          oneOf:
+            - type: array
+              items: { type: object, additionalProperties: true }
+            - type: string
+            - type: "null"
     EmployeeProfile:
       type: object
       required: [employee_id]
@@ -8214,10 +8262,7 @@ components:
         employee_id:
           type: string
           format: uuid
-        details:
-          type: object
-          additionalProperties: true
-          description: "employee_profile fields (HR data); shape set by W1-A"
+        details: { $ref: "#/components/schemas/EmployeeDetails" }
         history:
           type: array
           items: { $ref: "#/components/schemas/HistoryItem" }

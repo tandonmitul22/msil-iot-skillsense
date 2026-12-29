@@ -6,6 +6,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -15,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.modules.auth.service import encode_access
 from app.modules.people import files, service
-from app.modules.people.models import EmployeeHistory, EmployeeProfile
+from app.modules.people.models import PROFILE_FIELDS, EmployeeHistory, EmployeeProfile
 from tests.auth._db import World, make_training, problem
 
 
@@ -206,7 +207,21 @@ def test_profile_and_photo(client: TestClient, w: World, db: Session) -> None:
     e = _new(client, w).json()
     eid = uuid.UUID(e["id"])
     db.add(
-        EmployeeProfile(id=uuid.uuid4(), plant_id=w.plant.id, employee_id=eid, blood_group="B+", languages=["Hindi"])
+        EmployeeProfile(
+            id=uuid.uuid4(),
+            plant_id=w.plant.id,
+            employee_id=eid,
+            blood_group="B+",
+            languages=["Hindi"],
+            dob=date(1999, 4, 5),
+            mobile="+91 90000",
+            line="Line 1",
+            supervisor_name="Suresh Pal",
+            supervisor_emp_no="EMP-7001",
+            designation="Operator",
+            attendance_pct=Decimal("92.50"),
+            education=[{"level": "ITI", "subject": "Fitter", "place": "Govt ITI", "year": 2021, "score": "81%"}],
+        )
     )
     db.add(
         EmployeeHistory(
@@ -222,7 +237,21 @@ def test_profile_and_photo(client: TestClient, w: World, db: Session) -> None:
     db.flush()
     h = w.h(w.u_sadmin)
     p = client.get(w.p(f"/employees/{e['id']}/profile"), headers=h).json()
-    assert p["details"] == {"blood_group": "B+", "languages": ["Hindi"]} and p["photo_url"] is None
+    set_fields = {k: v for k, v in p["details"].items() if v is not None}
+    assert set_fields == {
+        "blood_group": "B+",
+        "languages": ["Hindi"],
+        "dob": "1999-04-05",
+        "mobile": "+91 90000",
+        "line": "Line 1",
+        "supervisor_name": "Suresh Pal",
+        "supervisor_emp_no": "EMP-7001",
+        "designation": "Operator",
+        "attendance_pct": 92.5,
+        "education": [{"level": "ITI", "subject": "Fitter", "place": "Govt ITI", "year": 2021, "score": "81%"}],
+    }
+    assert set(p["details"]) == set(PROFILE_FIELDS)  # every field is in the read model, null when not recorded
+    assert p["photo_url"] is None
     assert p["history"] == [{"kind": "join", "happened_on": "2026-01-02", "text": "Joined · Assembly Shop 1"}]
     assert client.get(w.p(f"/employees/{e['id']}/photo"), headers=h).status_code == 404
     png = files.PNG + b"\x00rest-of-image"

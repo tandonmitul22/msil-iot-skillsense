@@ -3,6 +3,7 @@ import { shopById } from "@/data/org";
 import type { Employee } from "./people";
 import { isApi } from "@/api/mode";
 import { remotePhotos } from "@/api/slices/profile";
+import type { EmployeeDetails } from "@/api/schema";
 
 /* Digital profile details that come from HR (personal, education, MSIL history). In the prototype they are
    made up from the employee ID so they look the same on every load. Photos can be uploaded (kept in memory). */
@@ -12,11 +13,12 @@ const pick = <T,>(seed: string, list: readonly T[]) => list[Math.floor(hash(seed
 const addYears = (iso: string, y: number) => { const d = new Date(iso); d.setFullYear(d.getFullYear() + y); return d.toISOString().slice(0, 10); };
 const addMonths = (iso: string, m: number) => { const d = new Date(iso); d.setMonth(d.getMonth() + m); return d.toISOString().slice(0, 10); };
 
-export type Education = { level: string; subject: string; place: string; year: number; score: string };
+export type Education = { level: string; subject: string; place: string; year: number | null; score: string };
 export type HistoryItem = { date: string; kind: "join" | "move" | "role" | "cert" | "award" | "level"; title: string; place?: string };
 export type ProfileDetails = {
   dob: string; age: number; gender: "Male" | "Female" | ""; blood: string; mobile: string; emergency: string; home: string; languages: string[];
-  supervisor: string; line: string; station: string; contract: string; skillLevel: string; attendance: number; kaizens: number; safetyDays: number;
+  designation: string; supervisor: string; supervisorEmpNo: string; line: string; station: string; contract: string; skillLevel: string;
+  attendance: number | null; kaizens: number | null; safetyDays: number | null;
   education: Education[]; history: HistoryItem[];
 };
 
@@ -32,12 +34,25 @@ const STATIONS = ["24R Right front flexible hose fitment", "24RA Break pipe S/A"
 /** `levels`: the person's level 3 / 4 events (from Stations). With events the made-up level lines are left out; without them the demo history stays. */
 type LevelEvent = { at: string; code: string; to: number; source?: string };
 const levelLine = (l: LevelEvent): HistoryItem => ({ date: l.at.slice(0, 10), kind: "level", title: l.to ? `Skill level L${l.to} at station ${l.code}${l.source === "manual" ? " (changed by hand)" : ""}` : `Skill level removed at station ${l.code}` });
-/** HR details of a person. Local mode makes them up from the employee ID (demo). The api build has no HR detail
-    feed yet, so it shows only what the server records: the joining date and the level events. Empty text = not recorded. */
-export const profileOf = (e: Employee, levels: LevelEvent[] = []): ProfileDetails => (__LOCAL_DATA__ ? madeUpProfile(e, levels) : recordedProfile(e, levels));
-const recordedProfile = (e: Employee, levels: LevelEvent[]): ProfileDetails => ({
-  dob: "", age: 0, gender: "", blood: "", mobile: "", emergency: "", home: "", languages: [],
-  supervisor: "", line: "", station: "", contract: "", skillLevel: "", attendance: 0, kaizens: 0, safetyDays: 0, education: [],
+/** HR details of a person. Local mode makes them up from the employee ID (demo). The api build shows what the server
+    records: the HR fields of GET .../employees/{id}/profile (`hr`, null until it answers), the joining date and the
+    level events. Empty text or null = not recorded. */
+export const profileOf = (e: Employee, levels: LevelEvent[] = [], hr: EmployeeDetails | null = null): ProfileDetails => (__LOCAL_DATA__ ? madeUpProfile(e, levels) : recordedProfile(e, levels, hr ?? {}));
+const ageOf = (dob: string) => {
+  const b = new Date(dob), n = new Date();
+  return n.getFullYear() - b.getFullYear() - (n.getMonth() < b.getMonth() || (n.getMonth() === b.getMonth() && n.getDate() < b.getDate()) ? 1 : 0);
+};
+const str = (v: unknown) => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
+/** education: a list of {level, subject, place, year, score}, or plain text (shown as one line). */
+const educationOf = (v: EmployeeDetails["education"]): Education[] =>
+  typeof v === "string" ? (v.trim() ? [{ level: v.trim(), subject: "", place: "", year: null, score: "" }] : [])
+    : (v ?? []).map((x) => ({ level: str(x.level), subject: str(x.subject), place: str(x.place), year: Number(x.year) || null, score: str(x.score) })).filter((x) => x.level || x.subject || x.place);
+const recordedProfile = (e: Employee, levels: LevelEvent[], d: EmployeeDetails): ProfileDetails => ({
+  dob: d.dob ?? "", age: d.dob ? ageOf(d.dob) : 0, gender: d.gender ?? "", blood: d.blood_group ?? "", mobile: d.mobile ?? "",
+  emergency: d.emergency_contact ?? "", home: d.home_address ?? "", languages: d.languages ?? [],
+  designation: d.designation ?? "", supervisor: d.supervisor_name ?? "", supervisorEmpNo: d.supervisor_emp_no ?? "", line: d.line ?? "",
+  station: d.station_text ?? "", contract: d.contract ?? "", skillLevel: d.skill_level_text ?? "",
+  attendance: d.attendance_pct ?? null, kaizens: d.kaizens ?? null, safetyDays: d.safety_days ?? null, education: educationOf(d.education),
   history: [{ date: e.joined.slice(0, 10), kind: "join" as const, title: "Joined", place: shopById(e.shopId)?.name }, ...levels.map(levelLine)].sort((a, b) => b.date.localeCompare(a.date)),
 });
 const madeUpProfile = (e: Employee, levels: LevelEvent[]): ProfileDetails => {
@@ -75,7 +90,7 @@ const madeUpProfile = (e: Employee, levels: LevelEvent[]): ProfileDetails => {
     dob, age, gender: FEMALE.includes(first) ? "Female" : "Male", blood: pick(k + "b", ["B+", "O+", "A+", "AB+", "O−", "B−"]),
     mobile: `+91 9${String(Math.floor(hash(k + "ph") * 1e9)).padStart(9, "0")}`, emergency: `${pick(k + "rel", ["Father", "Mother", "Spouse", "Brother"])} · +91 8${String(Math.floor(hash(k + "eph") * 1e9)).padStart(9, "0")}`,
     home: pick(k + "c", CITIES), languages: hash(k + "lg") > 0.5 ? ["Hindi", "English"] : ["Hindi", "Haryanvi", "English"],
-    supervisor: sup ? "Ravi Singh (Shop head)" : pick(k + "sup", SUPS), line: pick(k + "ln", LINES), station: pick(k + "sta", STATIONS),
+    designation: sup ? "Supervisor" : "Associate", supervisorEmpNo: "", supervisor: sup ? "Ravi Singh (Shop head)" : pick(k + "sup", SUPS), line: pick(k + "ln", LINES), station: pick(k + "sta", STATIONS),
     contract: e.categoryId === "FTE" ? `Fixed-term till ${addYears(joined, 2).slice(0, 7)}` : "Permanent",
     skillLevel: years >= 1 ? (sup ? "L4" : "L3") : e.categoryId === "FTE" || e.categoryId === "RA" ? "L1" : "L2",
     attendance: 88 + Math.floor(hash(k + "att") * 12), kaizens: years >= 1 ? Math.floor(hash(k + "kz") * 9) : 0, safetyDays: 30 + Math.floor(hash(k + "sd") * 400),

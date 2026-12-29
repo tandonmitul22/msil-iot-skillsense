@@ -327,3 +327,93 @@ def test_reads_a_sql_view(tmp_path: Path, db: Session, w: World, monkeypatch: py
         .where(Employee.emp_no == "EMP-7001")
     ).one()
     assert prof.mobile == "+91 90000"
+
+
+# ---------------------------------------------------------------- profile fields (wave 5b)
+PROFILE_HEADER = (
+    "plant_code,emp_no,name,dept_code,category_code,shift,joined_on,status,updated_at,"
+    "dob,gender,blood_group,mobile,emergency_contact,home_address,languages,designation,supervisor_name,"
+    "supervisor_emp_no,line,station_text,contract,skill_level_text,attendance_pct,kaizens,safety_days,education\n"
+)
+
+
+def test_csv_sync_fills_every_profile_field_and_blank_or_bad_is_null(
+    db: Session, w: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    edu = (
+        '"[{""level"": ""ITI"", ""subject"": ""Fitter"", ""place"": ""Govt ITI"", ""year"": 2021, ""score"": ""81%""}]"'
+    )
+    src = tmp_path / "hr.csv"
+    src.write_text(
+        PROFILE_HEADER
+        + f"{w.plant.code},EMP-7101,Full Person,AS3,FTE,A,2026-12-01,active,2026-12-02T10:00:00Z,"
+        + '1999-04-05,F,B+,+91 90000 00001,Father +91 80000,Rohtak,"Hindi, English",Operator,Suresh Pal,'
+        + f"EMP-7001,Line 1 Trim,24R hose fitment,Permanent,L2,92.5,3,140,{edu}\n"
+        + f"{w.plant.code},EMP-7102,Blank Person,AS3,FTE,B,2026-12-01,active,2026-12-02T10:00:00Z,"
+        + "not-a-date,X,,,,,,,,,,,,,abc,many,,\n",
+        encoding="utf-8",
+    )
+    _use(
+        monkeypatch,
+        SKILLSENSE_ENVIRONMENT="dev",
+        SKILLSENSE_HR_SOURCE="csv",
+        SKILLSENSE_HR_SAMPLE_PATH=str(src),
+        SKILLSENSE_HR_SHOP_MAP=SHOP_MAP_ENV,
+    )
+    run = _run(db, w.plant, "full")
+    assert run.summary == "2 new, 0 updated, 0 left, 0 skipped, 0 not mapped", run.summary
+    full = db.scalars(
+        select(EmployeeProfile).where(EmployeeProfile.employee_id == _emp(db, w.plant.id, "EMP-7101").id)
+    ).one()
+    assert (full.dob, full.gender, full.blood_group, full.mobile) == (
+        date(1999, 4, 5),
+        "Female",
+        "B+",
+        "+91 90000 00001",
+    )
+    assert (full.emergency_contact, full.home_address, full.languages) == (
+        "Father +91 80000",
+        "Rohtak",
+        ["Hindi", "English"],
+    )
+    assert (full.designation, full.supervisor_name, full.supervisor_emp_no) == ("Operator", "Suresh Pal", "EMP-7001")
+    assert (full.line, full.station_text, full.contract, full.skill_level_text) == (
+        "Line 1 Trim",
+        "24R hose fitment",
+        "Permanent",
+        "L2",
+    )
+    assert (float(full.attendance_pct or 0), full.kaizens, full.safety_days) == (92.5, 3, 140)
+    assert full.education == [{"level": "ITI", "subject": "Fitter", "place": "Govt ITI", "year": 2021, "score": "81%"}]
+    blank = db.scalars(
+        select(EmployeeProfile).where(EmployeeProfile.employee_id == _emp(db, w.plant.id, "EMP-7102").id)
+    ).one()
+    assert all(getattr(blank, f) is None for f in hr_sync.PROFILE_FIELDS), {
+        f: getattr(blank, f) for f in hr_sync.PROFILE_FIELDS
+    }
+    assert _run(db, w.plant, "full").summary == "0 new, 0 updated, 0 left, 0 skipped, 0 not mapped"  # idempotent
+
+
+def test_delta_sync_updates_profile_fields_and_the_column_map_renames_them(
+    db: Session, w: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = tmp_path / "hr.csv"
+    head = "plant_code,emp_no,name,dept_code,category_code,shift,joined_on,status,updated_at,DOB,DESIG,SUP_NO\n"
+    row = f"{w.plant.code},EMP-7201,Map Person,AS3,FTE,A,2026-12-01,active,"
+    src.write_text(head + row + "2026-12-02T10:00:00Z,2000-01-02,Operator,EMP-7001\n", encoding="utf-8")
+    cmap = json.dumps({"dob": "DOB", "designation": "DESIG", "supervisor_emp_no": "SUP_NO"})
+    _use(
+        monkeypatch,
+        SKILLSENSE_ENVIRONMENT="dev",
+        SKILLSENSE_HR_SOURCE="csv",
+        SKILLSENSE_HR_SAMPLE_PATH=str(src),
+        SKILLSENSE_HR_SHOP_MAP=SHOP_MAP_ENV,
+        SKILLSENSE_HR_COLUMN_MAP=cmap,
+    )
+    assert _run(db, w.plant, "full").summary.startswith("1 new")
+    src.write_text(head + row + "2026-12-03T10:00:00Z,2000-01-02,Team leader,\n", encoding="utf-8")
+    assert _run(db, w.plant, "delta").summary == "0 new, 1 updated, 0 left, 0 skipped, 0 not mapped"
+    p = db.scalars(
+        select(EmployeeProfile).where(EmployeeProfile.employee_id == _emp(db, w.plant.id, "EMP-7201").id)
+    ).one()
+    assert (p.dob, p.designation, p.supervisor_emp_no) == (date(2000, 1, 2), "Team leader", None)
