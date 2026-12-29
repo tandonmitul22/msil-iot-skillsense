@@ -21,7 +21,11 @@ ENV CI=true
 COPY frontend/package.json frontend/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY frontend/ ./
-RUN npm run build
+# The image is the real app: api mode (sign in, data from the backend). Local mode (the in-browser prototype data)
+# is for dev and the e2e store specs only; never ship it. Vite reads VITE_* from the environment over .env files.
+ARG VITE_DATA_MODE=api
+RUN test "$VITE_DATA_MODE" = "api" || echo "warning: building a non-api frontend image" >&2
+RUN VITE_DATA_MODE="$VITE_DATA_MODE" npm run build
 
 # ---- runtime stage -----------------------------------------------------------------------
 # nginx-unprivileged runs as uid 101 and listens on 8080; it writes only to /tmp.

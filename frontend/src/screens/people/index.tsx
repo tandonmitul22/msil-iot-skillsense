@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Check, ChevronDown, ChevronRight, CircleSlash, Database, FileUp, Plus, RefreshCw, Search, Trash2, Undo2, Users } from "lucide-react";
 import { Page } from "@/app/Page";
+import { isApi } from "@/api/mode";
 import { cn } from "@/lib/cn";
 import { Link } from "@/lib/router";
 import { fmtAgo, plural } from "@/lib/util";
@@ -201,7 +202,7 @@ export function ImportDialog({ onClose, shopId }: { onClose: () => void; shopId:
             <FileUp className="size-6 text-fg-3" /><span>Drop a .csv or .xlsx here, or click to choose</span>
             <input type="file" accept=".csv,.xlsx" className="hidden" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
           </label>
-          <Button variant="ghost" className="w-fit" onClick={() => { setFile("sample.csv"); setFailed(parse(sample)); }}>Try with sample data</Button>
+          {!isApi() && <Button variant="ghost" className="w-fit" onClick={() => { setFile("sample.csv"); setFailed(parse(sample)); }}>Try with sample data</Button>}
         </div>
       ) : (
         <>

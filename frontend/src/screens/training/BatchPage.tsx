@@ -1,6 +1,7 @@
 import { Fragment, useState } from "react";
 import { ArrowRight, CalendarRange, Check, ChevronLeft, ChevronRight, CircleCheck, CircleDashed, ClipboardList, Clock, Download, KeyRound, Lock, Monitor, Pencil, Plus, Presentation, Printer, QrCode, RotateCcw, Search, Send, Sparkles, Trash2, TriangleAlert, Undo2, UserCheck, Users, UserX } from "lucide-react";
 import { Page } from "@/app/Page";
+import { isApi } from "@/api/mode";
 import { cn } from "@/lib/cn";
 import { navigate } from "@/lib/router";
 import { downloadCsv } from "@/lib/sheets";
@@ -331,7 +332,7 @@ function TestTab({ b, t, trainees, onDesk, onPlan, onClosed }: { b: Batch; t: Tr
         {b.limit && <p className="t-meta">Time limit: {b.limit.min} minutes each{b.share === "desk" ? ", counted from the first question" : ""}.</p>}
         <Button variant="primary" onClick={() => navigate(`/training/monitor/batch/${encodeURIComponent(b.id)}`)}><Monitor /> Open test monitor</Button>
         <Button variant="secondary" onClick={onDesk}><Monitor /> Take it on this desktop</Button>
-        <Button variant="ai" onClick={() => E.simulateAll(b.id)}><Sparkles /> Simulate answers (prototype)</Button>
+        {!isApi() && <Button variant="ai" onClick={() => E.simulateAll(b.id)}><Sparkles /> Simulate answers (prototype)</Button>}
       </Panel>
       <Panel tone="lane-c" title={`${f.submitted} of ${trainees.length} submitted`} aside={<Button variant="primary" onClick={close}><Check /> {b.status === "Pre-test open" ? "Close pre-test" : "Close test"}</Button>}>
         <ul className="grid grid-cols-2 gap-1.5">

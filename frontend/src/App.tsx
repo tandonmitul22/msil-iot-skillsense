@@ -13,6 +13,7 @@ import PathwaysScreen from "@/screens/pathways";
 // Loaded when first opened: Workflows carries the flow-chart library, Papers the question editor.
 const PapersScreen = lazy(() => import("@/screens/papers"));
 const WorkflowsScreen = lazy(() => import("@/screens/workflows"));
+const AdminApp = lazy(() => import("@/screens/admin"));
 import NotificationsScreen from "@/screens/approvals";
 import MastersScreen from "@/screens/masters";
 import TrainingScreen from "@/screens/training";
@@ -79,6 +80,12 @@ function Screen({ seg }: { seg: string[] }) {
 export default function App() {
   useApplyScale(true);
   const seg = useSegments();
+  // Developer admin page (api mode): its own sign-in, not linked from the app.
+  if (isApi() && seg[0] === "admin") return <div id="app-root" data-theme="skillsense" className="contents"><Suspense fallback={<PageSkeleton kind="list" />}><AdminApp /></Suspense></div>;
+  return <StaffApp seg={seg} />;
+}
+
+function StaffApp({ seg }: { seg: string[] }) {
   const auth = useAuth((s) => s.status);
   // api mode: renew the session from the stored refresh token, then load every list once signed in.
   useEffect(() => { void resumeSession(); }, []);

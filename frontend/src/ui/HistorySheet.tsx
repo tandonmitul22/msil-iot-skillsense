@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDownUp, CircleCheck, History, RotateCcw, Wrench, X } from "lucide-react";
+import { isApi } from "@/api/mode";
 import { cn } from "@/lib/cn";
 import { fmtDate, fmtStamp } from "@/lib/util";
 import type { DiffRow } from "@/store/approvals";
@@ -72,7 +73,7 @@ export function HistorySheet<T>({ open, onClose, title, doc, diff, onRestore, de
                     </div>
                   )}
                 </>
-              ) : <p className="text-fg-3">Details of this version were not kept in the prototype seed data.</p>}
+              ) : <p className="text-fg-3">{isApi() ? "Details of this version were not kept." : "Details of this version were not kept in the prototype seed data."}</p>}
             </div>
           </div>
         )}

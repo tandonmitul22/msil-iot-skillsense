@@ -4,6 +4,7 @@ import { checkBatchDeadlines, type GateGroup } from "@/store/evaluation";
 import { useGates } from "@/store/gates";
 import { usePathways } from "@/store/pathways";
 import { Page } from "@/app/Page";
+import { isApi } from "@/api/mode";
 import { GROUP_TITLE, inboxPath, KIND_ICON, readNotice, useInbox, type InboxGroup, type InboxItem } from "@/app/inbox";
 import { personById, PEOPLE, shopById } from "@/data/org";
 import { cn } from "@/lib/cn";
@@ -185,7 +186,7 @@ function Detail({ r }: { r: Request }) {
             <div className="flex flex-wrap items-center gap-3">
               <UserRound className="size-5 text-fg-3" />
               <span className="flex-1 text-fg-2">Waiting for <b className="text-fg">{who?.name ?? roleName(cs?.roleId)}</b> ({cs?.action.toLowerCase()} · {roleName(cs?.roleId)})</span>
-              {who && who.id !== me.id && <Button size="sm" variant="soft" onClick={() => { useSession.getState().setPerson(who.id); toast(`Prototype: signed in as ${who.name}`, { tone: "info" }); }}>Switch to {who.name.split(" ")[0]}</Button>}
+              {!isApi() && who && who.id !== me.id && <Button size="sm" variant="soft" onClick={() => { useSession.getState().setPerson(who.id); toast(`Prototype: signed in as ${who.name}`, { tone: "info" }); }}>Switch to {who.name.split(" ")[0]}</Button>}
               {r.submittedBy === me.id && <Button size="sm" variant="ghost" onClick={() => A.withdraw(r.id)}><X /> Withdraw</Button>}
             </div>
           )}
