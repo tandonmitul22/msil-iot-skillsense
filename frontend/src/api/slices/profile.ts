@@ -4,7 +4,7 @@
 
 import { plantId } from "../auth";
 import * as api from "../endpoints";
-import { realId } from "../idmap";
+import { apiId } from "../idmap";
 import { sendWrite } from "../remote";
 
 export const remotePhotos = {
@@ -12,7 +12,7 @@ export const remotePhotos = {
   set(id: string, url: string): void {
     sendWrite("Uploading the photo", async () => {
       const file = await (await fetch(url)).blob();
-      await api.setEmployeePhoto(plantId(), realId(id), { file });
+      await api.setEmployeePhoto(plantId(), apiId("person", id), { file });
     });
   },
 };

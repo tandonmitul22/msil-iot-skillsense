@@ -9,7 +9,6 @@ import { SCALE_CHOICES, useScale, type ScalePref } from "@/lib/scale";
 import { runRefreshers } from "@/store/refreshers";
 import { useSession, useMe, useMyShops, useShop, toast } from "@/store/core";
 import { signOut } from "@/api/auth";
-import { isApi } from "@/api/mode";
 import { useMyPaperRows } from "@/store/papers";
 import { useTrainingSummary } from "@/store/trainings";
 import { Avatar, Kbd, Select } from "@/ui";
@@ -192,10 +191,10 @@ export function Shell({ children }: { children: ReactNode }) {
           </button>
           {/* The AI on/off switch moved to the test menu (bottom corner, temporary). */}
           <Notifications />
-          <Menu align="end" width={330} header={<><DisplaySize />{!isApi() && <div className="px-2.5 pt-1 pb-1.5 text-[0.875em] font-bold text-fg-3">Switch user (prototype)</div>}</>}
-            items={isApi() ? [{ label: "Sign out", icon: <LogOut />, onSelect: () => void signOut() }] : PEOPLE.map((p) => ({ label: <span className="flex flex-col leading-tight"><span className="font-bold">{p.name}</span><span className="text-[0.8em] text-fg-3">{p.title}</span></span>, icon: <Avatar name={p.name} />, hint: p.id === me.id ? <Check className="size-4 text-primary-text" /> : undefined, onSelect: () => { setPerson(p.id); toast(`Signed in as ${p.name} · ${p.title}`, { tone: "info" }); } }))}
+          <Menu align="end" width={330} header={<><DisplaySize />{__LOCAL_DATA__ && <div className="px-2.5 pt-1 pb-1.5 text-[0.875em] font-bold text-fg-3">Switch user (prototype)</div>}</>}
+            items={!__LOCAL_DATA__ ? [{ label: "Sign out", icon: <LogOut />, onSelect: () => void signOut() }] : PEOPLE.map((p) => ({ label: <span className="flex flex-col leading-tight"><span className="font-bold">{p.name}</span><span className="text-[0.8em] text-fg-3">{p.title}</span></span>, icon: <Avatar name={p.name} />, hint: p.id === me.id ? <Check className="size-4 text-primary-text" /> : undefined, onSelect: () => { setPerson(p.id); toast(`Signed in as ${p.name} · ${p.title}`, { tone: "info" }); } }))}
             trigger={({ toggle }) => (
-              <button type="button" onClick={toggle} className="flex items-center gap-2 rounded-full py-1 pr-3 pl-1 hover:bg-white/60" title={isApi() ? "Your account" : "Switch user (prototype)"}>
+              <button type="button" onClick={toggle} className="flex items-center gap-2 rounded-full py-1 pr-3 pl-1 hover:bg-white/60" title={!__LOCAL_DATA__ ? "Your account" : "Switch user (prototype)"}>
                 <Avatar name={me.name} className="size-9 text-[12px]" />
                 <span className="leading-tight"><span className="block text-[0.875em] font-bold">{me.name}</span><span className="block text-[max(12px,0.78em)] text-fg-3">{me.title}</span></span>
               </button>
@@ -207,7 +206,7 @@ export function Shell({ children }: { children: ReactNode }) {
       {asking && <StartChoice onPick={(m) => { remember(m); setAsking(false); if (m !== mode) navigate(m === "setup" ? (HOME_ON ? "/" : "/trainings") : "/training"); }} />}
       <CommandPalette open={palette} onClose={() => setPalette(false)} />
       {/* The test menu drives the in-browser data only (time travel, approve all): not against a server. */}
-      {TEST_MENU && !isApi() && <TestMenu />}
+      {TEST_MENU && __LOCAL_DATA__ && <TestMenu />}
     </div>
   );
 }

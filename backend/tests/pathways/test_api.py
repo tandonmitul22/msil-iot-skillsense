@@ -229,3 +229,32 @@ def test_stage_editor_fields_round_trip_w28(api: Api) -> None:
     assert api.post(f"/pathways/{p['id']}/submissions", json={}).json()["status"] == "done"
     live = api.get(f"/pathways/{p['id']}").json()["live"]["journey"]["stages"][0]
     assert {k: live[k] for k in stage} == stage
+
+
+def test_non_uuid_workflow_id_reads_as_a_clear_message_w5(api: Api) -> None:
+    """Wave 5: a browser-made id ("w-results") gets a readable 422, not pydantic's UUID text."""
+    body = pathway_body(api, [])
+    body["content"]["journey"]["results_workflow_id"] = "w-results"
+    r = api.as_("anil").post("/pathways", json=body)
+    assert r.status_code == 422, r.text
+    p = r.json()
+    assert p["detail"] == "Unknown record"
+    assert p["errors"][0]["message"].startswith("The workflow 'w-results' is not a record on the server.")
+    assert "valid UUID" not in r.text
+
+
+def test_missing_workflow_and_trigger_are_refused_with_what_to_do_w5(api: Api) -> None:
+    body = pathway_body(api, [])
+    body["content"]["journey"]["results_workflow_id"] = "00000000-0000-4000-8000-000000000001"
+    r = api.as_("anil").post("/pathways", json=body)
+    assert r.status_code == 422 and "workflow that does not exist" in r.json()["detail"], r.text
+    body = pathway_body(api, [])
+    body["content"]["journey"]["start_trigger"] = "nope"
+    r = api.as_("anil").post("/pathways", json=body)
+    assert r.status_code == 422 and "Masters > Trigger events" in r.json()["detail"], r.text
+
+
+def test_non_uuid_path_id_names_the_record_w5(api: Api) -> None:
+    r = api.as_("anil").get("/pathways/SHOP:AS-001")
+    assert r.status_code == 422, r.text
+    assert r.json()["errors"][0]["message"].startswith("The pathway 'SHOP:AS-001' is not a record on the server.")

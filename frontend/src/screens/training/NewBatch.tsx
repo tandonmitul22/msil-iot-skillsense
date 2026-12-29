@@ -68,7 +68,7 @@ export default function NewBatch() {
   const chosen = pool.filter((x) => !off.includes(x.e.id)).map((x) => x.e.id);
   const [date, setDate] = useState(refresher ? (refresher.due < today() ? today() : refresher.due) : today());
   const [shift, setShift] = useState("A");
-  const [venue, setVenue] = useState("Training room 2");
+  const [venue, setVenue] = useState(__LOCAL_DATA__ ? "Training room 2" : "");
   const [name, setName] = useState("");
   const kind = refresher ? "refresher" : "new";
   // The trainer plans the batch (24 Dec): how many days (at least the training's minimum), which sub-topic on which

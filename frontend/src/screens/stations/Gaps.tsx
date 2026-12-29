@@ -6,7 +6,7 @@ import { toast } from "@/store/core";
 import type { Group } from "@/store/stationData";
 import { gapsOf, nameOf, propose, seatLabel, seatRows, startOjt, useCtx, type Gap } from "@/store/stations";
 import { AutoAllocate } from "./AutoAllocate";
-import { MARU_LINK } from "./bits";
+import { maruLink } from "./bits";
 
 /** Step 3: only the seats that need something, one card each with one next step. "Fill seats for me" is the one auto button. */
 export function Gaps({ group, can }: { group: Group; can: boolean }) {
@@ -19,13 +19,13 @@ export function Gaps({ group, can }: { group: Group; can: boolean }) {
   /** The next step for one gap. */
   const step = (g: Gap) => {
     if (g.step === "none") return null;
-    if (g.step === "maru") return <Button size="sm" onClick={() => navigate(MARU_LINK)}>Take the basic test</Button>;
+    if (g.step === "maru") return <Button size="sm" onClick={() => navigate(maruLink())}>Take the basic test</Button>;
     if (g.step === "ojt") return <Button size="sm" disabled={!can || !g.seat.empId} onClick={() => ojt(g.seat.id, g.seat.empId!)}>Start training</Button>;
     // An open seat: someone is ready (put them), or the best person needs training / the basic test.
     if (plan.fills.some((f) => f.seat.id === g.seat.id)) return <Button size="sm" onClick={() => navigate(`/stations/allocate?seat=${encodeURIComponent(g.seat.id)}`)}>Pick a person</Button>;
     const left = plan.left.find((l) => l.seat.id === g.seat.id);
     if (left?.step === "ojt" && left.empId) return <Button size="sm" disabled={!can} onClick={() => ojt(g.seat.id, left.empId!, left.code)}>Train {nameOf(left.empId)}</Button>;
-    return <Button size="sm" onClick={() => navigate(MARU_LINK)}>Take the basic test</Button>;
+    return <Button size="sm" onClick={() => navigate(maruLink())}>Take the basic test</Button>;
   };
   if (!rows.length) return <EmptyState title="No seats loaded" />;
   const bad = rows.filter((r) => gaps.some((g) => g.seat.id === r.seat.id));

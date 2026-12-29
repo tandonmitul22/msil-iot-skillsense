@@ -5,7 +5,7 @@ import { navigate, useQuery } from "@/lib/router";
 import { toast } from "@/store/core";
 import type { Group } from "@/store/stationData";
 import { SENIOR_LABEL, l4Of, nameOf, rankFor, seatLabel, startOjt, traineeOf, useCtx, useStations } from "@/store/stations";
-import { MARU_LINK, VerdictBadge, who } from "./bits";
+import { maruLink, VerdictBadge, who } from "./bits";
 
 /** Step 2: pick a seat on the left, then everyone ranked for it on the right. Shows the L4 people and the trainee of the station. */
 export function Allocate({ group, can }: { group: Group; can: boolean }) {
@@ -55,7 +55,7 @@ export function Allocate({ group, can }: { group: Group; can: boolean }) {
                   : v.kind === "ok" ? <Button size="sm" variant="primary" disabled={!can} onClick={() => { useStations.getState().allocate(seat.id, e.id); toast(`${e.name} is on ${seatLabel(seat)}`); }}>Put here</Button>
                   : v.kind === "ojt" ? <Button size="sm" disabled={!can} onClick={() => ojt(e.id, v.missing[0])}>Train at {seat.kind === "station" ? seat.code : v.missing[0]}</Button>
                   : v.kind === "nomentor" ? <span className="t-meta max-w-48 text-right">{v.reason}</span>
-                  : <Button size="sm" onClick={() => navigate(MARU_LINK)}>Take the basic test</Button>}
+                  : <Button size="sm" onClick={() => navigate(maruLink())}>Take the basic test</Button>}
               </div>
             );
           })}

@@ -201,9 +201,12 @@ export const remotePathways = {
     });
   },
   rekey(key: string, newKey: string, scope: Scope): void {
-    const uuid = pathwayUuid(key);
-    pathwayKeys.set(newKey, uuid);
-    sendWrite("Changing the pathway scope", () => api.rekeyPathway(plantId(), uuid, { scope: scopeBody(scope) }, { ifMatch: ifMatch(`/plants/${plantId()}/pathways/${uuid}`) }), { ...reload, onDone: keep });
+    // The new key names the same pathway; set it once the old key's uuid is known (the create may still be in flight).
+    sendWrite("Changing the pathway scope", () => {
+      const uuid = pathwayUuid(key);
+      pathwayKeys.set(newKey, uuid);
+      return api.rekeyPathway(plantId(), uuid, { scope: scopeBody(scope) }, { ifMatch: ifMatch(`/plants/${plantId()}/pathways/${uuid}`) });
+    }, { ...reload, onDone: keep });
   },
   discard(key: string): void {
     sendWrite("Discarding the draft", () => api.discardPathwayDraft(plantId(), pathwayUuid(key), { ifMatch: ifMatch(path(key)) }), { ...reload, reloadOnDone: true });

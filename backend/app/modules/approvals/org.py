@@ -165,7 +165,7 @@ def require_role_ids(session: Session, plant_id: uuid.UUID, codes: Iterable[str]
     if missing:
         from app.modules.approvals.shared import invalid
 
-        raise invalid(f"unknown role code(s): {', '.join(missing)}")
+        raise invalid(f"Unknown role code(s): {', '.join(missing)}. Add the role in Masters > Roles first.")
     return found
 
 

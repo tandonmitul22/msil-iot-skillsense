@@ -300,7 +300,7 @@ def _check_refs(session: Session, plant_id: uuid.UUID, content: Mapping[str, Any
     found = common.role_ids(session, plant_id, codes)
     missing = sorted(set(codes) - set(found))
     if missing:
-        raise common.invalid(f"unknown role: {', '.join(missing)}")
+        raise common.invalid(f"Unknown role: {', '.join(missing)}. Add the role in Masters > Roles first.")
     cats = [uuid.UUID(str(c)) for c in content.get("category_ids", [])]
     if cats:
         stmt = text("SELECT id FROM category WHERE plant_id = :p AND id IN :i AND deleted_at IS NULL").bindparams(
@@ -308,7 +308,7 @@ def _check_refs(session: Session, plant_id: uuid.UUID, content: Mapping[str, Any
         )
         have = {r.id for r in session.execute(stmt, {"p": plant_id, "i": cats})}
         if set(cats) - have:
-            raise common.invalid("unknown category")
+            raise common.invalid("An employee category of the assessment does not exist. Pick the categories again.")
 
 
 def write_version(

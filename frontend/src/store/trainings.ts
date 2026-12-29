@@ -224,7 +224,9 @@ export const repeatLabel = (r: Pick<Rules, "freq" | "count">) => (r.freq === "On
 export const methodLabel = (r: Pick<Rules, "method" | "api">) => (r.method === "API" ? `API · ${r.api.system}` : EVAL_METHODS.find((m) => m.value === r.method)!.label);
 /** The training's slides (PPT). Each upload is a new slide version; older ones are kept to view or bring back.
     A new slide version is part of the training's draft, so it goes live with the training's next approval. */
-export type MaterialVersion = { v: number; file: string; slides: Slide[]; at: string; by: string; note?: string };
+/** `url`: the server's copy of the file (api build; it has no slide pictures, the viewer shows the file itself).
+    `blob`: a file picked before the training exists on the server; it is uploaded right after the create. */
+export type MaterialVersion = { v: number; file: string; slides: Slide[]; at: string; by: string; note?: string; url?: string; blob?: File };
 export type Material = MaterialVersion & { older: MaterialVersion[] };
 
 export type Training = {
@@ -323,7 +325,8 @@ const enterprise = (s: string): Training[] => [
 const ojt = (s: string, code: string, stations: string[], reward = "l3"): Training =>
   makeTraining(s, code, "On-the-Job Training", "station", "On the floor", 24, [["Line walk with trainer", SO], ["Station work under supervision", P], ["Independent station operation", P]], { stations, paperType: "ojt", evaluatorRole: s === "PA-AS1" ? "lic" : "sup", approverRoles: s === "PA-AS1" ? ["lic", "mgr"] : ["sic", "mgr"], rules: { criterion: S(80), rewardIds: [reward], expiry: { n: 12, unit: "months" }, retrigger: { newStation: true, lineChange: false, returnAfter: true, awayDays: 30 }, refresher: yearly } });
 
-const SEED: Training[] = [
+// Demo trainings: local mode only (the api build drops them; trainings come from the server).
+const SEED: Training[] = !__LOCAL_DATA__ ? [] : [
   ...enterprise("PA-AS1"),
   makeTraining("PA-AS1", "TR-014", "Safety Orientation", "common", "Classroom", 2, [["PPE usage", S(80)], ["Fire safety & extinguishers", S(80)], ["Emergency exits & assembly points", S(70)]], { rules: { criterion: S(80), refresher: yearly } }),
   makeTraining("PA-AS1", "TR-022", "Classroom Training", "common", "Classroom", 4, [["Torquing", S(80)], ["Clamping", S(80)], ["Safety for torquing", S(90)], ["Maru A checks", SO]], { rules: { criterion: S(80), testPlan: "prepost", refresher: yearly, refresherPaper: true } }),
@@ -371,7 +374,7 @@ const withPpt: Record<string, [string, number, string]> = {
   "PA-AS1:ENT-01": ["Basic_Safety_Corporate.pptx", 24 * 90, "Corporate L&D"],
   "PA-AS2:TR-022": ["Classroom_Training_AS2.pptx", 24 * 20, "Sanjay Kumar"],
 };
-SEED.forEach((t) => {
+if (__LOCAL_DATA__) SEED.forEach((t) => {
   const m = withPpt[t.id];
   if (!m) return;
   const slides = makeSlides(t);
@@ -393,14 +396,14 @@ export const refresherDraft = (m: Training): Training => {
 };
 // Demo: every Assembly Shop 1 training with a refresher already has its refresher training (so the refresher
 // workflow only sends batch notices when the app opens).
-["PA-AS1:ENT-01", "PA-AS1:ENT-02", "PA-AS1:TR-014", "PA-AS1:TR-022"].forEach((id) => { const m = SEED.find((t) => t.id === id); if (m) SEED.push(refresherDraft(m)); });
+if (__LOCAL_DATA__) ["PA-AS1:ENT-01", "PA-AS1:ENT-02", "PA-AS1:TR-014", "PA-AS1:TR-022"].forEach((id) => { const m = SEED.find((t) => t.id === id); if (m) SEED.push(refresherDraft(m)); });
 
 /** Earlier seeded version: lower pass mark, one sub-topic fewer. */
 const older = (t: Training, step: number): Training => ({ ...t, rules: { ...t.rules, criterion: { ...t.rules.criterion, score: Math.max(50, t.rules.criterion.score - 10) } }, subtopics: step > 1 ? t.subtopics.slice(0, -1) : t.subtopics });
 export type LogEntry = { at: string; by: string; action: string; note?: string };
 const docs: Record<string, Versioned<Training>> = {};
 const logs: Record<string, LogEntry[]> = {};
-SEED.forEach((t) => {
+if (__LOCAL_DATA__) SEED.forEach((t) => {
   const versions = t.source === "Enterprise" ? 2 : t.code === "TR-022" ? 3 : 1;
   const by = t.source === "Enterprise" ? "Corporate L&D" : t.id.startsWith("PA-AS2") ? "Sanjay Kumar" : t.id.startsWith("PB") ? "Kavita Rao" : t.id.startsWith("PC") ? "S. Patel" : "R. Sharma";
   const notes = ["Pass marks updated after audit", "Sub-topics revised", "First release"].slice(3 - versions);
@@ -411,7 +414,7 @@ SEED.forEach((t) => {
 
 /* ---------- Standard catalogue (v4) ---------- */
 export type StandardEntry = { code: string; name: string; format: Format; hours: number; subtopics: string[] };
-export const STANDARD: StandardEntry[] = [
+export const STANDARD: StandardEntry[] = !__LOCAL_DATA__ ? [] : [
   { code: "TR-058", name: "Emergency Response Drill", format: "Drill", hours: 1, subtopics: ["Alarm types", "Evacuation route"] },
   { code: "TR-063", name: "5S Workplace Basics", format: "Classroom", hours: 1.5, subtopics: ["Sort & set in order", "Shine & standardise", "Sustain audits"] },
   { code: "TR-071", name: "Forklift Operation", format: "Practical", hours: 3, subtopics: ["Pre-use inspection", "Load handling", "Safe parking"] },
@@ -482,7 +485,8 @@ export const libraryChecks = (shop: Shop, all: Record<string, Versioned<Training
   list.forEach((t) => keys.set(nameKey(t.name), (keys.get(nameKey(t.name)) ?? 0) + 1));
   return [
     { id: "coverage", label: "Coverage", issues: [
-      ...["ENT-01", "ENT-02", "ENT-03"].filter((c) => !list.some((t) => t.code === c)).map((c) => `Enterprise training ${c} is missing`),
+      // The prototype's enterprise codes; the api build has no list of required enterprise trainings yet.
+      ...(__LOCAL_DATA__ ? ["ENT-01", "ENT-02", "ENT-03"] : []).filter((c) => !list.some((t) => t.code === c)).map((c) => `Enterprise training ${c} is missing`),
     ] },
     { id: "names", label: "Common names", issues: [
       ...[...keys.entries()].filter(([, n]) => n > 1).map(([k]) => `"${list.find((t) => nameKey(t.name) === k)?.name}" is in the shop twice`),
@@ -560,7 +564,7 @@ const addLog = (logs: Record<string, LogEntry[]>, id: string, action: string, no
 
 // Demo: live trainings already have a result workflow; new (Add) drafts and a few others still need one.
 const NO_FLOW_YET = ["AS1-11", "TR-071"];
-Object.values(docs).forEach((d) => {
+if (__LOCAL_DATA__) Object.values(docs).forEach((d) => {
   const set1 = (t: Training | null) => (t && !t.locked && !NO_FLOW_YET.includes(t.code) ? { ...t, flow: flowOf(t) } : t);
   if (d.live) { d.live = set1(d.live); if (d.draft) d.draft = set1(d.draft); }
 });
@@ -677,6 +681,7 @@ const seedChange = (id: string, fn: (t: Training) => Training, by: string, byNam
   docs[id] = opts.sentBack ? { ...d, draft, sentBack: { by: "Sanjay Kumar", at: hoursAgo(5), note: opts.sentBack } } : { ...d, draft, requestId: rid };
   logs[id] = [...(opts.sentBack ? [{ at: hoursAgo(5), by: "Sanjay Kumar", action: "Returned", note: opts.sentBack }] : []), { at: hoursAgo(opts.hoursAgo), by: byName, action: `${kind} requested`, note: reason }, ...(logs[id] ?? [])];
 };
+if (__LOCAL_DATA__) {
 seedChange("PA-AS1:TR-014", (t) => ({ ...t, rules: { ...t.rules, criterion: S(85) } }), "anil", "Anil Kumar", "Pass mark raised to 85% after the March safety audit.", { hoursAgo: 3 });
 seedChange("PA-AS1:TR-063", (t) => ({ ...t, subtopics: [...t.subtopics, { id: uid("sub"), title: "Red tag area", criterion: S(90) }] }), "anil", "Anil Kumar", "Red tag area added; audits found it is not understood.", { hoursAgo: 28, sentBack: "Keep the new sub-topic at 70%, 90% is too strict for new joiners." });
 seedChange("PA-AS1:AS1-21", (t) => ({ ...t, closed: true }), "anil", "Anil Kumar", "Covered by Torque Tool Handling and the OJT now.", { hoursAgo: 20 });
@@ -685,6 +690,7 @@ const ttId = "PA-AS1:AS1-22";
 const tt = makeTraining("PA-AS1", "AS1-22", "Torque Tool Handling", "additional", "Practical", 2, [["DC tool operation", P], ["Click wrench usage", P], ["Torque audit recording", S(90)]], { source: "Similar shop", sourceDetail: "Plant A · Assembly Shop 2" });
 docs[ttId] = { ...newDoc<Training>(null), draft: tt };
 logs[ttId] = [{ at: hoursAgo(1), by: "Anil Kumar", action: "Add started", note: "Copied from Plant A · Assembly Shop 2" }];
+}
 
 /* ---------- Suggestions: similar shops + WIS engine (v4) ---------- */
 export type Suggestion = Training & { sugId: string; reason: string };

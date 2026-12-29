@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, CircleCheck, LogOut, Timer, ThumbsDown, ThumbsUp } from "lucide-react";
-import { isApi } from "@/api/mode";
 import { cn } from "@/lib/cn";
 import { fmtClock, secondsLeft } from "@/lib/util";
 import { batchPaper, openSections, testLabel, testsOf, useEvaluation, type Answer, type Attempt, type Batch } from "@/store/evaluation";
@@ -74,7 +73,7 @@ export function DeskRunnerView({ r }: { r: DeskRunner }) {
               <Button type="submit" variant="primary" size="lg" disabled={!id.trim()}>Next <ArrowRight /></Button>
             </form>
             {id.trim() && !trainees.some((x) => x.empId.toLowerCase() === id.trim().toLowerCase()) && <p className="text-bad">This ID is not in the list. Ask the trainer.</p>}
-            {!isApi() && (
+            {__LOCAL_DATA__ && (
               <div className="flex flex-col gap-1.5">
                 <span className="t-label">Or tap your name (prototype)</span>
                 <div className="flex flex-wrap gap-2">{left.map((p) => <Button key={p.id} onClick={() => pick(p)}>{p.name}</Button>)}</div>

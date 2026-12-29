@@ -147,6 +147,31 @@ def _field(loc: Sequence[Any]) -> str:
     return ".".join(parts) or "body"
 
 
+_UUID_ERRORS = frozenset({"uuid_parsing", "uuid_type", "uuid_version"})
+
+
+def _entity(loc: Sequence[Any]) -> str:
+    """Record name of an id field: `journey.results_workflow_id` -> workflow, `category_ids[2]` -> category."""
+    name = next((str(p) for p in reversed(loc) if not isinstance(p, int)), "")
+    for suffix in ("_ids", "_id"):
+        if name.endswith(suffix):
+            name = name[: -len(suffix)]
+            break
+    name = name.removeprefix("results_").removeprefix("batch_")
+    return name.replace("_", " ") or "record"
+
+
+def _message(e: Mapping[str, Any]) -> str:
+    """A person-readable line for one validation error. An id that is not a uuid names the record and what to do,
+    instead of pydantic's \"Input should be a valid UUID, invalid character ...\"."""
+    if e.get("type") in _UUID_ERRORS:
+        what = _entity(e.get("loc", ()))
+        got = e.get("input")
+        shown = f" '{str(got)[:60]}'" if got not in (None, "") else ""
+        return f"The {what}{shown} is not a record on the server. Create the {what} first, or pick an existing one."
+    return str(e.get("msg", "invalid"))
+
+
 def install_error_handlers(app: FastAPI) -> None:
     """Register the problem+json handlers on `app`. Call once, before the app serves."""
 
@@ -165,8 +190,11 @@ def install_error_handlers(app: FastAPI) -> None:
     async def on_validation(request: Request, exc: Exception) -> JSONResponse:
         if not isinstance(exc, RequestValidationError):
             raise exc
-        errors = [{"field": _field(e.get("loc", ())), "message": str(e.get("msg", "invalid"))} for e in exc.errors()]
-        return problem_response(422, "validation-failed", "Request failed validation", request=request, errors=errors)
+        raw = list(exc.errors())
+        errors = [{"field": _field(e.get("loc", ())), "message": _message(e)} for e in raw]
+        unknown_id = any(e.get("type") in _UUID_ERRORS for e in raw)
+        detail = "Unknown record" if unknown_id else "Request failed validation"
+        return problem_response(422, "validation-failed", detail, request=request, errors=errors)
 
     async def on_unhandled(request: Request, exc: Exception) -> JSONResponse:
         trace_id = uuid.uuid4().hex

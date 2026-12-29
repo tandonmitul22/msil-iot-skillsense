@@ -3,14 +3,16 @@
    screen, so screens read them from useMasters (store/masters.ts); the arrays here are the seed. */
 
 export type Plant = { id: string; name: string; location: string };
-export const PLANTS: Plant[] = [
+/* Every list below is the prototype's demo data: local mode only. The api build folds `__LOCAL_DATA__` to false, so
+   it starts with empty lists (the org and masters slices fill them from the server) and ships no demo values. */
+export const PLANTS: Plant[] = !__LOCAL_DATA__ ? [] : [
   { id: "PA", name: "Plant A", location: "Manesar" },
   { id: "PB", name: "Plant B", location: "Gurgaon" },
   { id: "PC", name: "Plant C", location: "Kharkhoda" },
 ];
 
 export type Shop = { id: string; plantId: string; group: string; name: string; vertical: "Production" | "QA"; short: string };
-export const SHOPS: Shop[] = [
+export const SHOPS: Shop[] = !__LOCAL_DATA__ ? [] : [
   { id: "PA-AS1", plantId: "PA", group: "Assembly", name: "Assembly Shop 1", vertical: "Production", short: "A1" },
   { id: "PA-AS2", plantId: "PA", group: "Assembly", name: "Assembly Shop 2", vertical: "Production", short: "A2" },
   { id: "PA-WE1", plantId: "PA", group: "Weld", name: "Weld Shop 1", vertical: "Production", short: "W1" },
@@ -27,7 +29,7 @@ export const LOCATIONS = [...new Set(PLANTS.map((p) => p.location))];
 /* Roles are what a stage, a paper or an approval step is assigned to. People hold roles. */
 export type RoleScope = "Enterprise" | "Plant" | "Shop" | "External" | "Trainee";
 export type Role = { id: string; name: string; scope: RoleScope };
-export const ROLES: Role[] = [
+export const ROLES: Role[] = !__LOCAL_DATA__ ? [] : [
   { id: "central", name: "Central team", scope: "Enterprise" },
   { id: "pctl", name: "Plant control", scope: "Plant" },
   { id: "vic", name: "VI control", scope: "Plant" },
@@ -54,12 +56,13 @@ export const ROLES: Role[] = [
 export type Person = { id: string; name: string; title: string; roleIds: string[]; shopIds: string[] };
 const ALL = SHOPS.map((s) => s.id);
 import { AREA_ROWS, DEPLOYMENT_ROWS, INCHARGE_ROWS, SKILL_ROWS, SUPERVISOR_ROWS } from "./stationFiles";
-import { fourMStep, nameFor, parseFiles, type StationRow } from "@/store/stationData";
-export const STATION_FILES = parseFiles({ area: AREA_ROWS, deployment: DEPLOYMENT_ROWS, skill: SKILL_ROWS, supervisor: SUPERVISOR_ROWS, incharge: INCHARGE_ROWS });
+import { fourMStep, nameFor, parseFiles, type Parsed, type StationRow } from "@/store/stationData";
+const NO_FILES: Parsed = { stations: [], seats: [], skills: [], leads: [], roleLeads: [], offline: [], checks: [] };
+export const STATION_FILES: Parsed = !__LOCAL_DATA__ ? NO_FILES : parseFiles({ area: AREA_ROWS, deployment: DEPLOYMENT_ROWS, skill: SKILL_ROWS, supervisor: SUPERVISOR_ROWS, incharge: INCHARGE_ROWS });
 /* Line incharges from the role master: the default evaluator and approver of station OJT. The first one can sign in. */
-const LINE_INCHARGES: Person[] = [...new Map(STATION_FILES.roleLeads.filter((l) => l.role === "Line incharge").map((l) => [l.staffId, l])).values()]
+const LINE_INCHARGES: Person[] = !__LOCAL_DATA__ ? [] : [...new Map(STATION_FILES.roleLeads.filter((l) => l.role === "Line incharge").map((l) => [l.staffId, l])).values()]
   .map((l) => ({ id: `lic-${l.staffId}`, name: nameFor(l.staffId), title: `Line incharge, group ${l.group}`, roleIds: ["lic"], shopIds: ["PA-AS1"] }));
-export const PEOPLE: Person[] = [
+export const PEOPLE: Person[] = !__LOCAL_DATA__ ? [] : [
   { id: "anil", name: "Anil Kumar", title: "Shop admin · Supervisor", roleIds: ["sadmin", "sup"], shopIds: ["PA-AS1", "PA-AS2", "PA-WE1"] },
   { id: "ravi", name: "Ravi Singh", title: "Classroom trainer", roleIds: ["ct"], shopIds: ["PA-AS1", "PA-AS2"] },
   { id: "meena", name: "Meena Joshi", title: "Classroom coordinator", roleIds: ["cc"], shopIds: ["PA-AS1", "PA-AS2"] },
@@ -72,7 +75,7 @@ export const PEOPLE: Person[] = [
 ];
 /* Staff who hold roles but do not sign in to the prototype. Pathways resolve a training's
    evaluator and approver roles to these named people per shop (v4 "assignees"). */
-export const STAFF: Person[] = [
+export const STAFF: Person[] = !__LOCAL_DATA__ ? [] : [
   ...LINE_INCHARGES.slice(1),
   { id: "rakesh", name: "Rakesh Yadav", title: "Supervisor", roleIds: ["sup"], shopIds: ["PA-AS1"] },
   { id: "sunil", name: "Sunil Mehra", title: "Supervisor", roleIds: ["sup"], shopIds: ["PA-AS1", "PA-AS2"] },
@@ -137,7 +140,7 @@ const wisFor = (s: StationRow): [string, WisKind][] => {
   return [[`Check the parts and tools for: ${s.name}`, "quality"], [`${s.name}, in the standard sequence`, "normal"], ["Keep hands clear of moving parts and wear the PPE", "safety"], ...(four ? [[`4M check: ${four}`, "quality"] as [string, WisKind]] : []), ["Confirm quality and mark OK on the station check sheet", "quality"]];
 };
 const FILE_STATIONS: Station[] = STATION_FILES.stations.map((s, i) => ({ ...st(s.code, s.name, s.line, s.area, i === 0 ? 4 : 1, wisFor(s), "Assembly", i === 0 ? [2, 4] : undefined), maru: s.maru, fourM: s.fourM }));
-export const STATIONS: Station[] = [
+export const STATIONS: Station[] = !__LOCAL_DATA__ ? [] : [
   ...FILE_STATIONS,
   st("W-07", "Robot cell loading", "Line W1", "Underbody", 1, [["Confirm light curtain is active", "safety"], ["Load panels in sequence", "normal"], ["Check clamps closed before cycle start", "quality"]], "Weld"),
   st("W-09", "Manual spot weld", "Line W1", "Side body", 2, [["Wear welding gloves and face shield", "safety"], ["Dress electrode tips", "normal"], ["Do a chisel test every 50 parts", "quality"]], "Weld"),
@@ -145,7 +148,7 @@ export const STATIONS: Station[] = [
 
 /* Employee categories. Each shop has one pathway per category. */
 export type Category = { id: string; name: string; note: string; headcount: number; color: string };
-export const CATEGORIES: Category[] = [
+export const CATEGORIES: Category[] = !__LOCAL_DATA__ ? [] : [
   { id: "FTE", name: "FTE", note: "Full-time employees", headcount: 1248, color: "#2563eb" },
   { id: "RA", name: "Regular Associate", note: "Shop-floor associates", headcount: 3906, color: "#0d9488" },
   { id: "SUP", name: "Supervisor", note: "Line and shift leads", headcount: 312, color: "#c2410c" },
@@ -160,7 +163,7 @@ export const catInitials = (name: string) => name.split(/\s+/).map((w) => w[0]).
 
 /* Levels, badges and certificates awarded on passing. */
 export type Outcome = { id: string; name: string; kind: "Level" | "Badge" | "Certificate"; order: number; validityMonths: number };
-export const OUTCOMES: Outcome[] = [
+export const OUTCOMES: Outcome[] = !__LOCAL_DATA__ ? [] : [
   { id: "msta", name: "MSTA certificate", kind: "Certificate", order: 0, validityMonths: 0 },
   { id: "done", name: "Completion certificate", kind: "Certificate", order: 0, validityMonths: 0 },
   { id: "l1", name: "L1", kind: "Level", order: 1, validityMonths: 12 },
@@ -175,7 +178,7 @@ export const OUTCOMES: Outcome[] = [
 /* Events that start a stage or send someone back to it. */
 export type TriggerSource = "HR" | "MES" | "Deployment master" | "WIS" | "Quality" | "Attendance" | "Schedule" | "Manual";
 export type Trigger = { id: string; name: string; source: TriggerSource };
-export const TRIGGERS: Trigger[] = [
+export const TRIGGERS: Trigger[] = !__LOCAL_DATA__ ? [] : [
   { id: "join", name: "Joined MSIL", source: "HR" },
   { id: "shop", name: "Allocated to shop", source: "HR" },
   { id: "area", name: "Allocated to area / line", source: "MES" },
@@ -204,7 +207,7 @@ export const CAPS: { id: Cap; label: string; group: string }[] = [
   { id: "paper.msta", label: "MSTA scores", group: "Papers" },
   { id: "people", label: "People & batches", group: "Training" },
 ];
-export const PERMISSIONS: Record<string, Cap[]> = {
+export const PERMISSIONS: Record<string, Cap[]> = !__LOCAL_DATA__ ? {} : {
   central: CAPS.map((c) => c.id),
   pctl: ["trainings", "sections", "pathway", "scope", "workflows", "masters", "people"],
   vic: ["trainings", "pathway", "paper.classroom"],

@@ -15,7 +15,7 @@ import { ExpiryDialog } from "./ExpiryDialog";
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 /** Sample of what a system sends for one trainee (the same fields as the Excel upload template). */
 const API_TEMPLATE = {
-  results: [{ employeeId: "EMP-4101", employeeName: "Ajay Verma", trainingCode: "TR-022", evaluationDate: "2026-12-24", score: 82, subtopics: [{ name: "Torquing", score: 90 }, { name: "Clamping", score: 74 }] }],
+  results: [{ employeeId: "<employee id>", employeeName: "<name>", trainingCode: "<training code>", evaluationDate: "YYYY-MM-DD", score: 82, subtopics: [{ name: "<sub-topic>", score: 90 }] }],
 };
 
 /** Passing criteria of the course (only when there is an evaluation): a minimum %, or with an OK/NG check

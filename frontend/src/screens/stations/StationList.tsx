@@ -1,7 +1,6 @@
 ﻿import { useState } from "react";
 import { ArrowRight, FileUp, Pencil, Plus, TriangleAlert } from "lucide-react";
 import { Badge, Button } from "@/ui";
-import { isApi } from "@/api/mode";
 import { cn } from "@/lib/cn";
 import { navigate } from "@/lib/router";
 import type { Group } from "@/store/stationData";
@@ -67,7 +66,7 @@ export function StationList({ group, can }: { group: Group; can: boolean }) {
       )}
       <div className="flex items-center gap-3">
         {/* api mode: the file import is not saved by the store, so it lives on the admin page (#/admin, Stations). */}
-        {!isApi() && <Button size="sm" disabled={!can} onClick={() => setImp(true)}><FileUp /> Load stations from files</Button>}
+        {__LOCAL_DATA__ && <Button size="sm" disabled={!can} onClick={() => setImp(true)}><FileUp /> Load stations from files</Button>}
         {waiting > 0 && <Badge tone="info">{waiting} station {waiting === 1 ? "change waits" : "changes wait"} for approval</Badge>}
       </div>
       {edit !== undefined && <StationEdit code={edit ?? undefined} onClose={() => setEdit(undefined)} />}

@@ -4,7 +4,7 @@ import type { Batch, Employee, Override } from "@/store/people";
 import { plantId } from "../auth";
 import { readAll } from "../client";
 import * as api from "../endpoints";
-import { categoryKeys, realId, shopKeys, trainingKeys } from "../idmap";
+import { apiId, apiIdOpt, categoryKeys, realId, shopKeys, trainingKeys } from "../idmap";
 import { followId, sendWrite, type SliceName } from "../remote";
 import type * as S from "../schema";
 
@@ -56,7 +56,7 @@ const employeeBody = (e: NewEmployee): S.EmployeeInput => ({
   shop_id: shopKeys.toApi(e.shopId),
   category_id: categoryKeys.toApi(e.categoryId),
   shift: e.shift,
-  intake_batch_id: e.batchId ? realId(e.batchId) : null,
+  intake_batch_id: apiIdOpt("intake batch", e.batchId),
   source: e.source === "HR" ? undefined : e.source,
 });
 
@@ -84,29 +84,32 @@ export const remotePeople = {
   },
   /** Profile and people list edits (category, shift, name, batch). pathwayHold is set by the server (pathway delete). */
   update(id: string, p: Partial<Employee>): void {
-    const body: S.EmployeePatch = {};
-    if (p.name !== undefined) body.name = p.name;
-    if (p.categoryId !== undefined) body.category_id = categoryKeys.toApi(p.categoryId);
-    if (p.shift !== undefined) body.shift = p.shift;
-    if ("batchId" in p) body.intake_batch_id = p.batchId ? realId(p.batchId) : null;
-    if (!Object.keys(body).length) return;
-    sendWrite("Saving the employee", () => api.updateEmployee(plantId(), realId(id), body), { ...reload, coalesce: `emp:${id}` });
+    if (p.name === undefined && p.categoryId === undefined && p.shift === undefined && !("batchId" in p)) return;
+    // The body is built when the write runs, so an unknown id shows as the write's message (not a crash here).
+    sendWrite("Saving the employee", () => {
+      const body: S.EmployeePatch = {};
+      if (p.name !== undefined) body.name = p.name;
+      if (p.categoryId !== undefined) body.category_id = categoryKeys.toApi(p.categoryId);
+      if (p.shift !== undefined) body.shift = p.shift;
+      if ("batchId" in p) body.intake_batch_id = apiIdOpt("intake batch", p.batchId);
+      return api.updateEmployee(plantId(), apiId("person", id), body);
+    }, { ...reload, coalesce: `emp:${id}` });
   },
   remove(ids: string[]): void {
-    sendWrite("Removing people", () => api.removeEmployees(plantId(), { employee_ids: ids.map(realId) }), reload);
+    sendWrite("Removing people", () => api.removeEmployees(plantId(), { employee_ids: ids.map((e) => apiId("person", e)) }), reload);
   },
   move(ids: string[], batchId?: string): void {
-    sendWrite("Moving people", () => api.moveEmployees(plantId(), { employee_ids: ids.map(realId), intake_batch_id: batchId ? realId(batchId) : null }), reload);
+    sendWrite("Moving people", () => api.moveEmployees(plantId(), { employee_ids: ids.map((e) => apiId("person", e)), intake_batch_id: apiIdOpt("intake batch", batchId) }), reload);
   },
   override(ids: string[], trainingIds: string[], o: Override | null): void {
     sendWrite("Saving the training status", () => api.setEmployeeOverrides(plantId(), {
-      employee_ids: ids.map(realId),
+      employee_ids: ids.map((e) => apiId("person", e)),
       training_ids: trainingIds.map((t) => trainingKeys.toApi(t)),
       override: o ? { status: o.status, reason: o.reason } : null,
     }), reload);
   },
   markRetrain(id: string, trainingIds: string[], reason: string): void {
-    sendWrite("Marking the re-training", () => api.markRetrain(plantId(), realId(id), { training_ids: trainingIds.map((t) => trainingKeys.toApi(t)), reason }), reload);
+    sendWrite("Marking the re-training", () => api.markRetrain(plantId(), apiId("person", id), { training_ids: trainingIds.map((t) => trainingKeys.toApi(t)), reason }), reload);
   },
   addBatch(localId: string, b: Omit<Batch, "id">): void {
     sendWrite("Adding the batch", () => api.createIntakeBatch(plantId(), {
@@ -119,8 +122,7 @@ export const remotePeople = {
   },
   importRows(rows: NewEmployee[]): void {
     if (!rows.length) return;
-    const shop = shopKeys.toApi(rows[0].shopId);
-    sendWrite("Uploading people", () => api.importEmployees(plantId(), { shop_id: shop, file: rowsCsv(rows) }), { reload: AFTER_ADD, reloadOnDone: true });
+    sendWrite("Uploading people", () => api.importEmployees(plantId(), { shop_id: shopKeys.toApi(rows[0].shopId), file: rowsCsv(rows) }), { reload: AFTER_ADD, reloadOnDone: true });
   },
   /** "Sync from HR" button: the hr-sync job's manual trigger. */
   sync(shopId: string): void {

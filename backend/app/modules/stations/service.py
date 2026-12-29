@@ -19,6 +19,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.modules.approvals import service as approvals
 from app.modules.masters.common import app_user_t, conflict, invalid, not_found, shop_row
 from app.modules.masters.models import Category, Outcome, Station
@@ -989,7 +990,7 @@ def ensure_employees(
     have = _staff_employees(session, plant_id, staff)
     missing = [s for s in staff if s not in have]
     if missing:
-        ra = category_id(session, plant_id, "RA")
+        ra = category_id(session, plant_id, get_settings().stations_new_person_category)
         if ra is None:
             raise conflict("conflict", "category RA is missing; seed the masters first")
         for s in missing:

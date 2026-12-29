@@ -9,7 +9,7 @@ import type { Versioned } from "@/store/versioned";
 import { plantId } from "../auth";
 import { readAll, rememberEtag } from "../client";
 import * as api from "../endpoints";
-import { assessmentKeys, categoryKeys, outcomeKeys, realId, shopKeys } from "../idmap";
+import { apiId, apiIdOpt, assessmentKeys, categoryKeys, outcomeKeys, realId, shopKeys } from "../idmap";
 import { followId, sendWrite, type SliceName } from "../remote";
 import type * as S from "../schema";
 import { ifMatch, toVersioned } from "./docs";
@@ -110,7 +110,8 @@ export const assessmentBody = (a: Assessment): S.AssessmentContent => ({
 
 const reload = { reload: ["assessments" as SliceName] };
 const keep = (res: S.AssessmentDocument) => void rememberEtag(`/plants/${res.plant_id}/assessments/${res.id}`, res.meta.etag);
-const run = (id: string) => realId(id);
+const run = (id: string) => apiId("assessment run", id);
+const emp = (id: string) => apiId("person", id);
 
 export const remoteAssessments = {
   create(localId: string, a: Assessment): void {
@@ -144,16 +145,16 @@ export const remoteAssessments = {
     sendWrite("Starting the run", () => api.startAssessmentRun(plantId(), {
       assessment_id: assessmentUuid(assessmentId),
       name: p.name,
-      employee_ids: p.employeeIds.map(realId),
+      employee_ids: p.employeeIds.map(emp),
       start_on: p.start,
-      evaluator_id: p.evaluatorId,
+      evaluator_id: apiIdOpt("person", p.evaluatorId) ?? undefined,
     }), { ...reload, reloadOnDone: true, onDone: (res) => followId(localId, res.id) });
   },
   score(runId: string, empId: string, test: number, e: Entry): void {
-    sendWrite("Saving the score", () => api.setAssessmentScore(plantId(), run(runId), realId(empId), String(test), { subs: e.subs, answers: e.answers, absent: e.absent }), reload);
+    sendWrite("Saving the score", () => api.setAssessmentScore(plantId(), run(runId), emp(empId), String(test), { subs: e.subs, answers: e.answers, absent: e.absent }), reload);
   },
   reopen(runId: string, empId: string, test: number): void {
-    sendWrite("Reopening the score", () => api.reopenAssessmentScore(plantId(), run(runId), realId(empId), String(test)), reload);
+    sendWrite("Reopening the score", () => api.reopenAssessmentScore(plantId(), run(runId), emp(empId), String(test)), reload);
   },
   /** The server takes the paper snapshot; the browser no longer sends the paper. */
   openSitting(runId: string, test: number, share: ShareMode, limitMin?: number): void {
@@ -180,7 +181,7 @@ export const remoteAssessments = {
   /** Ends the current test; the open session (if any) closes with it on the server. */
   finishTest(runId: string, test: number, absentIds: string[]): void {
     sendWrite("Finishing the test", async () => {
-      const out = await api.finishAssessmentTest(plantId(), run(runId), { absent_employee_ids: absentIds.map(realId) });
+      const out = await api.finishAssessmentTest(plantId(), run(runId), { absent_employee_ids: absentIds.map(emp) });
       await closeSession(runSessionKey(runId, test)).catch(() => undefined); // already closed by the finish
       return out;
     }, { ...reload, reloadOnDone: true });

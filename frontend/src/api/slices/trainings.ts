@@ -3,12 +3,13 @@
    The result workflow carries its retest steps, fail rule and step conditions (when / low) since W2-8. */
 
 import type { Format } from "@/data/org";
-import type { Criterion, EvalMethod, FailRule, FlowStep, MainHead, PaperType, ResultFlow, Rules, Source, StepWhen, SubTopic, Training, TrainingTemplates } from "@/store/trainings";
+import type { Criterion, EvalMethod, FailRule, FlowStep, MainHead, Material, MaterialVersion, PaperType, ResultFlow, Rules, Source, StepWhen, SubTopic, Training, TrainingTemplates } from "@/store/trainings";
 import type { Versioned } from "@/store/versioned";
 import { plantId } from "../auth";
-import { readAll, rememberEtag } from "../client";
+import { call, readAll, rememberEtag } from "../client";
+import { API_BASE } from "../mode";
 import * as api from "../endpoints";
-import { categoryKeys, outcomeKeys, realId, shopKeys, trainingKeys } from "../idmap";
+import { categoryKeys, isUuid, outcomeKeys, realId, shopKeys, trainingKeys, UnknownIdError } from "../idmap";
 import { followId, sendWrite, type SliceName } from "../remote";
 import type * as S from "../schema";
 import { ifMatch, toVersioned, versionOfSnapshot } from "./docs";
@@ -21,7 +22,11 @@ const path = (id: string) => `/plants/${plantId()}/trainings/${trainingUuid(id)}
 // Main heads are per shop: the store keeps the head code ("common", "station"), the wire the head uuid.
 const heads = new Map<string, string>(); // "<shop>|<code>" -> uuid
 const headCode = new Map<string, string>(); // uuid -> code
-const headUuid = (shopId: string, code: string) => heads.get(`${shopId}|${code}`) ?? code;
+const headUuid = (shopId: string, code: string): string => {
+  const hit = heads.get(`${shopId}|${code}`);
+  if (hit || isUuid(code)) return hit ?? code;
+  throw new UnknownIdError("list section", code);
+};
 
 /* ---------- wire to store ---------- */
 
@@ -89,7 +94,8 @@ const toTraining = (shopId: string, flow: S.ResultFlow | null | undefined) => (c
   hours: c.hours ?? 1,
   subtopics: c.subtopics.map((s): SubTopic => ({ id: s.subtopic_key, title: s.title, criterion: toCriterion(s.criterion) })),
   stations: c.station_codes ?? [],
-  material: null,
+  // The version number only; loadTrainings fills the file name and address from the slide list.
+  material: c.material_version ? { v: c.material_version, file: `Slides v${c.material_version}`, slides: [], at: "", by: "", older: [] } : null,
   paperType: pick(PAPERS, c.paper_type, "classroom"),
   rules: toRules(c.rules),
   evaluatorRole: c.evaluator_role_code ?? "",
@@ -130,8 +136,27 @@ export async function loadTrainings(): Promise<Loaded> {
   // Heads first: the training mapper turns head uuids into the store's head codes.
   const headLists = await Promise.all(shops.map(([code, uuid]) => readAll((q) => api.listMainHeads(p, uuid, q)).then((l) => [code, l.map(toHead(code))] as const)));
   const docs = await readAll((q) => api.listTrainings(p, q));
-  return { docs: Object.fromEntries(docs.map(toTrainingDoc)), heads: Object.fromEntries(headLists.filter(([, l]) => l.length)) };
+  const mapped = Object.fromEntries(docs.map(toTrainingDoc));
+  await fillMaterials(p, mapped);
+  return { docs: mapped, heads: Object.fromEntries(headLists.filter(([, l]) => l.length)) };
 }
+
+const toMaterialVersion = (m: S.MaterialVersion): MaterialVersion => ({ v: m.material_version, file: m.file_name, slides: [], at: m.at, by: m.by, note: m.note ?? undefined, url: m.file_url });
+/** The slide files of every training that has some (one list call per such training). */
+async function fillMaterials(p: string, docs: Record<string, Versioned<Training>>): Promise<void> {
+  const withSlides = Object.entries(docs).filter(([, d]) => d.live?.material || d.draft?.material);
+  await Promise.all(withSlides.map(async ([id, d]) => {
+    const list = (await readAll((q) => api.listMaterials(p, trainingUuid(id), q))).map(toMaterialVersion);
+    const at = (t: Training | null): Training | null => {
+      const cur = t?.material && list.find((m) => m.v === t.material!.v);
+      return t && cur ? { ...t, material: { ...cur, older: list.filter((m) => m.v < cur.v) } } : t;
+    };
+    docs[id] = { ...d, live: at(d.live), draft: at(d.draft) };
+  }));
+}
+
+/** The file of a slide version, from its server address (file_url). */
+export const slidesFile = (url: string): Promise<Blob> => call<Blob>("GET", url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url, { blob: true });
 
 /* ---------- store to wire ---------- */
 
@@ -169,7 +194,8 @@ export const contentBody = (t: Training): S.TrainingContent => ({
   evaluator_role_code: t.evaluatorRole || undefined,
   approver_role_codes: t.approverRoles,
   templates: asOpen(t.templates),
-  material_version: t.material?.v ?? null,
+  // A file still waiting for its upload has no server version yet.
+  material_version: t.material && !t.material.blob ? t.material.v : null,
   source: t.source,
   source_detail: t.sourceDetail ?? null,
   locked: t.locked,
@@ -236,7 +262,17 @@ export const remoteTrainings = {
         trainingKeys.set(id, res.id);
         keep(res);
         followId(localId, id);
+        // Slides picked in the Add pop-up go up once the training exists.
+        if (t.material?.blob) remoteTrainings.uploadSlides(id, t.material.blob, t.material.note);
       },
+    });
+  },
+  /** Sends a slide file; the server makes it the draft's new slide version. `onDone` gets the stored version. */
+  uploadSlides(id: string, file: File, note?: string, onDone?: (m: Material) => void): void {
+    sendWrite(`Uploading ${file.name}`, () => api.uploadMaterial(plantId(), trainingUuid(id), { file, note }), {
+      ...reload,
+      reloadOnDone: true,
+      onDone: (res) => onDone?.({ ...toMaterialVersion(res), older: [] }),
     });
   },
   close(id: string): void {

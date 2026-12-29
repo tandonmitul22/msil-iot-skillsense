@@ -34,7 +34,8 @@ export const newDoc = <T,>(live: T | null, version = live ? 1 : 0, history: { at
     else if (i > 0) e.snapshot = undefined;
     return e;
   });
-  if (live && !entries.length && version > 0) entries.push({ v: version, at: hoursAgo(24 * 30), by: "Corporate L&D", note: "First release", kind: "approved", snapshot: live });
+  // Demo history line (local mode only): the api build shows only the versions the server returned.
+  if (__LOCAL_DATA__ && live && !entries.length && version > 0) entries.push({ v: version, at: hoursAgo(24 * 30), by: "Corporate L&D", note: "First release", kind: "approved", snapshot: live });
   return { live, version, draft: null, history: entries };
 };
 

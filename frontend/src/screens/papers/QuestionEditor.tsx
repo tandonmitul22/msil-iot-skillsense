@@ -153,7 +153,12 @@ function Editor({ q, okng, problems, onChange }: { q: Question; okng: boolean; p
   const missing = others.filter((l) => tr[l] === undefined);
   // Writing a translation also moves an old "operator text" into the translations.
   const setTr = (next: Partial<Record<Lang, string>>) => onChange({ tr: next, opText: "" });
-  const auto = (l: Lang) => { setTr({ ...tr, [l]: translate(q.text, l, q.lang) }); toast(`Translated to ${l}. Check it.`, { tone: "info" }); };
+  // Local mode simulates a translation; the api build has no translation service, so the button adds an empty
+  // box for the writer to type the other language.
+  const auto = (l: Lang) => {
+    if (!__LOCAL_DATA__) return setTr({ ...tr, [l]: tr[l] ?? "" });
+    setTr({ ...tr, [l]: __LOCAL_DATA__ ? translate(q.text, l, q.lang) : "" }); toast(`Translated to ${l}. Check it.`, { tone: "info" });
+  };
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -202,13 +207,13 @@ function Editor({ q, okng, problems, onChange }: { q: Question; okng: boolean; p
           {/* Translation: one click fills another language; the writer checks and corrects it. */}
           <div className="rounded-[16px] bg-primary-soft/60 p-3">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="flex items-center gap-1.5 font-bold text-primary-text"><Languages className="size-4" />Translate</span>
-              <span className="ml-auto flex flex-wrap gap-1.5">{missing.map((l) => <Button key={l} size="sm" variant="secondary" disabled={!q.text.trim()} onClick={() => auto(l)}>{q.lang} → {l}</Button>)}</span>
+              <span className="flex items-center gap-1.5 font-bold text-primary-text"><Languages className="size-4" />{__LOCAL_DATA__ ? "Translate" : "Other languages"}</span>
+              <span className="ml-auto flex flex-wrap gap-1.5">{missing.map((l) => <Button key={l} size="sm" variant="secondary" disabled={__LOCAL_DATA__ && !q.text.trim()} onClick={() => auto(l)}>{__LOCAL_DATA__ ? `${q.lang} → ${l}` : `+ ${l}`}</Button>)}</span>
             </div>
             {have.map((l) => (
               <div key={l} className="mt-3">
                 <div className="mb-1 flex items-center gap-2"><span className="t-label">{l}</span>
-                  <Button size="sm" variant="ghost" className="ml-auto" disabled={!q.text.trim()} onClick={() => auto(l)}><RefreshCw /> Translate again</Button>
+                  {__LOCAL_DATA__ ? <Button size="sm" variant="ghost" className="ml-auto" disabled={!q.text.trim()} onClick={() => auto(l)}><RefreshCw /> Translate again</Button> : <span className="ml-auto" />}
                   <Button size="icon-sm" variant="ghost" aria-label={`Remove the ${l} translation`} onClick={() => { const next = { ...tr }; delete next[l]; setTr(next); }}><X /></Button>
                 </div>
                 <Textarea value={tr[l] ?? ""} onChange={(e) => setTr({ ...tr, [l]: e.target.value })} placeholder={`Question in ${l}`} className="min-h-[54px] bg-surface" />

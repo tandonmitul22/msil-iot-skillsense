@@ -160,8 +160,7 @@ export const remotePapers = {
   },
   discard(key: string): void {
     if (!paperKeys.has(key)) return;
-    const id = paperKeys.toApi(key);
-    sendWrite("Discarding the draft", () => api.discardPaperDraft(plantId(), id, { ifMatch: ifMatch(path(id)) }), { ...reload, reloadOnDone: true });
+    sendWrite("Discarding the draft", () => { const id = paperKeys.toApi(key); return api.discardPaperDraft(plantId(), id, { ifMatch: ifMatch(path(id)) }); }, { ...reload, reloadOnDone: true });
   },
   restore(key: string, d: Versioned<PaperDoc> | undefined, snap: PaperDoc): void {
     const v = versionOfSnapshot(d, snap);

@@ -54,8 +54,18 @@ class Settings(BaseSettings):
     hr_source_view: str = "skillsense_employees"
     hr_sample_path: str = str(Path(__file__).resolve().parents[3] / "db" / "seed" / "hr-sample.csv")
     hr_column_map: dict[str, str] = {}  # logical column -> HR column, e.g. {"emp_no": "PERNR"}; unset = same name
-    hr_shop_map: dict[str, str] = {"AS3": "PA-AS1"}  # HR department code -> shop code
+    # HR department code -> shop code, e.g. SKILLSENSE_HR_SHOP_MAP='{"AS3": "PA-AS1"}'. Empty: a department code that
+    # is itself a shop code still maps; any other row is skipped and reported.
+    hr_shop_map: dict[str, str] = {}
     hr_overlap_min: int = Field(default=60, ge=0)  # a delta re-reads this many minutes before the last watermark
+
+    # Stations (MSIL rules, same values in the frontend build: VITE_STATION_MARU_CODE / VITE_STATION_OJT_CODE).
+    # Training codes of the Maru A / AR operator test and of the station OJT training (MSIL control numbers), the
+    # employee categories who work on the line, and the category given to a person first seen in a deployment master.
+    stations_maru_code: str = "AS1-TE-022"
+    stations_ojt_code: str = "TR-031"
+    stations_floor_categories: list[str] = ["FTE", "RA", "APP", "CW"]
+    stations_new_person_category: str = "RA"
 
     upload_dir: str = "/data/uploads"  # mounted volume (ADR-7)
     photo_max_bytes: int = 2 * 1024 * 1024

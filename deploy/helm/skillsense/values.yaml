@@ -121,6 +121,13 @@ backend:
     # Read by uvicorn: trust X-Forwarded-* from the ingress. Only the ingress controller
     # can reach the backend (NetworkPolicy), so "*" is safe here.
     FORWARDED_ALLOW_IPS: "*"
+    # Site data rules (backend/app/core/config.py), set per install when they differ from the defaults:
+    #   SKILLSENSE_HR_SHOP_MAP: '{"AS3": "PA-AS1"}'      HR department code -> shop code (default: none)
+    #   SKILLSENSE_INSTALL_PLANT_CODE: "PA"               plant a tablet signs in to (default: the only plant)
+    #   SKILLSENSE_STATIONS_MARU_CODE: "AS1-TE-022"       Maru A / AR operator test training code
+    #   SKILLSENSE_STATIONS_OJT_CODE: "TR-031"            station OJT training code
+    #   SKILLSENSE_STATIONS_FLOOR_CATEGORIES: '["FTE", "RA", "APP", "CW"]'
+    #   SKILLSENSE_STATIONS_NEW_PERSON_CATEGORY: "RA"
   # Uploaded files live on this volume (no S3, ADR-7). SKILLSENSE_UPLOAD_DIR = mountPath.
   uploads:
     enabled: true

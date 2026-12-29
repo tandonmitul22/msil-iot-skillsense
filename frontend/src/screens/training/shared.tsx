@@ -7,7 +7,7 @@ import { useMasters } from "@/store/masters";
 import { CatBadge } from "@/ui/b";
 import { usePeople, type Employee } from "@/store/people";
 import { isOjt, trainingById, type Material } from "@/store/trainings";
-import { SlideThumb } from "../trainings/Material";
+import { ServerFile, SlideThumb } from "../trainings/Material";
 
 export const fmtDay = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
 export const dayNum = (iso: string) => new Date(iso).getDate();
@@ -105,7 +105,9 @@ export function SlidesViewer({ open, onClose, material, title }: { open: boolean
         {slides.length > 0 && <button type="button" onClick={() => setGrid(!grid)} className="rounded-full px-3 py-1.5 font-semibold hover:bg-white/10"><LayoutGrid className="mr-1.5 inline size-4" />{grid ? "Back to slide" : "All slides"}</button>}
         <button type="button" onClick={close} aria-label="Close slides" className="grid size-10 place-items-center rounded-full hover:bg-white/10"><X className="size-6" /></button>
       </header>
-      {!material || !s ? (
+      {material && !s && (material.url || material.blob) ? (
+        <div className="flex min-h-0 flex-1 flex-col px-6 pb-6"><ServerFile m={material} dark /></div>
+      ) : !material || !s ? (
         <div className="grid flex-1 place-items-center text-white/70">This training has no slides yet. They are uploaded on the training in Trainings.</div>
       ) : grid ? (
         <div className="grid flex-1 auto-rows-min grid-cols-5 gap-3 overflow-y-auto px-8 pb-8">{slides.map((x, k) => <button key={x.n} type="button" onClick={() => { setI(k); setGrid(false); }} className={cn("rounded-[12px]", k === i && "ring-[3px] ring-accent")}><SlideThumb s={x} /></button>)}</div>

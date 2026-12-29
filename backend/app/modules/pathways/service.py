@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, cast
 
-from sqlalchemy import func, select
+from sqlalchemy import bindparam, func, select, text
 from sqlalchemy.orm import Session
 
 from app.modules.approvals import org
@@ -425,10 +425,29 @@ def _validate(session: Session, plant_id: uuid.UUID, c: dict[str, Any], views: d
         if r
     ]
     org.require_role_ids(session, plant_id, roles)
-    if c["journey"]["start_trigger"] and c["journey"]["start_trigger"] not in org.trigger_ids_by_code(
-        session, plant_id
-    ):
-        raise invalid("unknown start trigger")
+    start = c["journey"]["start_trigger"]
+    if start and start not in org.trigger_ids_by_code(session, plant_id):
+        raise invalid(
+            f"The start trigger '{start}' does not exist. Add it in Masters > Trigger events, or pick another one."
+        )
+    _require_workflows(session, plant_id, c)
+
+
+def _require_workflows(session: Session, plant_id: uuid.UUID, c: dict[str, Any]) -> None:
+    """The results workflow and each stage's batch workflow must be workflows of this plant (not deleted)."""
+    j = c["journey"]
+    named = [j.get("results_workflow_id"), *(s.get("batch_workflow_id") for s in j["stages"])]
+    ids = {uuid.UUID(str(x)) for x in named if x}
+    if not ids:
+        return
+    stmt = text("SELECT id FROM workflow WHERE plant_id = :p AND id IN :i AND deleted_at IS NULL").bindparams(
+        bindparam("i", expanding=True)
+    )
+    have = {r.id for r in session.execute(stmt, {"p": plant_id, "i": list(ids)})}
+    if ids - have:
+        raise invalid(
+            "The pathway names a workflow that does not exist. Pick another workflow on the Journey step, or none."
+        )
 
 
 def _check_scope(p: Pathway, c: dict[str, Any]) -> None:

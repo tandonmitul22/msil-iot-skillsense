@@ -110,7 +110,10 @@ const live = (pk: string, code: string, p: PaperDoc, v = 1, by = "Ravi Singh", s
   docs[paperKey({ pathwayKey: pk, trainingCode: code, station, variant })] = newDoc(p, v, notes.map((note, i) => ({ at: hoursAgo(24 * (10 + i * 30)), by, note })), older);
 };
 // Assembly Shop 1 (one paper per training, for every category): Classroom Training with Core / Extra groups (6 : 4 questions, 80 : 20 weight).
-const AS1 = "PA-AS1";
+// Demo papers: local mode only (the api build drops them; papers come from the server).
+const AS1 = __LOCAL_DATA__ ? "PA-AS1" : "";
+const raKey = __LOCAL_DATA__ ? paperKey({ pathwayKey: AS1, trainingCode: "TR-063", variant: "first" }) : "";
+if (__LOCAL_DATA__) {
 // Classroom Training is a question bank: 28 questions, each trainee gets 14 at random (5 · 4 · 3 · 2 by sub-topic).
 live(AS1, "TR-022", (() => { const p = withGroups(); return { ...p, questions: [...p.questions, ...bankExtras(p.groups[0].id, p.groups[1].id)], draw: { on: true, perTopic: { Torquing: 5, Clamping: 4, "Safety for torquing": 3, "Maru A checks": 2 } } }; })(), 2);
 live(AS1, "TR-014", plain(SAFETY_QS()));
@@ -134,7 +137,6 @@ const FIVE_S = () => [
 ];
 live(AS1, "TR-063", plain(FIVE_S(), 70), 1, "Ravi Singh");
 // A regrouped 5S paper goes for approval with the RA pathway change (one request).
-const raKey = paperKey({ pathwayKey: AS1, trainingCode: "TR-063", variant: "first" });
 const raDraft: PaperDoc = (() => { const core = newGroup("Core", 70, 60), extra = newGroup("Extra", 30, 60); const base = docs[raKey].live!; return { ...base, groups: [core, extra], overallPass: 60, questions: base.questions.map((x, i) => ({ ...x, group: i < 3 ? core.id : extra.id })) }; })();
 docs[raKey] = { ...docs[raKey], draft: raDraft };
 // Other shops (for copies across shops).
@@ -150,6 +152,7 @@ Object.values(useTrainings.getState().docs).forEach((d) => {
   const src = m && docs[paperKey({ pathwayKey: shop, trainingCode: m.code, variant: "first" })]?.live;
   if (src) live(shop, t.code, { ...structuredClone(src), copiedFrom: `${m.name} paper` }, 1, "Ravi Singh");
 });
+}
 /** The assessment a paper key belongs to (assessment papers use the assessment code where a training code would be). */
 export const assessmentOfKey = (key: string): Assessment | undefined => {
   const r = parsePaperKey(key);
@@ -158,7 +161,7 @@ export const assessmentOfKey = (key: string): Assessment | undefined => {
 };
 export const assessmentPaperKey = (a: { shopId: string; code: string }) => paperKey({ pathwayKey: a.shopId, trainingCode: a.code, variant: "first" });
 // The demo assessment (AS-001) has a live question bank: two questions per sub-topic, each tagged with its sub-topic.
-{
+if (__LOCAL_DATA__) {
   const a = useAssessments.getState().docs[`${AS1}:AS-001`]?.live;
   if (a) live(AS1, a.code, plain(a.subtopics.flatMap((s) => [1, 2].map((n) => q({ type: "single", text: `${s.title}: question ${n}`, options: ["Option A", "Option B", "Option C", "Option D"], correct: [n - 1], subtopic: s.title, skill: "Others" }))), 60), 1, "Ravi Singh");
 }
@@ -242,7 +245,7 @@ registerPaperHook({
   markSubmitted: markPapersSubmitted,
 });
 // The RA pathway change and its grouped Classroom paper wait for approval as ONE request.
-{
+if (__LOCAL_DATA__) {
   const b = paperBundle([raKey]);
   const rid = seedRaRequest(b.parts, b.diff);
   docs[raKey] = markSubmitted(docs[raKey], rid);

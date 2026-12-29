@@ -67,7 +67,7 @@ const Card = ({ title, icon, tone, aside, children, className }: { title: ReactN
 const Fact = ({ icon, label, value }: { icon: ReactNode; label: string; value: ReactNode }) => (
   <div className="flex items-start gap-2.5 rounded-[14px] bg-subtle px-3 py-2.5">
     <span className="mt-0.5 text-fg-3 [&_svg]:size-4">{icon}</span>
-    <span className="min-w-0"><span className="t-label block">{label}</span><span className="block font-semibold">{value}</span></span>
+    <span className="min-w-0"><span className="t-label block">{label}</span><span className="block font-semibold">{value || <span className="text-fg-3">Not recorded</span>}</span></span>
   </div>
 );
 
@@ -113,8 +113,8 @@ export function EmployeeProfile({ e }: { e: Employee }) {
             <div className="mt-1.5 flex flex-wrap items-center gap-2 text-fg-2">
               <span className="num rounded-full bg-subtle px-2.5 py-0.5">{e.empId}</span>
               {cat && <span className="flex items-center gap-1.5 font-semibold"><CatBadge name={cat.name} color={cat.color} size={22} />{cat.name}</span>}
-              <Badge tone="ai">Skill {d.skillLevel}</Badge>
-              <span className="t-meta">Shift {e.shift} · {shop.name} · {d.line} · joined {fmtD(e.joined)} ({tenure(e.joined)})</span>
+              {d.skillLevel && <Badge tone="ai">Skill {d.skillLevel}</Badge>}
+              <span className="t-meta">Shift {e.shift} · {shop.name}{d.line && ` · ${d.line}`} · joined {fmtD(e.joined)} ({tenure(e.joined)})</span>
             </div>
             {(rewards.length > 0 || lost.length > 0) && (
               <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -279,7 +279,7 @@ function Details({ e, d, can }: { e: Employee; d: ReturnType<typeof profileOf>; 
     <div className="grid grid-cols-2 gap-3">
       <Card tone="primary" icon={<UserRound />} title="Personal">
         <div className="grid grid-cols-2 gap-2">
-          <Fact icon={<UserRound />} label="Date of birth" value={`${fmtD(d.dob)} · ${d.age} yrs`} />
+          <Fact icon={<UserRound />} label="Date of birth" value={d.dob && `${fmtD(d.dob)} · ${d.age} yrs`} />
           <Fact icon={<UserRound />} label="Gender" value={d.gender} />
           <Fact icon={<HeartPulse />} label="Blood group" value={d.blood} />
           <Fact icon={<Phone />} label="Mobile" value={d.mobile} />
@@ -305,6 +305,7 @@ function Details({ e, d, can }: { e: Employee; d: ReturnType<typeof profileOf>; 
       </Card>
       <Card tone="accent" icon={<GraduationCap />} title="Education" className="col-span-2">
         <div className="grid grid-cols-3 gap-3">
+          {!d.education.length && <p className="text-fg-3">Not recorded</p>}
           {d.education.map((x) => (
             <div key={x.level} className="flex items-start gap-3 rounded-[16px] bg-subtle p-3">
               <span className="grid size-11 shrink-0 place-items-center rounded-[14px] bg-accent-soft text-accent-ink"><GraduationCap className="size-5" /></span>

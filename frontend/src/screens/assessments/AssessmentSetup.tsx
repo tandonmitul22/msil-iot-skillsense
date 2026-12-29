@@ -6,8 +6,7 @@ import { cn } from "@/lib/cn";
 import { Link, navigate } from "@/lib/router";
 import { uid } from "@/lib/util";
 import { issuesOf, useAssessments, defOf, type Assessment } from "@/store/assessments";
-import { CATEGORIES } from "@/data/org";
-import { useShopStations } from "@/store/masters";
+import { useMasters, useShopStations } from "@/store/masters";
 import { FREQUENCIES, type Frequency } from "@/store/trainings";
 import { docState, stateBadge, working } from "@/store/versioned";
 import { Badge, Button, Input, Segmented, Select, Stepper, WhyOff } from "@/ui";
@@ -80,11 +79,13 @@ export const testedIssues = (a: Assessment): string[] => [
 /* Who sits it: name, categories, and whether it is tied to stations (like a station-specific training). */
 export function Who({ a, set, big }: P & { big?: boolean }) {
   const stations = useShopStations(shopById(a.shopId));
+  const categories = useMasters((s) => s.categories);
   return (
     <div className="flex flex-col gap-5">
       <Field label="Name"><Input value={a.name} onChange={(e) => set((x) => ({ ...x, name: e.target.value }))} placeholder="Monthly skill assessment" className={big ? "h-12 text-[1.125em] font-bold" : undefined} /></Field>
       <Field label="Applies to">
-        <MultiSelect options={CATEGORIES.map((c) => ({ value: c.id, label: c.name }))} value={a.categoryIds} onChange={(categoryIds) => set((x) => ({ ...x, categoryIds }))} placeholder="Pick categories" aria-label="Applies to" />
+        {!categories.length && <p className="text-bad">No employee categories yet. <Link to="/masters/categories" className="font-semibold underline">Add them in Masters</Link> first.</p>}
+        <MultiSelect options={categories.map((c) => ({ value: c.id, label: c.name }))} value={a.categoryIds} onChange={(categoryIds) => set((x) => ({ ...x, categoryIds }))} placeholder="Pick categories" aria-label="Applies to" />
       </Field>
       <Field label="Station specific">
         <div className="flex flex-col gap-2">

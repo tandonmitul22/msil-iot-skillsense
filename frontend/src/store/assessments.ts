@@ -42,7 +42,8 @@ export const blankAssessment = (shopId: string, code: string): Assessment => {
   return {
     id: `${shopId}:${code}`, code, shopId, name: "", categoryIds: [], mode: "marks", freq: "Monthly", count: 12,
     subtopics: [s1], groups: [{ id: uid("g"), name: "Group A", weight: 100, pass: 50, subIds: [s1.id] }], overallPass: 65, basis: "overall",
-    points: [], evaluatorRole: "evaluator", approverRoles: ["tm"],
+    // "evaluator" is the prototype's stand-in for the named evaluator; the server only knows real role codes.
+    points: [], evaluatorRole: !__LOCAL_DATA__ ? "" : "evaluator", approverRoles: ["tm"],
   };
 };
 
@@ -135,7 +136,8 @@ const patchAttempt = (s: Pick<State, "runs">, runId: string, empId: string, fn: 
 };
 
 export const useAssessments = create<State>((set, get) => ({
-  ...seed(),
+  // Demo assessment and run: local mode only (the api build drops them).
+  ...(__LOCAL_DATA__ ? seed() : { docs: {}, runs: {} }),
   create: (shopId, init) => {
     const code = nextCode(get().docs, shopId);
     const a = init ? { ...init, id: `${shopId}:${code}`, code, shopId } : blankAssessment(shopId, code);

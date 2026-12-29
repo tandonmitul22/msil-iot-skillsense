@@ -2,7 +2,7 @@
 import { create } from "zustand";
 import { STATION_FILES, personById } from "@/data/org";
 import { now, uid } from "@/lib/util";
-import { getMe, logActivity, toast } from "./core";
+import { getMe, getShopId, logActivity, toast } from "./core";
 import { batchPath, currentStage, rewardsHeld, useEvaluation, type Batch, type Result } from "./evaluation";
 import { DEFAULT_CHAINS, registerApprovalHandler, useApprovals, type DiffRow } from "./approvals";
 import { useGates } from "./gates";
@@ -23,9 +23,14 @@ import type { Station } from "@/data/org";
 
 /** The word shown for the people who look after a station. Rename it here and every screen follows. */
 export const SENIOR_LABEL = "L4";
-export const SHOP_ID = "PA-AS1";
-export const MARU_ID = `${SHOP_ID}:AS1-TE-022`;
-export const OJT_ID = `${SHOP_ID}:TR-031`;
+/** The shop the Stations screens work on: the demo shop in local mode, the shop picked in the top bar in the api build. */
+export const stationShop = (): string => (__LOCAL_DATA__ ? "PA-AS1" : getShopId());
+/* MSIL control numbers of the Maru A / AR operator test and the station OJT training. Same values as the backend
+   settings stations_maru_code / stations_ojt_code; an install sets both with VITE_STATION_MARU_CODE / VITE_STATION_OJT_CODE. */
+const MARU_CODE = import.meta.env.VITE_STATION_MARU_CODE || "AS1-TE-022";
+const OJT_CODE = import.meta.env.VITE_STATION_OJT_CODE || "TR-031";
+export const maruId = (): string => `${stationShop()}:${MARU_CODE}`;
+export const ojtId = (): string => `${stationShop()}:${OJT_CODE}`;
 /** A person is skilled at a station from this level. */
 export const SKILLED = 3;
 /** One trainee per station (and group) at a time. */
@@ -102,7 +107,7 @@ const demoSkills = (p: Parsed, have: Set<string>) => {
 const seedState = (p: Parsed, demo: boolean) => {
   const skills: State["skills"] = {};
   p.skills.forEach((r) => { const e = empOf(r.staffId); skills[e] = { ...(skills[e] ?? {}), [r.code]: r.level }; });
-  if (demo) {
+  if (__LOCAL_DATA__ && demo) {
     const d = demoSkills(p, new Set(p.skills.map((r) => r.staffId)));
     Object.entries(d).forEach(([e, m]) => { skills[e] = { ...(skills[e] ?? {}), ...m }; });
     // A few people on the bench (not on a seat) so that auto allocate has someone to place.
@@ -112,17 +117,18 @@ const seedState = (p: Parsed, demo: boolean) => {
   const seats: Seat[] = p.seats.map((s) => ({ ...s, empId: s.staffId ? empOf(s.staffId) : null }));
   // Demo trainees: one person learning a station, with an L4 of that station. After a real import there are none.
   const placements: Placement[] = [];
-  if (demo) ([["EMP-4301", "24RA", "B"], ["EMP-2019", "25R", "A"]] as const).forEach(([empNo, code, g]) => {
+  if (__LOCAL_DATA__ && demo) ([["EMP-4301", "24RA", "B"], ["EMP-2019", "25R", "A"]] as const).forEach(([empNo, code, g]) => {
     const e = usePeople.getState().people.find((x) => x.empId === empNo);
     const m = p.seats.find((x) => x.group === g && x.kind === "station" && x.staffId && (skills[empOf(x.staffId)]?.[code] ?? 0) >= 4);
     if (e && m?.staffId && (skills[e.id]?.[code] ?? 0) < 3) placements.push({ id: uid("pl"), empId: e.id, code, group: g, mentorId: empOf(m.staffId), startedAt: new Date(Date.now() - 2 * 86_400_000).toISOString(), batchId: "", status: "ojt" });
   });
-  const checks = demo ? p.checks.map((c) => (c.id === "skill-none" ? { ...c, text: `${c.text.split(".")[0]}. In this demo they get level 3 at their own station` } : c)) : p.checks;
+  const checks = __LOCAL_DATA__ && demo ? p.checks.map((c) => (c.id === "skill-none" ? { ...c, text: `${c.text.split(".")[0]}. In this demo they get level 3 at their own station` } : c)) : p.checks;
   return { seats, skills, placements, checks, confirmed: false, leads: p.leads, roleLeads: p.roleLeads, offline: p.offline };
 };
 
 export const useStations = create<State>((set, get) => ({
-  ...seedState(STATION_FILES, true),
+  // Demo stations and seats (the area master files): local mode only; the api build starts empty.
+  ...seedState(STATION_FILES, __LOCAL_DATA__),
   events: [],
   levels: [],
   imported: false,
@@ -133,7 +139,7 @@ export const useStations = create<State>((set, get) => ({
     if (!seat) return;
     set((s) => ({ seats: s.seats.map((x) => (x.id === seatId ? { ...x, empId } : x.empId === empId ? { ...x, empId: null } : x)) }));
     set((s) => ({ events: [{ id: uid("al"), at: now(), by: getMe().name, empId, seatId, code: seat.code, group: seat.group, how }, ...s.events] }));
-    logActivity({ verb: "allocated", what: `${nameOf(empId)} to ${seatLabel(seat)}, group ${seat.group}`, to: "/stations", shopId: SHOP_ID });
+    logActivity({ verb: "allocated", what: `${nameOf(empId)} to ${seatLabel(seat)}, group ${seat.group}`, to: "/stations", shopId: stationShop() });
     passAreaGate(empId, `Allocated at station ${seatLabel(seat)}`);
   },
   free: (seatId) => {
@@ -154,7 +160,7 @@ export const useStations = create<State>((set, get) => ({
       return old ? { ...old, name: n.name, line: n.line, area: n.area, maru: n.maru, fourM: n.fourM } : newStation(n);
     })]);
     const have = new Set(usePeople.getState().people.map((e) => e.empId));
-    const fresh = p.seats.filter((s) => s.staffId && !have.has(s.staffId)).map((s): Employee => ({ id: empOf(s.staffId!), empId: s.staffId!, name: personName(s.staffId!), shopId: SHOP_ID, categoryId: "RA", shift: s.group, source: "Upload", joined: now(), overrides: {} }));
+    const fresh = p.seats.filter((s) => s.staffId && !have.has(s.staffId)).map((s): Employee => ({ id: empOf(s.staffId!), empId: s.staffId!, name: personName(s.staffId!), shopId: stationShop(), categoryId: "RA", shift: s.group, source: "Upload", joined: now(), overrides: {} }));
     if (fresh.length) usePeople.setState((s) => ({ people: [...s.people, ...fresh] }));
     // People already in the app keep their own id.
     const s = seedState(p, false);
@@ -173,7 +179,7 @@ if (isApi()) {
     allocate: (seatId, empId, how = "allocated") => run(() => local.allocate(seatId, empId, how), () => { if (seat(seatId)) remoteStations.allocate(seatId, empId, how); }),
     free: (seatId) => { const had = !!seat(seatId)?.empId; run(() => local.free(seatId), () => { if (had) remoteStations.free(seatId); }); },
     apply: (items) => run(() => local.apply(items), () => remoteStations.apply(items)),
-    confirm: () => { local.confirm(); remoteStations.confirm(SHOP_ID); },
+    confirm: () => { local.confirm(); remoteStations.confirm(stationShop()); },
   });
   registerSlice("stations", async () => useStations.setState(await loadStations()));
 }
@@ -205,10 +211,10 @@ export const levelOf = (c: Pick<Ctx, "skills" | "batches" | "results"> & Partial
   return lvl;
 };
 export const maruPassed = (c: Pick<Ctx, "people" | "results">, empId: string) =>
-  c.results.some((r) => r.empId === empId && r.trainingId === MARU_ID && r.pass) || c.people.find((e) => e.id === empId)?.overrides[MARU_ID]?.status === "done";
+  c.results.some((r) => r.empId === empId && r.trainingId === maruId() && r.pass) || c.people.find((e) => e.id === empId)?.overrides[maruId()]?.status === "done";
 
 /** The L4 people of a station: level 4 there and on a seat of this group. Several are fine. */
-export const l4Of = (c: Ctx, group: Group, code: string) => c.people.filter((e) => e.shopId === SHOP_ID && levelOf(c, e.id, code) >= 4 && c.seats.find((s) => s.empId === e.id)?.group === group);
+export const l4Of = (c: Ctx, group: Group, code: string) => c.people.filter((e) => e.shopId === stationShop() && levelOf(c, e.id, code) >= 4 && c.seats.find((s) => s.empId === e.id)?.group === group);
 /** The trainee of a station (one at a time). The trainee stays until level 3 there, then the place frees up by itself. */
 export const traineeOf = (c: Ctx, group: Group, code: string) => c.placements.find((p) => p.status === "ojt" && p.group === group && p.code === code && levelOf(c, p.empId, code) < SKILLED);
 /** Who may guide a trainee at a station: an L4 of that station, and the station has no trainee yet. */
@@ -242,7 +248,7 @@ export const verdictFor = (c: Ctx, empId: string, seat: Seat): Verdict => {
   if (!maruPassed(c, empId)) return { kind: "maru", level, missing };
   return have.length >= need ? { kind: "ok", level, missing: [] } : needOjt(c, seat.group, level, missing, empId);
 };
-export const floorPeople = (c: Ctx) => c.people.filter((e) => e.shopId === SHOP_ID && !e.pending && !e.pathwayHold && FLOOR_CATEGORIES.includes(e.categoryId));
+export const floorPeople = (c: Ctx) => c.people.filter((e) => e.shopId === stationShop() && !e.pending && !e.pathwayHold && FLOOR_CATEGORIES.includes(e.categoryId));
 export const seatOf = (c: Ctx, empId: string) => c.seats.find((s) => s.empId === empId);
 
 /** People ranked for one seat: can sit now (L4 first), then needs OJT, then no senior for OJT, then Maru test first. */
@@ -335,10 +341,10 @@ const startOjtLocal = (seatId: string, empId: string, code?: string) => {
   const lead = st.roleLeads.find((l) => l.role === "Line incharge" && l.group === seat.group) ?? st.roleLeads.find((l) => l.role === "Line incharge");
   const evaluatorId = lead && personById(`lic-${lead.staffId}`) ? `lic-${lead.staffId}` : undefined;
   const date = new Date().toISOString().slice(0, 10);
-  const id = useEvaluation.getState().create({ shopId: SHOP_ID, trainingId: OJT_ID, categoryIds: [e.categoryId], employeeIds: [e.id], date, shift: e.shift, venue: `Station ${station}`, kind: "new", evaluatorId });
+  const id = useEvaluation.getState().create({ shopId: stationShop(), trainingId: ojtId(), categoryIds: [e.categoryId], employeeIds: [e.id], date, shift: e.shift, venue: `Station ${station}`, kind: "new", evaluatorId });
   useEvaluation.getState().update(id, (b) => ({ ...b, stationOf: { ...(b.stationOf ?? {}), [e.id]: station } }), `OJT at station ${station} with ${nameOf(m.id)}`);
   // The "Allocated to station" start rule: the OJT training of this station is to be done again for the new station.
-  usePeople.getState().markRetrain(e.id, [OJT_ID], `Allocated to station ${station}`, getMe().name);
+  usePeople.getState().markRetrain(e.id, [ojtId()], `Allocated to station ${station}`, getMe().name);
   useStations.setState((s) => ({
     events: [{ id: uid("al"), at: now(), by: getMe().name, empId: e.id, seatId, code: station, group: seat.group, how: "ojt" as const }, ...s.events],
     placements: [{ id: uid("pl"), empId: e.id, code: station, group: seat.group, mentorId: m.id!, startedAt: now(), batchId: id, status: "ojt" as const }, ...s.placements],
@@ -392,7 +398,7 @@ export const askLevelChange = (empId: string, code: string, to: number, reason: 
   useStations.setState((s) => ({ pendingLevel: { ...s.pendingLevel, [pid]: { reason } } }));
   const e = usePeople.getState().people.find((x) => x.id === empId);
   return useApprovals.getState().submit({
-    kind: "level", shopId: e?.shopId ?? SHOP_ID, parts: [{ kind: "level", id: pid, label: `${nameOf(empId)}, ${code}`, version: "New" }],
+    kind: "level", shopId: e?.shopId ?? stationShop(), parts: [{ kind: "level", id: pid, label: `${nameOf(empId)}, ${code}`, version: "New" }],
     title: `${nameOf(empId)}: ${code} to ${to ? `L${to}` : "not skilled"}`, version: "new", link: `/training/people/${encodeURIComponent(empId)}`, note: reason,
     diff: [{ kind: "changed", section: "Level", label: `${code} level`, before: from ? `L${from}` : "None", after: to ? `L${to}` : "None" }, { kind: "added", section: "Level", label: "Reason", after: reason }],
     steps: DEFAULT_CHAINS.level,
@@ -425,10 +431,10 @@ export const askArea = (upsert: Station[], retire: string[], title: string) => {
     ...retire.map((code): DiffRow => ({ kind: "removed", section: "Stations", label: code, before: list.find((x) => x.code === code)?.name })),
   ];
   if (!diff.length) return null;
-  if (isApi()) remoteStations.askArea(SHOP_ID, upsert, retire, title);
+  if (isApi()) remoteStations.askArea(stationShop(), upsert, retire, title);
   const pid = uid("area");
   useStations.setState((s) => ({ pendingArea: { ...s.pendingArea, [pid]: { upsert, retire } } }));
-  return useApprovals.getState().submit({ kind: "area", shopId: SHOP_ID, parts: [{ kind: "area", id: pid, label: title, version: "New" }], title, version: "new", link: "/stations/stations", note: "", diff, steps: flowSteps("configuration", SHOP_ID) });
+  return useApprovals.getState().submit({ kind: "area", shopId: stationShop(), parts: [{ kind: "area", id: pid, label: title, version: "New" }], title, version: "new", link: "/stations/stations", note: "", diff, steps: flowSteps("configuration", stationShop()) });
 };
 /** Which station rows of a parsed file differ from the app: added, changed, or in the app but not in the file. */
 export const diffStations = (p: Parsed) => {

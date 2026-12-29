@@ -423,7 +423,8 @@ export const sequenceDiff = (a: PathwayDoc | null, b: PathwayDoc | null): DiffRo
 };
 
 /* ---------- Seed ---------- */
-const AS1 = shopById("PA-AS1");
+// Demo pathways: local mode only (the api build drops them; pathways come from the server).
+const AS1 = __LOCAL_DATA__ ? shopById("PA-AS1") : (undefined as unknown as Shop);
 const byCode = (shopId: string, ...codes: string[]) => codes.map((c) => `${shopId}:${c}`);
 const fteJourney = (s: string): Journey => ({
   startTrigger: "join", stationType: "op", resultsWorkflow: "w-results",
@@ -454,10 +455,11 @@ const put = (scope: Scope, codes: [string, Req?, string?][], v: number, history:
   return key;
 };
 const FTE_CODES: [string, Req?, string?][] = [["ENT-01"], ["ENT-02"], ["ENT-03"], ["TR-014"], ["TR-022"], ["TR-063", "Optional"], ["AS1-02"], ["TR-084", "Optional"], ["AS1-TE-022", "Conditional", "Needed before a Maru A or A/AR station"], ["TR-031"], ["AS1-11"], ["AS3-TRN-021", "Conditional", "Needed before OJT L4"], ["AS1-12"], ["PA-202"], ["TR-045", "Conditional", "Only for people who drive plant vehicles"], ["TR-071", "Conditional", "Forklift drivers"]];
-export const FTE_KEY = put(scopeFor(AS1, "FTE"), FTE_CODES, 2, [{ at: hoursAgo(24 * 12), by: "Sanjay Kumar", note: "OJT L4 stage added" }, { at: hoursAgo(24 * 68), by: "R. Sharma", note: "First release" }]);
-export const RA_KEY = put(scopeFor(AS1, "RA"), [["ENT-01"], ["ENT-02"], ["ENT-03"], ["TR-014"], ["TR-022"], ["TR-063"], ["AS1-02"], ["AS1-TE-022", "Conditional", "Needed before a Maru A or A/AR station"], ["TR-031"], ["PA-202"]], 1, [{ at: hoursAgo(24 * 49), by: "R. Sharma", note: "First release" }]);
-export const SUP_KEY = put(scopeFor(AS1, "SUP"), [["ENT-01"], ["ENT-02"], ["ENT-03"], ["TR-084"], ["TR-022"], ["TR-071", "Optional"]], 0, [],
+export const FTE_KEY = !__LOCAL_DATA__ ? "" : put(scopeFor(AS1, "FTE"), FTE_CODES, 2, [{ at: hoursAgo(24 * 12), by: "Sanjay Kumar", note: "OJT L4 stage added" }, { at: hoursAgo(24 * 68), by: "R. Sharma", note: "First release" }]);
+export const RA_KEY = !__LOCAL_DATA__ ? "" : put(scopeFor(AS1, "RA"), [["ENT-01"], ["ENT-02"], ["ENT-03"], ["TR-014"], ["TR-022"], ["TR-063"], ["AS1-02"], ["AS1-TE-022", "Conditional", "Needed before a Maru A or A/AR station"], ["TR-031"], ["PA-202"]], 1, [{ at: hoursAgo(24 * 49), by: "R. Sharma", note: "First release" }]);
+export const SUP_KEY = !__LOCAL_DATA__ ? "" : put(scopeFor(AS1, "SUP"), [["ENT-01"], ["ENT-02"], ["ENT-03"], ["TR-084"], ["TR-022"], ["TR-071", "Optional"]], 0, [],
   (d) => ({ ...d, journey: { ...d.journey, stationType: undefined, stages: [d.journey.stages[0], { ...d.journey.stages[2], name: "Supervisor classroom", batchWorkflow: "w-qa-batch", trainingIds: d.items.filter((i) => !i.trainingId.endsWith("ENT-03")).map((i) => i.trainingId) }] } }));
+if (__LOCAL_DATA__) {
 put(scopeFor(AS1, "GET"), [["ENT-01"], ["ENT-02"], ["ENT-03"], ["TR-014"], ["TR-022"], ["TR-084"], ["AS1-02"], ["TR-031", "Optional"]], 1, [{ at: hoursAgo(24 * 33), by: "Anil Kumar", note: "First release" }]);
 put(scopeFor(AS1, "DET"), [["ENT-01"], ["ENT-02"], ["ENT-03"], ["TR-014"], ["TR-022"], ["TR-063"], ["AS1-02"], ["TR-031"], ["AS1-11"]], 1, [{ at: hoursAgo(24 * 27), by: "Anil Kumar", note: "First release" }]);
 put(scopeFor(AS1, "APP"), [["ENT-01"], ["ENT-02"], ["TR-014"], ["TR-022"], ["TR-063"], ["AS1-02"], ["TR-031"]], 2, [{ at: hoursAgo(24 * 6), by: "Sanjay Kumar", note: "5S added" }, { at: hoursAgo(24 * 55), by: "R. Sharma", note: "First release" }]);
@@ -470,6 +472,7 @@ put(scopeFor(shopById("PC-AS1"), "RA"), [["ENT-01"], ["ENT-02"], ["ENT-03"], ["P
 // A schedule change made yesterday on the FTE pathway (no approval needed).
 // It moves WIS training (the last stage) one day later, so no stage order breaks and the pathway needs no action.
 docs[FTE_KEY] = applySequence(docs[FTE_KEY], (d) => { const it = d.items.find((i) => i.trainingId === "PA-AS1:PA-202"); return it ? { ...d, items: placeItem(d.items, it.trainingId, it.startDay + 1) } : d; }, "Anil Kumar", "WIS training moved one day later");
+}
 
 /* ---------- Store ---------- */
 type State = {
@@ -487,7 +490,11 @@ type State = {
   submit: (key: string, note: string, paperIds: string[]) => void;
 };
 const EMPTY = newDoc<PathwayDoc>(null);
-export const blankJourney = (): Journey => ({ startTrigger: "join", resultsWorkflow: "w-results", stages: [blankStage({ name: "Classroom", needsPrevious: false, evaluators: [ev("ct")], paperBy: "ct" })] });
+/* The prototype names its demo trigger "join" and its demo results workflow "w-results". In api mode a new pathway only
+   names them when the server has them; otherwise it starts with none (the person picks one on the Journey step). */
+const defaultTrigger = () => (!isApi() || useMasters.getState().triggers.some((t) => t.id === "join") ? "join" : "");
+const defaultResults = () => (__LOCAL_DATA__ ? "w-results" : undefined);
+export const blankJourney = (): Journey => ({ startTrigger: defaultTrigger(), resultsWorkflow: defaultResults(), stages: [blankStage({ name: "Classroom", needsPrevious: false, evaluators: [ev("ct")], paperBy: "ct" })] });
 
 /* Papers register here so a pathway can send its changed papers in the same request (avoids a circular import). */
 type PaperHook = { draftsFor: (pathwayKey: string) => string[]; bundle: (ids: string[]) => { parts: Part[]; diff: DiffRow[] }; chain: (ids: string[]) => StepDef[] | null; markSubmitted: (ids: string[], rid: string) => void };

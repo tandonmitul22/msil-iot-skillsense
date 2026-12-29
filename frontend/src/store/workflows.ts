@@ -66,14 +66,14 @@ const st = (action: MraAction, roleId: string, p: Partial<MraStep> = {}): MraSte
 /** The demo shop (Plant A · Assembly Shop 1) has workflows. Every other shop starts with none, so its changes
     go live at once until it sets one up. */
 const DEMO = "PA-AS1";
-const SEED: Record<string, Workflow> = {
+const SEED: Record<string, Workflow> = !__LOCAL_DATA__ ? {} : {
   [`pathway@${DEMO}`]: { type: "mra", name: "Pathway changes", use: "pathway", shopId: DEMO, steps: [st("Make", "sadmin"), st("Review", "mgr"), st("Approve", "tm")] },
   [`configuration@${DEMO}`]: { type: "mra", name: "Topic changes", use: "configuration", shopId: DEMO, steps: [st("Make", "sadmin"), st("Review", "mgr", { skipSelf: true }), st("Approve", "tm")] },
   [`content@${DEMO}`]: { type: "mra", name: "Content", use: "content", shopId: DEMO, steps: [st("Make", "ct"), st("Approve", "sup")] },
   "w-content": { type: "mra", name: "Classroom test paper", use: "paper", shopId: DEMO, defaultFor: { methods: ["Assessment"] }, steps: [st("Make", "ct"), st("Review", "qic"), st("Approve", "tm")] },
   "w-paper-ojt": { type: "mra", name: "OJT checklist", use: "paper", shopId: DEMO, defaultFor: { methods: ["OkNg"] }, steps: [st("Make", "sadmin"), st("Approve", "mgr")] },
 };
-const docs: Record<string, Versioned<Workflow>> = Object.fromEntries(
+const docs: Record<string, Versioned<Workflow>> = !__LOCAL_DATA__ ? {} : Object.fromEntries(
   Object.entries(SEED).map(([id, w], i) => [id, newDoc(w, 1, [{ at: hoursAgo(24 * (40 + i * 9)), by: "Priya Mehta", note: "First release" }])]),
 );
 

@@ -6,7 +6,7 @@ import { navigate } from "@/lib/router";
 import { toast } from "@/store/core";
 import type { Group } from "@/store/stationData";
 import { nameOf, propose, seatLabel, startOjt, useCtx, useStations } from "@/store/stations";
-import { MARU_LINK, lvl, td, th } from "./bits";
+import { maruLink, lvl, td, th } from "./bits";
 
 /** The proposal for one group. Nothing is saved until Accept; Undo drops it. */
 export function AutoAllocate({ group, onClose }: { group: Group; onClose: () => void }) {
@@ -33,7 +33,7 @@ export function AutoAllocate({ group, onClose }: { group: Group; onClose: () => 
               <tr key={l.seat.id} className="border-b border-line last:border-0">
                 <td className={`${td} num font-bold`}>{seatLabel(l.seat)}</td>
                 <td className={td}><Badge tone="bad">Nobody ready</Badge></td>
-                <td className={`${td} text-right`}>{l.step === "nomentor" ? <span className="font-semibold text-warn-ink">{l.reason ?? `No L4 at ${l.code}`}</span> : l.step === "ojt" && l.empId ? <Button size="sm" onClick={() => ojt(l.seat.id, l.empId!, l.code)}>Train {nameOf(l.empId)}</Button> : <Button size="sm" onClick={() => { onClose(); navigate(MARU_LINK); }}>Take the basic test</Button>}</td>
+                <td className={`${td} text-right`}>{l.step === "nomentor" ? <span className="font-semibold text-warn-ink">{l.reason ?? `No L4 at ${l.code}`}</span> : l.step === "ojt" && l.empId ? <Button size="sm" onClick={() => ojt(l.seat.id, l.empId!, l.code)}>Train {nameOf(l.empId)}</Button> : <Button size="sm" onClick={() => { onClose(); navigate(maruLink()); }}>Take the basic test</Button>}</td>
               </tr>
             ))}</tbody>
           </table>

@@ -17,13 +17,16 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Literal
 
+from app.core.config import get_settings
+
 SENIOR_LABEL = "L4"
 SKILLED = 3
 COVER_MIN = 3
-FLOOR_CATEGORIES = ("FTE", "RA", "APP", "CW")
+# MSIL codes from the settings (SKILLSENSE_STATIONS_*), read once at import.
+FLOOR_CATEGORIES = tuple(get_settings().stations_floor_categories)
 AREA_GATE = "Area / line allocation"
-MARU_CODE = "AS1-TE-022"
-OJT_CODE = "TR-031"
+MARU_CODE = get_settings().stations_maru_code
+OJT_CODE = get_settings().stations_ojt_code
 
 VerdictKind = Literal["ok", "ojt", "nomentor", "maru"]
 GroupLiteral = Literal["A", "B"]

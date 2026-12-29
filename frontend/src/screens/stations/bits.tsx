@@ -1,7 +1,7 @@
 ﻿import { Badge } from "@/ui";
-import { MARU_ID, nameOf, type Verdict } from "@/store/stations";
+import { maruId, nameOf, type Verdict } from "@/store/stations";
 
-export const MARU_LINK = `/training/new?t=${encodeURIComponent(MARU_ID)}`;
+export const maruLink = () => `/training/new?t=${encodeURIComponent(maruId())}`;
 export const lvl = (n: number) => `L${n}`;
 
 /** One chip per verdict, in plain words: ready (with the level), needs training, needs the basic (Maru) test first. */

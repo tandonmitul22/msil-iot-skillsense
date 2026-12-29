@@ -6,7 +6,7 @@ import type { ApprovalKind, Comment, DiffRow, Part, Request, Step } from "@/stor
 import { plantId } from "../auth";
 import { readAll } from "../client";
 import * as api from "../endpoints";
-import { assessmentKeys, paperKeys, pathwayKeys, realId, shopKeys, trainingKeys, type KeyMap } from "../idmap";
+import { apiId, assessmentKeys, paperKeys, pathwayKeys, shopKeys, trainingKeys, type KeyMap } from "../idmap";
 import { sendWrite, type SliceName } from "../remote";
 import type * as S from "../schema";
 
@@ -63,15 +63,15 @@ const AFTER: SliceName[] = ["approvals", "trainings", "pathways", "papers", "ass
 
 export const remoteApprovals = {
   approve(id: string, note?: string): void {
-    sendWrite("Approving", () => api.approveRequest(plantId(), realId(id), { note }), { reload: AFTER, reloadOnDone: true });
+    sendWrite("Approving", () => api.approveRequest(plantId(), apiId("approval request", id), { note }), { reload: AFTER, reloadOnDone: true });
   },
   sendBack(id: string, note: string): void {
-    sendWrite("Sending back", () => api.sendBackRequest(plantId(), realId(id), { note }), { reload: AFTER, reloadOnDone: true });
+    sendWrite("Sending back", () => api.sendBackRequest(plantId(), apiId("approval request", id), { note }), { reload: AFTER, reloadOnDone: true });
   },
   withdraw(id: string): void {
-    sendWrite("Withdrawing", () => api.withdrawRequest(plantId(), realId(id)), { reload: AFTER, reloadOnDone: true });
+    sendWrite("Withdrawing", () => api.withdrawRequest(plantId(), apiId("approval request", id)), { reload: AFTER, reloadOnDone: true });
   },
   comment(id: string, text: string): void {
-    sendWrite("Adding the comment", () => api.commentRequest(plantId(), realId(id), { text }), { reload: ["approvals"], reloadOnDone: true });
+    sendWrite("Adding the comment", () => api.commentRequest(plantId(), apiId("approval request", id), { text }), { reload: ["approvals"], reloadOnDone: true });
   },
 };

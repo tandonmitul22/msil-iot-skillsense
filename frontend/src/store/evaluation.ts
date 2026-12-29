@@ -690,7 +690,7 @@ export const formRetrain = (shopId: string, trainingId: string, due: RetrainDue[
   const focus = whole ? [] : [...new Set(due.flatMap((d) => d.focus))];
   const last = useEvaluation.getState().batches.find((b) => b.trainingId === trainingId);
   return run(() => useEvaluation.getState().create({
-    shopId, trainingId, categoryIds: [], employeeIds: due.map((d) => d.empId), date, shift: last?.shift ?? "A", venue: last?.venue ?? "Training room 2", kind: "new",
+    shopId, trainingId, categoryIds: [], employeeIds: due.map((d) => d.empId), date, shift: last?.shift ?? "A", venue: last?.venue ?? (__LOCAL_DATA__ ? "Training room 2" : ""), kind: "new",
     name: `${t.name} · re-training${focus.length ? `: ${focus.join(", ")}` : ""}`,
     // Each person's retest: their own failed sub-topics when the workflow says so, even if the whole training is re-taught.
     focus, retestScope: rule.retest, retestOnly: due.some((d) => d.retest.length) ? Object.fromEntries(due.filter((d) => d.retest.length).map((d) => [d.empId, d.retest])) : undefined,
@@ -1335,8 +1335,8 @@ export const useRefreshersDue = (shopId: string, limit?: string) => {
   return useMemo(() => { void tr; return refreshersDue(shopId, people, batches, results, limit); }, [people, batches, results, tr, shopId, limit]);
 };
 
-/* ---------- Seed (Plant A · Assembly Shop 1) ---------- */
-(() => {
+/* ---------- Seed (Plant A · Assembly Shop 1): local mode only, the api build drops it ---------- */
+if (__LOCAL_DATA__) (() => {
   const SHOP = "PA-AS1";
   const people = usePeople.getState().people;
   const idOf = (empId: string) => people.find((p) => p.empId === empId)?.id ?? empId;

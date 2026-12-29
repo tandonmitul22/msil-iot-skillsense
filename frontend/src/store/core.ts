@@ -16,8 +16,9 @@ type Session = {
   setAi: (on: boolean) => void;
 };
 export const useSession = create<Session>((set) => ({
-  personId: "anil",
-  shopId: "PA-AS1",
+  // Local mode signs in as the demo shop admin; the api build starts empty and the org load sets both.
+  personId: __LOCAL_DATA__ ? "anil" : "",
+  shopId: __LOCAL_DATA__ ? "PA-AS1" : "",
   ai: true,
   setPerson: (id) =>
     set((s) => {
@@ -59,7 +60,7 @@ export const toast = (text: string, opts: Omit<Toast, "id" | "text"> = {}) => us
 export type Activity = { id: string; at: string; by: string; verb: string; what: string; shopId: string; to?: string };
 type ActivityState = { list: Activity[]; log: (a: Omit<Activity, "id" | "at" | "by" | "shopId"> & { by?: string; shopId?: string }) => void };
 export const useActivity = create<ActivityState>((set) => ({
-  list: [
+  list: !__LOCAL_DATA__ ? [] : [
     { id: "a1", at: hoursAgo(2), by: "Sanjay Kumar", verb: "approved", what: "Line Walk Orientation v1", shopId: "PA-AS1", to: "/trainings" },
     { id: "a2", at: hoursAgo(5), by: "Sanjay Kumar", verb: "returned", what: "5S Workplace Basics (Edit)", shopId: "PA-AS1", to: "/trainings" },
     { id: "a3", at: hoursAgo(26), by: "Anil Kumar", verb: "moved", what: "Driving Skill to Day 2 in the FTE pathway", shopId: "PA-AS1", to: "/pathways" },

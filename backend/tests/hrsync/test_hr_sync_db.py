@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import sqlite3
 import uuid
 from datetime import UTC, date, datetime, timedelta, timezone
@@ -25,6 +26,7 @@ from tests.hrsync.test_units import SAMPLE
 
 IST = timezone(timedelta(hours=5, minutes=30))
 SHOP_MAP = {"AS3": "PA-AS1"}
+SHOP_MAP_ENV = json.dumps(SHOP_MAP)
 
 
 @pytest.fixture
@@ -175,7 +177,10 @@ def _run(db: Session, plant: Plant, mode: hr_sync.Mode | None = None) -> JobRun:
 def test_csv_sample_full_then_delta(db: Session, pa: Plant, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     src = tmp_path / "hr.csv"
     _write_sample(src, pa.code)
-    _use(monkeypatch, SKILLSENSE_HR_SOURCE="csv", SKILLSENSE_HR_SAMPLE_PATH=str(src))
+    # The dev sample names department AS3; an install sets its own map (no default since wave 5).
+    _use(
+        monkeypatch, SKILLSENSE_HR_SOURCE="csv", SKILLSENSE_HR_SAMPLE_PATH=str(src), SKILLSENSE_HR_SHOP_MAP=SHOP_MAP_ENV
+    )
     first = _run(db, pa, "full")
     wm = datetime(2026, 12, 28, 9, 30, tzinfo=IST)
     assert (first.status, first.mode, first.watermark) == ("done", "full", wm)
@@ -312,7 +317,7 @@ def test_reads_a_sql_view(tmp_path: Path, db: Session, w: World, monkeypatch: py
     assert [r["emp_no"] for r in rows] == ["EMP-7001"]
     with pytest.raises(ValueError):
         hr_sync.fetch_rows(f"sqlite:///{src.as_posix()}", "x; DROP TABLE hr", w.plant.code)
-    _use(monkeypatch, HR_SOURCE_URL=f"sqlite:///{src.as_posix()}")
+    _use(monkeypatch, HR_SOURCE_URL=f"sqlite:///{src.as_posix()}", SKILLSENSE_HR_SHOP_MAP=SHOP_MAP_ENV)
     run = run_job(db, "hr-sync", w.plant.id)
     assert run.status == "done" and run.summary == "1 new, 0 updated, 0 left, 0 skipped, 0 not mapped"
     assert (run.mode, run.watermark) == ("full", None)  # no updated_at column: nothing to resume from

@@ -32,7 +32,7 @@ type State = {
   assign: (missingId: string, empIds: string[], categoryId: string) => void;
 };
 
-const SEED_GROUPS: Record<string, PathwayGroup[]> = {
+const SEED_GROUPS: Record<string, PathwayGroup[]> = !__LOCAL_DATA__ ? {} : {
   "PA-AS1": [{ id: "pg-prod", name: "Production", color: GROUP_COLORS[0] }, { id: "pg-sup", name: "Supervisory", color: GROUP_COLORS[1] }],
 };
 const SEED_PLACED = (keys: { key: string; categoryId: string; shopId: string }[]) =>
@@ -67,4 +67,4 @@ export const usePathwayGroups = create<State>((set, get) => ({
 }));
 if (isApi()) registerSlice("pathwayGroups", async () => usePathwayGroups.setState(await loadPathwayGroups()));
 // Seed: Assembly Shop 1's pathways sit in its two categories; other shops have none yet, so they are asked to define them.
-usePathwayGroups.setState({ placed: SEED_PLACED(Object.entries(usePathways.getState().docs).map(([key, d]) => { const sc = (d.live ?? d.draft)!.scope; return { key, categoryId: sc.categoryId, shopId: sc.shopId }; })) });
+if (__LOCAL_DATA__) usePathwayGroups.setState({ placed: SEED_PLACED(Object.entries(usePathways.getState().docs).map(([key, d]) => { const sc = (d.live ?? d.draft)!.scope; return { key, categoryId: sc.categoryId, shopId: sc.shopId }; })) });

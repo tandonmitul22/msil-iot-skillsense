@@ -9,7 +9,7 @@ import type { Answer, ApprovalStep, Attempt, Batch, BatchStatus, BatchTest, Fina
 import { plantId } from "../auth";
 import { readAll } from "../client";
 import * as api from "../endpoints";
-import { categoryKeys, outcomeKeys, realId, shopKeys, trainingKeys } from "../idmap";
+import { apiId, apiIdOpt, categoryKeys, isUuid, outcomeKeys, realId, shopKeys, trainingKeys, UnknownIdError } from "../idmap";
 import { followId, sendWrite, type SliceName } from "../remote";
 import type * as S from "../schema";
 import { batchSessionKey, closeSession, ensureAttempt, keepAttempt, keepSession, saveAnswer, setMarks, submitAttempt } from "./exam";
@@ -129,8 +129,8 @@ export async function loadEvaluation(): Promise<{ batches: Batch[]; results: Res
 /* ---------- store to wire ---------- */
 
 const testBody = (t: BatchTest): S.BatchTest => ({ test_key: t.id, name: t.name, topics: t.topics, day: t.day });
-const bid = (id: string) => realId(id);
-const emp = (id: string) => realId(id);
+const bid = (id: string) => apiId("batch", id);
+const emp = (id: string) => apiId("person", id);
 const reload = { reload: ["evaluation" as SliceName] };
 // Result approval, retests and decisions write results, levels, notices and the people's standing.
 const AFTER_RESULTS: SliceName[] = ["evaluation", "approvals", "notices", "stations", "people"];
@@ -140,7 +140,11 @@ const send = (label: string, call: () => Promise<unknown>, more: { reloadOnDone?
 /** A direct update(id, fn) from a screen: one request per intent the table lists (action-to-endpoint.md). */
 function sendUpdate(before: Batch, after: Batch): void {
   const p = plantId();
-  const id = bid(after.id);
+  if (!isUuid(realId(after.id))) {
+    sendWrite("Saving the batch", () => Promise.reject(new UnknownIdError("batch", after.id)), reload);
+    return;
+  }
+  const id = realId(after.id);
   if (JSON.stringify(before.delivered) !== JSON.stringify(after.delivered)) {
     send("Saving the taught topics", () => api.setDeliveredTopics(p, id, { topics: after.delivered }));
   }
@@ -150,7 +154,7 @@ function sendUpdate(before: Batch, after: Batch): void {
   if (before.shift !== after.shift) header.shift = after.shift;
   if (before.venue !== after.venue) header.venue = after.venue;
   if (before.evaluatorId !== after.evaluatorId) header.evaluator_id = after.evaluatorId;
-  if (Object.keys(header).length) send("Saving the batch", () => api.updateBatch(p, id, header));
+  if (Object.keys(header).length) send("Saving the batch", () => api.updateBatch(p, id, { ...header, ...(header.evaluator_id ? { evaluator_id: emp(header.evaluator_id) } : {}) }));
   for (const e of after.employeeIds) {
     const m: S.BatchMemberPatch = {};
     if (before.stationOf?.[e] !== after.stationOf?.[e]) m.station_code = after.stationOf?.[e] ?? null;
@@ -170,7 +174,7 @@ export const remoteEvaluation = {
   update: sendUpdate,
   /** NewBatch "retest only" marks every topic taught right after the create; that goes as its delivered-topics PUT. */
   create(localId: string, b: Batch, p: NewBatch): void {
-    const body: S.BatchCreate = {
+    const body = (): S.BatchCreate => ({
       shop_id: shopKeys.toApi(b.shopId),
       training_id: trainingKeys.toApi(realId(b.trainingId)),
       name: b.name,
@@ -180,7 +184,7 @@ export const remoteEvaluation = {
       start_on: b.date,
       shift: b.shift,
       venue: b.venue,
-      evaluator_id: p.evaluatorId ? realId(p.evaluatorId) : undefined,
+      evaluator_id: apiIdOpt("person", p.evaluatorId) ?? undefined,
       days: b.days,
       plan: b.plan as Record<string, number[]> | undefined,
       offsets: b.offsets,
@@ -190,9 +194,9 @@ export const remoteEvaluation = {
       retest_scope: b.retestScope,
       retrain_round: b.retrainRound,
       retest_only: b.retestOnly,
-    };
+    });
     // Forming a batch may need approval to start (server side): approvals change too.
-    sendWrite(`Forming ${b.name}`, () => api.createBatch(plantId(), body), { reload: ["evaluation", "approvals"], reloadOnDone: true, onDone: (res) => followId(localId, res.id) });
+    sendWrite(`Forming ${b.name}`, () => api.createBatch(plantId(), body()), { reload: ["evaluation", "approvals"], reloadOnDone: true, onDone: (res) => followId(localId, res.id) });
   },
   addPeople(id: string, empIds: string[]): void {
     send("Adding people", () => api.addBatchMembers(plantId(), bid(id), { employee_ids: empIds.map(emp) }));

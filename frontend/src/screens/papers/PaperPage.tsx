@@ -87,7 +87,7 @@ export default function PaperPage({ id }: { id: string }) {
         {w && !ojt && !okng && w.questions.length > 0 && <Button variant="ghost" onClick={() => setPreview(true)}><Eye /> Preview</Button>}
         <Button variant="ghost" onClick={() => setHist(true)}><History /> History</Button>
         {!locked && !ojt && !okng && w && <Button onClick={() => setImporting(true)}><FileSpreadsheet /> Bulk upload</Button>}
-        {!locked && !ojt && !okng && w && ai && <Button variant="ai" onClick={() => setGen(true)}><Sparkles /> From PPT</Button>}
+        {__LOCAL_DATA__ && !locked && !ojt && !okng && w && ai && <Button variant="ai" onClick={() => setGen(true)}><Sparkles /> From PPT</Button>}
         {can && d.draft && !d.requestId && <HoldButton variant="ghost" onDone={() => P.discard(id)} label="Discard the draft"><Trash2 /> Discard</HoldButton>}
         {can && d.draft && !d.requestId && <Button variant="primary" size="lg" onClick={() => setSend(true)}><Send /> Send</Button>}
         {d.requestId && <Link to={`/approvals/${d.requestId}`} className="inline-flex h-ctl items-center gap-2 rounded-full bg-info-soft px-4 font-bold text-info"><Clock className="size-4" /> In review</Link>}
@@ -119,7 +119,7 @@ export default function PaperPage({ id }: { id: string }) {
       ) : (
         <div className="mt-2">
           <QuestionEditor paper={w} kind={kind} subtopics={subtopics} issues={issues} locked={locked} sel={sel} setSel={setSel} onChange={(p) => edit(() => p)}
-            emptyActions={!okng && <><Button variant="primary" onClick={() => setImporting(true)}><FileSpreadsheet /> Bulk upload</Button>{ai && <Button variant="ai" onClick={() => setGen(true)}><Sparkles /> From PPT</Button>}</>}
+            emptyActions={!okng && <><Button variant="primary" onClick={() => setImporting(true)}><FileSpreadsheet /> Bulk upload</Button>{__LOCAL_DATA__ && ai && <Button variant="ai" onClick={() => setGen(true)}><Sparkles /> From PPT</Button>}</>}
             toolbar={<>
               <span className="font-semibold text-fg-2"><span className="num text-fg">{w.questions.length}</span> {okng ? (w.questions.length === 1 ? "check point" : "check points") : (w.questions.length === 1 ? "question" : "questions")}{!okng && <> · <span className="num text-fg">{totalMarks(w.questions)}</span> marks</>}</span>
               {!okng && <>
@@ -144,7 +144,7 @@ export default function PaperPage({ id }: { id: string }) {
         </Dialog>
       )}
       {importing && w && <ImportDialog paper={w} subtopics={subtopics} lang={w.settings.outLang} onClose={() => setImporting(false)} onDone={(p) => edit(() => p)} />}
-      {gen && w && <GenerateDialog training={t} paper={w} onClose={() => setGen(false)} onGoMaterial={() => navigate(`/trainings/${encodeURIComponent(t.id)}`)} onAccept={(qs) => edit((p) => ({ ...p, questions: [...p.questions, ...qs] }))} />}
+      {__LOCAL_DATA__ && gen && w && <GenerateDialog training={t} paper={w} onClose={() => setGen(false)} onGoMaterial={() => navigate(`/trainings/${encodeURIComponent(t.id)}`)} onAccept={(qs) => edit((p) => ({ ...p, questions: [...p.questions, ...qs] }))} />}
       {preview && w && <PreviewDialog paper={w} title={title} order={subtopics} onClose={() => setPreview(false)} />}
     </Page>
   );
@@ -159,7 +159,7 @@ function StartPanel({ can, owner, ojt, okng, ai, source, onBlank, onCopy, onImpo
       <div className="grid grid-cols-2 gap-2">
         {source && <Tile on={false} onClick={onCopy} icon={<Copy />} label="Copy another category's" note={source.label} />}
         {!simple && <Tile on={false} onClick={onImport} icon={<FileSpreadsheet />} label="Bulk upload" note="Fill the template" />}
-        {!simple && ai && <Tile on={false} onClick={onGen} icon={<Sparkles />} label="From the PPT" note="AI writes, you check" tone="ai" />}
+        {__LOCAL_DATA__ && !simple && ai && <Tile on={false} onClick={onGen} icon={<Sparkles />} label="From the PPT" note="AI writes, you check" tone="ai" />}
         <Tile on={false} onClick={onBlank} icon={<FilePlus2 />} label={ojt ? "Build from WIS" : "Start blank"} note={ojt ? "Steps from the station's WIS" : okng ? "Add check points yourself" : "Add questions yourself"} />
       </div>
     </div>

@@ -23,13 +23,14 @@ export type Employee = { id: string; empId: string; name: string; shopId: string
   pending?: string };
 export type Batch = { id: string; name: string; shopId: string; categoryId: string; start: string; shift: "A" | "B" | "C" };
 
-const E = (empId: string, name: string, categoryId: string, shift: Employee["shift"], batchId?: string, source: Employee["source"] = "HR", days = 10): Employee => ({ id: uid("emp"), empId, name, shopId: "PA-AS1", categoryId, shift, batchId, source, joined: hoursAgo(24 * days), overrides: {} });
-const BATCHES: Batch[] = [
+const E = (empId: string, name: string, categoryId: string, shift: Employee["shift"], batchId?: string, source: Employee["source"] = "HR", days = 10): Employee => ({ id: uid("emp"), empId, name, shopId: __LOCAL_DATA__ ? "PA-AS1" : "", categoryId, shift, batchId, source, joined: hoursAgo(24 * days), overrides: {} });
+// Demo people and intake batches: local mode only (the api build drops them; both come from the server).
+const BATCHES: Batch[] = !__LOCAL_DATA__ ? [] : [
   { id: "B-1207", name: "B-1207 · FTE December", shopId: "PA-AS1", categoryId: "FTE", start: "2026-12-07", shift: "A" },
   { id: "B-1214", name: "B-1214 · RA December", shopId: "PA-AS1", categoryId: "RA", start: "2026-12-14", shift: "B" },
   { id: "B-0105", name: "B-0105 · FTE January", shopId: "PA-AS1", categoryId: "FTE", start: "2027-01-05", shift: "A" },
 ];
-const PEOPLE: Employee[] = [
+const PEOPLE: Employee[] = !__LOCAL_DATA__ ? [] : [
   E("EMP-4101", "Ajay Verma", "FTE", "A", "B-1207"), E("EMP-4102", "Lalita Kumari", "FTE", "A", "B-1207"), E("EMP-4103", "Rohit Saini", "FTE", "A", "B-1207"),
   E("EMP-4104", "Pooja Yadav", "FTE", "A", "B-1207"), E("EMP-4105", "Deepak Chauhan", "FTE", "A", "B-1207", "Upload"), E("EMP-4106", "Manish Rawat", "FTE", "A", "B-1207"),
   E("EMP-4210", "Sonu Prajapati", "RA", "B", "B-1214"), E("EMP-4211", "Kiran Bisht", "RA", "B", "B-1214"), E("EMP-4212", "Arjun Mehra", "RA", "B", "B-1214", "Manual", 2),
@@ -41,15 +42,17 @@ const PEOPLE: Employee[] = [
   E("EMP-3005", "Suresh Pal", "SUP", "A", undefined, "HR", 700), E("EMP-3012", "Rekha Nair", "SUP", "B", undefined, "HR", 650),
 ];
 // Deepak worked at Plant B and already did Basic Safety and MSTA.
+if (__LOCAL_DATA__) {
 PEOPLE[4].overrides = { "PA-AS1:ENT-01": { status: "done", reason: "Completed at Plant B in Oct 2026", by: "Anil Kumar", at: hoursAgo(30) }, "PA-AS1:ENT-03": { status: "done", reason: "MSTA done at Plant B", by: "Anil Kumar", at: hoursAgo(30) } };
 PEOPLE[1].overrides = { "PA-AS1:TR-045": { status: "skip", reason: "Does not operate plant vehicles", by: "Anil Kumar", at: hoursAgo(50) } };
+}
 
 // People on the station seats (deployment master). The files hold staff IDs only; names are placeholders.
 // They joined long ago, and the results seed gives them their earlier trainings.
 import { STATION_FILES } from "@/data/org";
 import { nameFor } from "./stationData";
-PEOPLE.push(...[...new Map(STATION_FILES.seats.filter((s) => s.staffId).map((s) => [s.staffId!, s])).values()].map((s): Employee => ({
-  id: `emp-${s.staffId}`, empId: s.staffId!, name: nameFor(s.staffId!), shopId: "PA-AS1", categoryId: "RA", shift: s.group, source: "HR", joined: hoursAgo(24 * 400), overrides: {},
+if (__LOCAL_DATA__) PEOPLE.push(...[...new Map(STATION_FILES.seats.filter((s) => s.staffId).map((s) => [s.staffId!, s])).values()].map((s): Employee => ({
+  id: `emp-${s.staffId}`, empId: s.staffId!, name: nameFor(s.staffId!), shopId: __LOCAL_DATA__ ? "PA-AS1" : "", categoryId: "RA", shift: s.group, source: "HR", joined: hoursAgo(24 * 400), overrides: {},
 })));
 
 type State = {
@@ -71,8 +74,8 @@ type State = {
 export const usePeople = create<State>((set, get) => ({
   people: PEOPLE,
   batches: BATCHES,
-  lastSync: hoursAgo(11),
-  pendingHr: 2,
+  lastSync: __LOCAL_DATA__ ? hoursAgo(11) : "",
+  pendingHr: __LOCAL_DATA__ ? 2 : 0,
   add: (e) => { const id = uid("emp"); set((s) => ({ people: [...s.people, { ...e, id, joined: now(), overrides: {} }] })); logActivity({ verb: "added", what: `${e.name} to People`, to: "/training" }); askToAdd([id]); if (isApi()) remotePeople.add(id, e); },
   update: (id, p) => { set((s) => ({ people: s.people.map((x) => (x.id === id ? { ...x, ...p } : x)) })); if (isApi()) remotePeople.update(id, p); },
   remove: (ids) => { set((s) => ({ people: s.people.filter((x) => !ids.includes(x.id)) })); logActivity({ verb: "removed", what: `${ids.length} people`, to: "/training" }); if (isApi()) remotePeople.remove(ids); },

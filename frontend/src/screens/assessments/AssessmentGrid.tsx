@@ -241,7 +241,7 @@ function ApproveStep({ run, left, me, onTest }: { run: Run; left: number; me: { 
         ))}
       </ol>
       {!run.final && pending && (mine ? <div><Button variant="primary" size="lg" onClick={() => A.approveRun(run.id)}><Check /> Approve results</Button></div>
-        : <p className="rounded-[14px] bg-subtle px-3 py-2.5 text-fg-2">Waiting for <b>{roleName(pending.roleId)}</b>. Switch user (top right) to approve as them.</p>)}
+        : <p className="rounded-[14px] bg-subtle px-3 py-2.5 text-fg-2">Waiting for <b>{roleName(pending.roleId)}</b>.{__LOCAL_DATA__ && " Switch user (top right) to approve as them."}</p>)}
       {run.final && <p className="flex items-center gap-2 text-ok"><CircleCheck className="size-5" />Results are final and on each trainee's profile.</p>}
     </Panel>
   );

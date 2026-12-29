@@ -59,7 +59,7 @@ type State = {
 };
 // Demo shop: the shop admin checks refresher trainings (a month early), the classroom trainer forms the batches.
 export const useRefreshers = create<State>((set) => ({
-  flows: { "PA-AS1": { check: { roleId: "sadmin", before: { n: 1, unit: "months" }, wait: { n: 7, unit: "days" } }, batch: { roleId: "ct", wait: { n: 7, unit: "days" } } } },
+  flows: !__LOCAL_DATA__ ? ({} as Record<string, RefresherFlow>) : { "PA-AS1": { check: { roleId: "sadmin", before: { n: 1, unit: "months" }, wait: { n: 7, unit: "days" } }, batch: { roleId: "ct", wait: { n: 7, unit: "days" } } } },
   tasks: [],
   setFlow: (shopId, f) => { set((s) => { const flows = { ...s.flows }; if (f) flows[shopId] = normFlow(f); else delete flows[shopId]; return { flows, tasks: f ? s.tasks : s.tasks.filter((t) => t.shopId !== shopId || t.status !== "open") }; }); if (isApi()) remoteRefreshers.setFlow(shopId, f && normFlow(f)); },
   reviewed: (taskId, note = "No changes needed") => { set((s) => ({ tasks: s.tasks.map((t) => (t.id === taskId && t.status === "open" ? { ...t, status: "done", closedOn: today(), made: note } : t)) })); if (isApi()) remoteRefreshers.reviewed(taskId, note); },
@@ -119,7 +119,7 @@ export const runRefreshers = (shopId = getShopId(), now = today()): string[] => 
         tasks.push({ id: uid("rft"), shopId, step: "batch", trainingId: t.id, groupKey: g.key, name: g.name, due: g.due, at: now, autoOn: f.batch.wait ? addLead(now, f.batch.wait) : undefined, people: idsOf(f.batch.roleId, shopId, f.batch.people), status: "open" });
         did.push(`Notified: form the refresher batch for ${g.name}`);
       } else if (open.autoOn && open.autoOn <= now) {
-        const bid = useEvaluation.getState().create({ shopId, trainingId: live.id, categoryIds: [], employeeIds: g.empIds, date: g.due > now ? g.due : now, shift: "A", venue: "Training room 2", kind: "refresher" });
+        const bid = useEvaluation.getState().create({ shopId, trainingId: live.id, categoryIds: [], employeeIds: g.empIds, date: g.due > now ? g.due : now, shift: "A", venue: __LOCAL_DATA__ ? "Training room 2" : "", kind: "refresher" });
         close(open, "auto", bid);
         logActivity({ verb: "formed", what: `refresher batch of ${live.name} automatically (${g.empIds.length} people)`, to: batchPath({ id: bid }), shopId, by: "Skillsense" });
         did.push(`Formed automatically: ${live.name} batch for ${g.empIds.length} people`);

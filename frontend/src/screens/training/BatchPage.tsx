@@ -1,7 +1,6 @@
 import { Fragment, useState } from "react";
 import { ArrowRight, CalendarRange, Check, ChevronLeft, ChevronRight, CircleCheck, CircleDashed, ClipboardList, Clock, Download, KeyRound, Lock, Monitor, Pencil, Plus, Presentation, Printer, QrCode, RotateCcw, Search, Send, Sparkles, Trash2, TriangleAlert, Undo2, UserCheck, Users, UserX } from "lucide-react";
 import { Page } from "@/app/Page";
-import { isApi } from "@/api/mode";
 import { cn } from "@/lib/cn";
 import { navigate } from "@/lib/router";
 import { downloadCsv } from "@/lib/sheets";
@@ -109,7 +108,7 @@ export default function BatchPage({ id }: { id: string }) {
           ? <div className="flex items-center gap-3 rounded-[14px] bg-info-soft px-4 py-2.5 text-info"><Clock className="size-4 shrink-0" /><b className="flex-1">Waiting for approval to start</b><Button size="sm" onClick={() => navigate(`/approvals/${b.hold!.requestId}`)}>Open</Button></div>
           : <div className="flex items-center gap-3 rounded-[14px] bg-warn-soft px-4 py-2.5 text-warn-ink"><Undo2 className="size-4 shrink-0" /><span className="flex-1"><b>Sent back</b>{b.hold.note ? ` · ${b.hold.note}` : ""}</span><Button size="sm" variant="primary" onClick={() => askToStart(b.id)}><Send /> Send again</Button></div>)}
         {!run && !b.hold && cur !== "approval" && (
-          <p className="flex items-center gap-2 rounded-[14px] bg-subtle px-3 py-2.5 text-fg-2"><Lock className="size-4 shrink-0" />View only. <b>{evaluatorName(b)}</b> ({roleName(conductRole(b))}) runs this batch. Switch user (top right) to act as them.</p>
+          <p className="flex items-center gap-2 rounded-[14px] bg-subtle px-3 py-2.5 text-fg-2"><Lock className="size-4 shrink-0" />View only. <b>{evaluatorName(b)}</b> ({roleName(conductRole(b))}) runs this batch.{__LOCAL_DATA__ && " Switch user (top right) to act as them."}</p>
         )}
         {/* A disabled fieldset switches off every button and field inside it for people who may not run the batch. */}
         <fieldset disabled={!run} className="contents">
@@ -332,7 +331,7 @@ function TestTab({ b, t, trainees, onDesk, onPlan, onClosed }: { b: Batch; t: Tr
         {b.limit && <p className="t-meta">Time limit: {b.limit.min} minutes each{b.share === "desk" ? ", counted from the first question" : ""}.</p>}
         <Button variant="primary" onClick={() => navigate(`/training/monitor/batch/${encodeURIComponent(b.id)}`)}><Monitor /> Open test monitor</Button>
         <Button variant="secondary" onClick={onDesk}><Monitor /> Take it on this desktop</Button>
-        {!isApi() && <Button variant="ai" onClick={() => E.simulateAll(b.id)}><Sparkles /> Simulate answers (prototype)</Button>}
+        {__LOCAL_DATA__ && <Button variant="ai" onClick={() => E.simulateAll(b.id)}><Sparkles /> Simulate answers (prototype)</Button>}
       </Panel>
       <Panel tone="lane-c" title={`${f.submitted} of ${trainees.length} submitted`} aside={<Button variant="primary" onClick={close}><Check /> {b.status === "Pre-test open" ? "Close pre-test" : "Close test"}</Button>}>
         <ul className="grid grid-cols-2 gap-1.5">
@@ -799,7 +798,7 @@ function ApprovalTab({ b, t }: { b: Batch; t: Training }) {
           {secondTestAllowed(b) && failed > 0 && <Button onClick={() => setSecond(true)}><Undo2 /> Order a second test ({failed})</Button>}
           {b.secondTest && <span className="t-meta">A second test was already held for this batch{resultRoles(b).length ? `, so ${resultRoles(b).map(roleName).join(" → ")} gives the final approval` : ""}.</span>}
         </div>
-      ) : <p className="rounded-[14px] bg-subtle px-3 py-2.5 text-fg-2">Waiting for <b>{approverName(cur, b.shopId)}</b> ({roleName(cur.roleId)}). Switch user (top right) to approve as them.</p>)}
+      ) : <p className="rounded-[14px] bg-subtle px-3 py-2.5 text-fg-2">Waiting for <b>{approverName(cur, b.shopId)}</b> ({roleName(cur.roleId)}).{__LOCAL_DATA__ && " Switch user (top right) to approve as them."}</p>)}
       {b.status === "Done" && <p className="flex items-center gap-2 text-ok"><CircleCheck className="size-5" />Results are final and on each trainee's profile.</p>}
       {second && (
         <Dialog open onClose={() => setSecond(false)} width={480} title="Order a second test" description={`For the ${plural(failed, "person", "people")} who did not pass. Allowed once per batch.`}

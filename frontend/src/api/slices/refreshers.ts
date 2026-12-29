@@ -5,7 +5,7 @@ import type { Lead, RefresherFlow, RefresherTask } from "@/store/refreshers";
 import { plantId } from "../auth";
 import { isApiError, readAll } from "../client";
 import * as api from "../endpoints";
-import { shopKeys, trainingKeys } from "../idmap";
+import { apiId, shopKeys, trainingKeys } from "../idmap";
 import { sendWrite } from "../remote";
 import type * as S from "../schema";
 
@@ -53,11 +53,10 @@ export async function loadRefreshers(): Promise<{ flows: Record<string, Refreshe
 
 export const remoteRefreshers = {
   setFlow(shopId: string, f: RefresherFlow | null): void {
-    const shop = shopKeys.toApi(shopId);
-    if (f) sendWrite("Saving the refresher workflow", () => api.setRefresherFlow(plantId(), shop, flowBody(shopId, f)), { reload: ["refreshers"], coalesce: `refresher-flow:${shopId}` });
-    else sendWrite("Turning the refresher workflow off", () => api.deleteRefresherFlow(plantId(), shop), { reload: ["refreshers"], reloadOnDone: true });
+    if (f) sendWrite("Saving the refresher workflow", () => api.setRefresherFlow(plantId(), shopKeys.toApi(shopId), flowBody(shopId, f)), { reload: ["refreshers"], coalesce: `refresher-flow:${shopId}` });
+    else sendWrite("Turning the refresher workflow off", () => api.deleteRefresherFlow(plantId(), shopKeys.toApi(shopId)), { reload: ["refreshers"], reloadOnDone: true });
   },
   reviewed(taskId: string, note?: string): void {
-    sendWrite("Saving the check", () => api.reviewRefresherTask(plantId(), taskId, { note }), { reload: ["refreshers"] });
+    sendWrite("Saving the check", () => api.reviewRefresherTask(plantId(), apiId("refresher task", taskId), { note }), { reload: ["refreshers"] });
   },
 };

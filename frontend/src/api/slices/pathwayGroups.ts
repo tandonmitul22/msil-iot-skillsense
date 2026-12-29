@@ -5,7 +5,7 @@ import type { MissingPathway, PathwayGroup } from "@/store/pathwayGroups";
 import { plantId } from "../auth";
 import { readAll } from "../client";
 import * as api from "../endpoints";
-import { categoryKeys, realId, shopKeys } from "../idmap";
+import { apiId, apiIdOpt, categoryKeys, shopKeys } from "../idmap";
 import { followId, sendWrite, type SliceName } from "../remote";
 import type * as S from "../schema";
 import { pathwayUuid, placements } from "./pathways";
@@ -49,17 +49,17 @@ export const remotePathwayGroups = {
     });
   },
   renameGroup(id: string, name: string): void {
-    sendWrite("Renaming the category", () => api.renamePathwayGroup(plantId(), realId(id), { name }), { ...reload, coalesce: `pg:${id}` });
+    sendWrite("Renaming the category", () => api.renamePathwayGroup(plantId(), apiId("pathway group", id), { name }), { ...reload, coalesce: `pg:${id}` });
   },
   removeGroup(id: string): void {
-    sendWrite("Removing the category", () => api.deletePathwayGroup(plantId(), realId(id)), { reload: ["pathwayGroups", "pathways"] });
+    sendWrite("Removing the category", () => api.deletePathwayGroup(plantId(), apiId("pathway group", id)), { reload: ["pathwayGroups", "pathways"] });
   },
   place(key: string, groupId: string | undefined): void {
-    sendWrite("Moving the pathway", () => api.placePathway(plantId(), pathwayUuid(key), { pathway_group_id: groupId ? realId(groupId) : null }), { reload: ["pathways", "pathwayGroups"] });
+    sendWrite("Moving the pathway", () => api.placePathway(plantId(), pathwayUuid(key), { pathway_group_id: apiIdOpt("pathway group", groupId) }), { reload: ["pathways", "pathwayGroups"] });
   },
   /** The server sets the people's category and clears their placeholder. */
   assign(missingId: string, empIds: string[], categoryId: string): void {
-    sendWrite("Giving people a pathway", () => api.assignPathway(plantId(), realId(missingId), { employee_ids: empIds.map(realId), category_id: categoryKeys.toApi(categoryId) }), {
+    sendWrite("Giving people a pathway", () => api.assignPathway(plantId(), apiId("missing-pathway list", missingId), { employee_ids: empIds.map((e) => apiId("person", e)), category_id: categoryKeys.toApi(categoryId) }), {
       reload: ["pathwayGroups", "people"],
       reloadOnDone: true,
     });

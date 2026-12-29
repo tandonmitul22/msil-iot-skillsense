@@ -1,7 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Check, ChevronDown, ChevronRight, CircleSlash, Database, FileUp, Plus, RefreshCw, Search, Trash2, Undo2, Users } from "lucide-react";
 import { Page } from "@/app/Page";
-import { isApi } from "@/api/mode";
 import { cn } from "@/lib/cn";
 import { Link } from "@/lib/router";
 import { fmtAgo, plural } from "@/lib/util";
@@ -185,7 +184,8 @@ export function ImportDialog({ onClose, shopId }: { onClose: () => void; shopId:
     setRows(out);
     return null;
   };
-  const sample = [["Employee ID", "Name", "Category", "Shift"], ["EMP-4401", "Rahul Sharma", "FTE", "A"], ["EMP-4402", "Meera Singh", "RA", "B"], ["EMP-4101", "Ajay Verma", "FTE", "B"]];
+  // Demo file for "Try with sample data" (local mode only; the api build has no sample button).
+const sample = !__LOCAL_DATA__ ? [] : [["Employee ID", "Name", "Category", "Shift"], ["EMP-4401", "Rahul Sharma", "FTE", "A"], ["EMP-4402", "Meera Singh", "RA", "B"], ["EMP-4101", "Ajay Verma", "FTE", "B"]];
   const onFile = async (f: File) => {
     setFile(f.name); setRows(null); setFailed(null);
     try { const e = parse(await readRows(f)); if (e) setFailed(e); } catch (x) { setFailed([(x as Error).message]); }
@@ -202,7 +202,7 @@ export function ImportDialog({ onClose, shopId }: { onClose: () => void; shopId:
             <FileUp className="size-6 text-fg-3" /><span>Drop a .csv or .xlsx here, or click to choose</span>
             <input type="file" accept=".csv,.xlsx" className="hidden" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
           </label>
-          {!isApi() && <Button variant="ghost" className="w-fit" onClick={() => { setFile("sample.csv"); setFailed(parse(sample)); }}>Try with sample data</Button>}
+          {__LOCAL_DATA__ && <Button variant="ghost" className="w-fit" onClick={() => { setFile("sample.csv"); setFailed(parse(sample)); }}>Try with sample data</Button>}
         </div>
       ) : (
         <>

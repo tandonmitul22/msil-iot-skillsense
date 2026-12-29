@@ -15,7 +15,7 @@ const addMonths = (iso: string, m: number) => { const d = new Date(iso); d.setMo
 export type Education = { level: string; subject: string; place: string; year: number; score: string };
 export type HistoryItem = { date: string; kind: "join" | "move" | "role" | "cert" | "award" | "level"; title: string; place?: string };
 export type ProfileDetails = {
-  dob: string; age: number; gender: "Male" | "Female"; blood: string; mobile: string; emergency: string; home: string; languages: string[];
+  dob: string; age: number; gender: "Male" | "Female" | ""; blood: string; mobile: string; emergency: string; home: string; languages: string[];
   supervisor: string; line: string; station: string; contract: string; skillLevel: string; attendance: number; kaizens: number; safetyDays: number;
   education: Education[]; history: HistoryItem[];
 };
@@ -30,7 +30,17 @@ const LINES = ["Line 1 · Trim", "Line 2 · Chassis", "Line 1 · Final", "Line 2
 const STATIONS = ["24R Right front flexible hose fitment", "24RA Break pipe S/A", "24L Left front flexible hose fitment", "25R Right rear socker fitment"];
 
 /** `levels`: the person's level 3 / 4 events (from Stations). With events the made-up level lines are left out; without them the demo history stays. */
-export const profileOf = (e: Employee, levels: { at: string; code: string; to: number; source?: string }[] = []): ProfileDetails => {
+type LevelEvent = { at: string; code: string; to: number; source?: string };
+const levelLine = (l: LevelEvent): HistoryItem => ({ date: l.at.slice(0, 10), kind: "level", title: l.to ? `Skill level L${l.to} at station ${l.code}${l.source === "manual" ? " (changed by hand)" : ""}` : `Skill level removed at station ${l.code}` });
+/** HR details of a person. Local mode makes them up from the employee ID (demo). The api build has no HR detail
+    feed yet, so it shows only what the server records: the joining date and the level events. Empty text = not recorded. */
+export const profileOf = (e: Employee, levels: LevelEvent[] = []): ProfileDetails => (__LOCAL_DATA__ ? madeUpProfile(e, levels) : recordedProfile(e, levels));
+const recordedProfile = (e: Employee, levels: LevelEvent[]): ProfileDetails => ({
+  dob: "", age: 0, gender: "", blood: "", mobile: "", emergency: "", home: "", languages: [],
+  supervisor: "", line: "", station: "", contract: "", skillLevel: "", attendance: 0, kaizens: 0, safetyDays: 0, education: [],
+  history: [{ date: e.joined.slice(0, 10), kind: "join" as const, title: "Joined", place: shopById(e.shopId)?.name }, ...levels.map(levelLine)].sort((a, b) => b.date.localeCompare(a.date)),
+});
+const madeUpProfile = (e: Employee, levels: LevelEvent[]): ProfileDetails => {
   const k = e.empId;
   const first = e.name.split(" ")[0];
   const sup = e.categoryId === "SUP";
@@ -59,7 +69,7 @@ export const profileOf = (e: Employee, levels: { at: string; code: string; to: n
   if (years >= 2) history.push({ date: addYears(joined, 2), kind: "role", title: sup ? "Shift in-charge, Shift B" : "Confirmed as Regular Associate" });
   if (levels.length) {
     for (let i = history.length - 1; i >= 0; i--) if (history[i].kind === "level") history.splice(i, 1);
-    levels.forEach((l) => history.push({ date: l.at.slice(0, 10), kind: "level", title: l.to ? `Skill level L${l.to} at station ${l.code}${l.source === "manual" ? " (changed by hand)" : ""}` : `Skill level removed at station ${l.code}` }));
+    levels.forEach((l) => history.push(levelLine(l)));
   }
   return {
     dob, age, gender: FEMALE.includes(first) ? "Female" : "Male", blood: pick(k + "b", ["B+", "O+", "A+", "AB+", "O−", "B−"]),

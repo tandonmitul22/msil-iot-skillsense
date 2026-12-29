@@ -8,7 +8,7 @@ import { plantId } from "../auth";
 import { isApiError } from "../client";
 import * as api from "../endpoints";
 import { withIdempotency } from "../idempotency";
-import { realId } from "../idmap";
+import { apiId } from "../idmap";
 import type * as S from "../schema";
 
 /** Session of a test: key "batch:<batch id>" or "run:<run id>:<test index>". */
@@ -55,7 +55,7 @@ export function ensureAttempt(key: string, employeeId: string): Promise<string> 
   if (have) return Promise.resolve(have);
   let p = starting.get(k);
   if (!p) {
-    p = api.startAttempt(plantId(), session, { employee_id: realId(employeeId) }).then((a: S.Attempt) => {
+    p = api.startAttempt(plantId(), session, { employee_id: apiId("person", employeeId) }).then((a: S.Attempt) => {
       attempts.set(k, a.id);
       return a.id;
     }).finally(() => starting.delete(k));

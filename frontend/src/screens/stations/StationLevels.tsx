@@ -4,7 +4,7 @@ import { Badge, Button, Input, Select } from "@/ui";
 import { Dialog } from "@/ui/overlay";
 import { fmtDate } from "@/lib/util";
 import type { Employee } from "@/store/people";
-import { SHOP_ID, askLevelChange, levelOf, levelRequestWaiting, useCtx, useStations } from "@/store/stations";
+import { stationShop, askLevelChange, levelOf, levelRequestWaiting, useCtx, useStations } from "@/store/stations";
 
 /** Profile block: the stations where the person is level 3 or 4, the latest level events, and "Change level" (sent to the shop manager). */
 export function StationLevels({ e, can }: { e: Employee; can: boolean }) {
@@ -13,7 +13,7 @@ export function StationLevels({ e, can }: { e: Employee; can: boolean }) {
   const [open, setOpen] = useState(false);
   const codes = useMemo(() => [...new Set(c.seats.filter((s) => s.kind === "station").map((s) => s.code))], [c.seats]);
   const mine = codes.map((code) => ({ code, lvl: levelOf(c, e.id, code) })).filter((x) => x.lvl >= 3);
-  if (e.shopId !== SHOP_ID || e.categoryId === "SUP") return null;
+  if (e.shopId !== stationShop() || e.categoryId === "SUP") return null;
   return (
     <div className="rounded-[var(--r-lg)] bg-surface p-4">
       <div className="mb-2 flex items-center gap-2"><Gauge className="size-5" /><h3 className="t-section flex-1">Station levels</h3><Button size="sm" disabled={!can} onClick={() => setOpen(true)}>Change level</Button></div>

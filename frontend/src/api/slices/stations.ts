@@ -10,7 +10,7 @@ import type { AllocEvent, LevelEvent, Placement, Seat } from "@/store/stations";
 import { plantId } from "../auth";
 import { readAll } from "../client";
 import * as api from "../endpoints";
-import { KeyMap, realId, shopKeys } from "../idmap";
+import { apiId, KeyMap, shopKeys } from "../idmap";
 import { followId, sendWrite, type SliceName } from "../remote";
 import type * as S from "../schema";
 
@@ -90,7 +90,7 @@ const AFTER_REQUEST: SliceName[] = ["stations", "approvals", "masters"];
 
 export const remoteStations = {
   allocate(seatId: string, empId: string, how: AllocEvent["how"]): void {
-    sendWrite("Allocating the seat", () => api.allocateSeat(plantId(), seatUuid(seatId), { employee_id: realId(empId), how: how === "freed" ? undefined : how }), { reload: AFTER_SEAT, reloadOnDone: true });
+    sendWrite("Allocating the seat", () => api.allocateSeat(plantId(), seatUuid(seatId), { employee_id: apiId("person", empId), how: how === "freed" ? undefined : how }), { reload: AFTER_SEAT, reloadOnDone: true });
   },
   free(seatId: string): void {
     sendWrite("Freeing the seat", () => api.freeSeat(plantId(), seatUuid(seatId)), reload);
@@ -98,24 +98,24 @@ export const remoteStations = {
   /** Auto allocate: every proposed seat in one call. */
   apply(items: { seatId: string; empId: string }[]): void {
     if (!items.length) return;
-    sendWrite("Filling the seats", () => api.applySeatAllocations(plantId(), { items: items.map((i) => ({ seat_id: seatUuid(i.seatId), employee_id: realId(i.empId) })) }), { reload: AFTER_SEAT, reloadOnDone: true });
+    sendWrite("Filling the seats", () => api.applySeatAllocations(plantId(), { items: items.map((i) => ({ seat_id: seatUuid(i.seatId), employee_id: apiId("person", i.empId) })) }), { reload: AFTER_SEAT, reloadOnDone: true });
   },
   confirm(shopId: string): void {
     sendWrite("Confirming the seat plan", () => api.confirmSeatPlan(plantId(), shopKeys.toApi(shopId)));
   },
   /** The server forms or joins the OJT batch; the open batch page moves to the server's batch. */
   startOjt(seatId: string, empId: string, code: string | undefined, localBatchId: string | undefined): void {
-    sendWrite("Starting the OJT", () => api.startOjt(plantId(), { seat_id: seatUuid(seatId), employee_id: realId(empId), station_code: code }), {
+    sendWrite("Starting the OJT", () => api.startOjt(plantId(), { seat_id: seatUuid(seatId), employee_id: apiId("person", empId), station_code: code }), {
       reload: AFTER_OJT,
       reloadOnDone: true,
       onDone: (res) => { if (localBatchId && res.batch_id) followId(localBatchId, res.batch_id); },
     });
   },
   stopPlacement(id: string, note: string): void {
-    sendWrite("Stopping the OJT", () => api.stopPlacement(plantId(), realId(id), { note }), reload);
+    sendWrite("Stopping the OJT", () => api.stopPlacement(plantId(), apiId("placement", id), { note }), reload);
   },
   askLevelChange(empId: string, code: string, to: number, reason: string): void {
-    sendWrite("Asking for the level change", () => api.requestLevelChange(plantId(), { employee_id: realId(empId), station_code: code, to_level: to, reason }), { reload: AFTER_REQUEST, reloadOnDone: true });
+    sendWrite("Asking for the level change", () => api.requestLevelChange(plantId(), { employee_id: apiId("person", empId), station_code: code, to_level: to, reason }), { reload: AFTER_REQUEST, reloadOnDone: true });
   },
   /** 409 seats-occupied when a station to retire still has people or an open OJT. */
   askArea(shopId: string, upsert: Station[], retire: string[], title: string): void {
