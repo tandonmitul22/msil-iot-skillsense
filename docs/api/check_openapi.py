@@ -233,7 +233,7 @@ def load(text):
 # ---------------------------------------------------------------- contract checks
 ROLE_CODES = {"central", "pctl", "vic", "sadmin", "hr", "emr", "cc", "ct", "sic", "lic", "sup", "mgr", "qic", "qaqs",
               "safety", "dpm", "tm", "idtr", "self"}
-PSEUDO = {"@any", "@step_holder", "@evaluator", "@gate_decider"}
+PSEUDO = {"@any", "@step_holder", "@evaluator", "@gate_decider", "@platform_admin"}
 METHODS = {"get", "put", "post", "patch", "delete"}
 UNSCOPED = {"/healthz", "/readyz", "/me", "/plants"}
 
@@ -283,7 +283,7 @@ def check(spec):
     for path, item in spec["paths"].items():
         if not path.startswith("/"):
             e(f"path must start with /: {path}")
-        if path not in UNSCOPED and not path.startswith("/auth/") and not path.startswith("/plants/{plant_id}/"):
+        if path not in UNSCOPED and not path.startswith(("/auth/", "/admin/", "/plants/{plant_id}/")):
             e(f"{path}: domain path must start with /plants/{{plant_id}}/")
         names = re.findall(r"{(\w+)}", path)
         base_params = item.get("parameters", [])

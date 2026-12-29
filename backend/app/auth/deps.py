@@ -49,6 +49,8 @@ def get_current_user(
         raise _unauthorized("invalid token") from exc
     if claims.get("typ") != "access":
         raise _unauthorized("wrong token type")
+    if claims.get("scope") is not None:  # platform admin tokens (app.modules.admin) never pass plant routes
+        raise _unauthorized("wrong token scope")
     return CurrentUser(
         user_id=str(claims["sub"]),
         plant_id=str(claims["plant_id"]),

@@ -102,6 +102,19 @@ free -m; swapon --show
 
 Then from the PC, open the app through a port forward ([connect-ec2.md](connect-ec2.md) section 4).
 
+## D. First platform admin (developer admin page)
+
+Run once on the EC2. The command reads the password from stdin (12 or more characters), so it never shows in
+shell history or the process list. `-i` keeps stdin open; type the password and press Enter:
+
+```bash
+kubectl -n skillsense exec -i deploy/skillsense-backend -c backend -- python -m app.cli create-admin --login <login> --name "<name>"
+```
+
+Then sign in at `https://<host>/#/admin` and add, in this order: the plant (it gets the standard roles), its
+shops, the first staff account with the `central` role, then (after that user adds the categories) the HR CSV,
+the area master and the catalogue. A second admin is made the same way.
+
 ## If something fails
 
 | Symptom | Look at | Usual fix |

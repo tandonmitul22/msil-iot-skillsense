@@ -77,6 +77,15 @@ def _verify(stored: str | None, password: str) -> bool:
         return False
 
 
+def verify_password(stored: str | None, password: str) -> bool:
+    """Check a password against an argon2 hash; None still costs one verify (no timing hint)."""
+    return _verify(stored, password)
+
+
+def needs_rehash(stored: str) -> bool:
+    return _hasher().check_needs_rehash(stored)
+
+
 # ---------------------------------------------------------------- rate limit
 def retry_after_of(times: list[datetime], max_hits: int, window_s: int, now: datetime) -> int | None:
     """Seconds to wait when `max_hits` failures fall in the sliding window ending now, else None."""

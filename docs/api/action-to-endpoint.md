@@ -17,7 +17,7 @@ How to read the tables
   the prototype type name in snake_case is used and marked (n) in the Notes column.
 
 Counts: 22 files in `src/store` read; 172 action rows (138 API, 21 side effect, 5 job, 3 UI only,
-2 demo only, 3 seed); 0 unmapped. All 208 operations in the spec are named in this file or in `exam-flow.md`.
+2 demo only, 3 seed); 0 unmapped. All 232 operations in the spec (208 + 24 admin) are named in this file or in `exam-flow.md`.
 
 ## core.ts
 
@@ -380,3 +380,20 @@ Hooks and getters that read store state map to GET endpoints. Pure label and for
 | one workflow | `GET /plants/{plant_id}/workflows/{workflow_id}` |
 | `getSetup`, `useSetup` | `GET /plants/{plant_id}/shops/{shop_id}/workflow-setup` |
 | health probes (Kubernetes, not the UI) | `GET /healthz`, `GET /readyz` |
+
+## Developer admin page (wave 4, `#/admin`)
+
+Not a prototype store: the admin page writes master data the app has no screen for. Platform admin token only
+(scope `platform_admin`, not plant-scoped); `{plant_id}` here is the plant being edited, not one from the token.
+
+| Admin page action | Endpoint |
+|---|---|
+| sign in, keep signed in, sign out | `POST /admin/auth/login`, `POST /admin/auth/refresh`, `POST /admin/auth/logout` |
+| who is signed in | `GET /admin/me` |
+| Plants tab: list, add, edit, delete | `GET /admin/plants`, `POST /admin/plants`, `PATCH /admin/plants/{plant_id}`, `DELETE /admin/plants/{plant_id}` |
+| Shops tab: list, add, edit, delete | `GET /admin/plants/{plant_id}/shops`, `POST /admin/plants/{plant_id}/shops`, `PATCH /admin/plants/{plant_id}/shops/{shop_id}`, `DELETE /admin/plants/{plant_id}/shops/{shop_id}` |
+| Users tab: list, add, edit / deactivate / reset password | `GET /admin/plants/{plant_id}/users`, `POST /admin/plants/{plant_id}/users`, `PATCH /admin/plants/{plant_id}/users/{user_id}` |
+| Users tab: roles to pick from | `GET /admin/plants/{plant_id}/roles` |
+| Employees tab: HR CSV full load | `POST /admin/plants/{plant_id}/hr-imports` |
+| Stations tab: check the area master, then load it | `POST /admin/plants/{plant_id}/station-imports`, `POST /admin/plants/{plant_id}/station-imports/{import_id}/apply` |
+| Catalogue tab: list, add, edit, delete | `GET /admin/plants/{plant_id}/catalogue`, `POST /admin/plants/{plant_id}/catalogue`, `PATCH /admin/plants/{plant_id}/catalogue/{entry_id}`, `DELETE /admin/plants/{plant_id}/catalogue/{entry_id}` |

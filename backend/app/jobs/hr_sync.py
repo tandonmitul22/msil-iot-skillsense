@@ -42,6 +42,7 @@ import re
 import sys
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -267,10 +268,55 @@ def row_state(r: Mapping[str, Any]) -> Literal["active", "inactive", "left"] | N
     return "active" if status == "active" else "inactive"
 
 
+@dataclass
+class ApplyResult:
+    """Counts of one apply, and why each not-mapped row was refused (index in the rows given, message)."""
+
+    added: int = 0
+    updated: int = 0
+    removed: int = 0
+    skipped: int = 0
+    errors: list[tuple[int, str]] = field(default_factory=list)
+
+    @property
+    def rejected(self) -> int:
+        return len(self.errors)
+
+    @property
+    def summary(self) -> str:
+        return (
+            f"{self.added} new, {self.updated} updated, {self.removed} left, {self.skipped} skipped, "
+            f"{self.rejected} not mapped"
+        )
+
+
 def apply_rows(
     session: Session, plant_id: uuid.UUID, rows: Iterable[Mapping[str, Any]], shop_map: Mapping[str, str]
 ) -> JobOutcome:
     """Upsert the HR rows (logical names) of one plant. Returns counts; never commits."""
+    res = apply_rows_detailed(session, plant_id, rows, shop_map)
+    log.info("hr-sync plant=%s %s", plant_id, res.summary)
+    return JobOutcome(summary=res.summary, pending=res.rejected)
+
+
+def _new_person_problem(
+    r: Mapping[str, Any], shop_id: uuid.UUID | None, cat_id: uuid.UUID | None, shift: str, joined: date | None
+) -> str | None:
+    if shop_id is None:
+        return f"dept_code {str(r.get('dept_code') or '').strip() or '(blank)'} is not a shop of this plant"
+    if cat_id is None:
+        return f"category_code {str(r.get('category_code') or '').strip() or '(blank)'} is not a category"
+    if shift not in SHIFTS:
+        return f"shift must be A, B or C (got {shift or 'blank'})"
+    if joined is None:
+        return "joined_on is missing or not a date"
+    return None
+
+
+def apply_rows_detailed(
+    session: Session, plant_id: uuid.UUID, rows: Iterable[Mapping[str, Any]], shop_map: Mapping[str, str]
+) -> ApplyResult:
+    """apply_rows with per-row reasons (the admin HR CSV load shows them). Never commits."""
     shops = {s.code.upper(): s.id for s in session.scalars(select(Shop).where(Shop.plant_id == plant_id))}
     cats = categories_by_key(session, plant_id)
     rows = list(rows)
@@ -285,19 +331,25 @@ def apply_rows(
         )
     }
     now = datetime.now(UTC)
-    added = updated = removed = skipped = rejected = 0
+    res = ApplyResult()
     seen: set[str] = set()
-    for r in rows:
+    for i, r in enumerate(rows):
         emp_no = normalise_emp_no(str(r.get("emp_no") or ""))
         state = row_state(r)
-        if not EMP_NO_RE.match(emp_no) or emp_no in seen or state is None:
-            rejected += 1
+        if not EMP_NO_RE.match(emp_no):
+            res.errors.append((i, f"emp_no {emp_no or '(blank)'} is not 3-20 letters, digits or -"))
+            continue
+        if emp_no in seen:
+            res.errors.append((i, f"emp_no {emp_no} is repeated"))
+            continue
+        if state is None:
+            res.errors.append((i, "status must be active, inactive or left, and left_on a date"))
             continue
         seen.add(emp_no)
         e = live.get(emp_no)
         if state == "left":
             if e is None:
-                skipped += 1
+                res.skipped += 1
             else:
                 e.deleted_at, e.deleted_by = now, None
                 left_on = _as_date(r.get("left_on")) or now.date()
@@ -312,14 +364,14 @@ def apply_rows(
                     )
                 )
                 del live[emp_no]
-                removed += 1
+                res.removed += 1
             continue
         if state == "inactive" or (e is None and emp_no in gone):  # gone = removed in the app: not brought back
-            skipped += 1
+            res.skipped += 1
             continue
         name = str(r.get("name") or "").strip()
         if not name:
-            rejected += 1
+            res.errors.append((i, "name is missing"))
             continue
         changed = is_new = False
         if e is None:
@@ -328,8 +380,9 @@ def apply_rows(
             cat_id = cats.get(str(r.get("category_code") or "").strip().lower())
             shift = str(r.get("shift") or "").strip().upper()
             joined = _as_date(r.get("joined_on"))
-            if shop_id is None or cat_id is None or shift not in SHIFTS or joined is None:
-                rejected += 1
+            problem = _new_person_problem(r, shop_id, cat_id, shift, joined)
+            if problem is not None or shop_id is None or cat_id is None or joined is None:
+                res.errors.append((i, problem or "not mapped"))
                 continue
             e = Employee(
                 id=uuid.uuid4(),
@@ -354,7 +407,7 @@ def apply_rows(
                 )
             )
             live[emp_no] = e
-            added += 1
+            res.added += 1
             is_new = True
         elif e.name != name:
             e.name = name
@@ -372,11 +425,9 @@ def apply_rows(
                     setattr(p, f, v)
                     changed = True
         if changed and not is_new:
-            updated += 1
+            res.updated += 1
     session.flush()
-    summary = f"{added} new, {updated} updated, {removed} left, {skipped} skipped, {rejected} not mapped"
-    log.info("hr-sync plant=%s %s", plant_id, summary)
-    return JobOutcome(summary=summary, pending=rejected)
+    return res
 
 
 def sync_plant(session: Session, plant_id: uuid.UUID, mode: Mode = "delta") -> JobOutcome:

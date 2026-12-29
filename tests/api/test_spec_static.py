@@ -16,6 +16,7 @@ from schema_check import validator_for
 
 OPS = operations()
 PUBLIC = {"getHealthz", "getReadyz", "login", "requestEmployeeOtp", "employeeLogin", "refreshToken"}
+PUBLIC |= {"adminLogin", "adminRefresh"}  # developer admin page: the refresh token is the credential
 
 
 def param_names(op: dict[str, Any], shared: list[dict[str, Any]]) -> set[str]:

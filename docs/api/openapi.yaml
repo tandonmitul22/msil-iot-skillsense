@@ -67,6 +67,8 @@ tags:
   - name: Stations
   - name: Inbox
   - name: Jobs
+  - name: Admin
+    description: "Developer admin page (#/admin). Platform admin token only."
 paths:
   "/healthz":
     servers:
@@ -5663,6 +5665,705 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         default: { $ref: "#/components/responses/Error" }
+  "/admin/auth/login":
+    post:
+      tags: ["Admin"]
+      summary: "Platform admin sign in"
+      operationId: "adminLogin"
+      description: "Developer admin page only. Same hashing and login limit as staff sign in. The token has scope platform_admin and no plant: it never passes a plant route, and staff tokens never pass /admin. The refresh token is in the body (no cookie)."
+      security: []
+      x-roles: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminLoginRequest"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminTokenPair"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        default:
+          $ref: "#/components/responses/Error"
+  "/admin/auth/refresh":
+    post:
+      tags: ["Admin"]
+      summary: "Swap an admin refresh token for a new pair (the old one is spent)"
+      operationId: "adminRefresh"
+      description: "Authenticated by the refresh token itself. A spent token shown again revokes its family."
+      security: []
+      x-roles: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminRefreshRequest"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminTokenPair"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        default:
+          $ref: "#/components/responses/Error"
+  "/admin/auth/logout":
+    post:
+      tags: ["Admin"]
+      summary: "Platform admin sign out (revokes the refresh token family)"
+      operationId: "adminLogout"
+      security:
+        - platformAdmin: []
+      x-roles: ["@platform_admin"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminRefreshRequest"
+      responses:
+        "204":
+          description: "Done"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        default:
+          $ref: "#/components/responses/Error"
+  "/admin/me":
+    get:
+      tags: ["Admin"]
+      summary: "The signed-in platform admin"
+      operationId: "adminMe"
+      security:
+        - platformAdmin: []
+      x-roles: ["@platform_admin"]
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminMe"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        default:
+          $ref: "#/components/responses/Error"
+  "/admin/plants":
+    get:
+      tags: ["Admin"]
+      summary: "Every plant"
+      operationId: "adminListPlants"
+      security:
+        - platformAdmin: []
+      x-roles: ["@platform_admin"]
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: "One page"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                required: ["data", "page"]
+                properties:
+                  data:
+                    type: "array"
+                    items:
+                      $ref: "#/components/schemas/AdminPlant"
+                  page:
+                    $ref: "#/components/schemas/PageMeta"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      tags: ["Admin"]
+      summary: "Add a plant (gets the standard role master)"
+      operationId: "adminCreatePlant"
+      description: "Plant codes are unique (any case). The new plant gets the standard roles and permissions, so its first staff user can be given a role."
+      security:
+        - platformAdmin: []
+      x-roles: ["@platform_admin"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminPlantInput"
+      responses:
+        "201":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminPlant"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        default:
+          $ref: "#/components/responses/Error"
+  "/admin/plants/{plant_id}":
+    parameters:
+      - $ref: "#/components/parameters/AdminPlantId"
+    patch:
+      tags: ["Admin"]
+      summary: "Edit a plant"
+      operationId: "adminUpdatePlant"
+      security:
+        - platformAdmin: []
+      x-roles: ["@platform_admin"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminPlantPatch"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminPlant"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: ["Admin"]
+      summary: "Delete a plant"
+      operationId: "adminDeletePlant"
+      description: "409 in-use, with the tables that still point at it, when anything but its own role master does."
+      security:
+        - platformAdmin: []
+      x-roles: ["@platform_admin"]
+      responses:
+        "204":
+          description: "Done"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        default:
+          $ref: "#/components/responses/Error"
+  "/admin/plants/{plant_id}/shops":
+    parameters:
+      - $ref: "#/components/parameters/AdminPlantId"
+    get:
+      tags: ["Admin"]
+      summary: "Shops of a plant"
+      operationId: "adminListShops"
+      security:
+        - platformAdmin: []
+      x-roles: ["@platform_admin"]
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: "One page"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                required: ["data", "page"]
+                properties:
+                  data:
+                    type: "array"
+                    items:
+                      $ref: "#/components/schemas/AdminShop"
+                  page:
+                    $ref: "#/components/schemas/PageMeta"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      tags: ["Admin"]
+      summary: "Add a shop"
+      operationId: "adminCreateShop"
+      description: "Shop codes are unique per plant (any case)."
+      security:
+        - platformAdmin: []
+      x-roles: ["@platform_admin"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminShopInput"
+      responses:
+        "201":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminShop"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        default:
+          $ref: "#/components/responses/Error"
+  "/admin/plants/{plant_id}/shops/{shop_id}":
+    parameters:
+      - $ref: "#/components/parameters/AdminPlantId"
+      - $ref: "#/components/parameters/AdminShopId"
+    patch:
+      tags: ["Admin"]
+      summary: "Edit a shop"
+      operationId: "adminUpdateShop"
+      security:
+        - platformAdmin: []
+      x-roles: ["@platform_admin"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminShopPatch"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminShop"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: ["Admin"]
+      summary: "Delete a shop"
+      operationId: "adminDeleteShop"
+      description: "409 in-use, with the tables that still point at it."
+      security:
+        - platformAdmin: []
+      x-roles: ["@platform_admin"]
+      responses:
+        "204":
+          description: "Done"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        default:
+          $ref: "#/components/responses/Error"
+  "/admin/plants/{plant_id}/users":
+    parameters:
+      - $ref: "#/components/parameters/AdminPlantId"
+    get:
+      tags: ["Admin"]
+      summary: "Staff sign-in accounts of a plant"
+      operationId: "adminListUsers"
+      security:
+        - platformAdmin: []
+      x-roles: ["@platform_admin"]
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: "One page"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                required: ["data", "page"]
+                properties:
+                  data:
+                    type: "array"
+                    items:
+                      $ref: "#/components/schemas/AdminUser"
+                  page:
+                    $ref: "#/components/schemas/PageMeta"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      tags: ["Admin"]
+      summary: "Add a staff sign-in account with its roles"
+      operationId: "adminCreateUser"
+      description: "Login unique per plant (any case). A Plant or Enterprise role sent without shop_id is held in the plant's first shop (by code); a Shop role needs shop_id. The trainee role (self) cannot be given here."
+      security:
+        - platformAdmin: []
+      x-roles: ["@platform_admin"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminUserInput"
+      responses:
+        "201":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUser"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        default:
+          $ref: "#/components/responses/Error"
+  "/admin/plants/{plant_id}/users/{user_id}":
+    parameters:
+      - $ref: "#/components/parameters/AdminPlantId"
+      - $ref: "#/components/parameters/AdminUserId"
+    patch:
+      tags: ["Admin"]
+      summary: "Edit, deactivate or reset the password of a staff account"
+      operationId: "adminUpdateUser"
+      description: "A new password or is_active false ends the user's open sessions."
+      security:
+        - platformAdmin: []
+      x-roles: ["@platform_admin"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminUserPatch"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUser"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        default:
+          $ref: "#/components/responses/Error"
+  "/admin/plants/{plant_id}/roles":
+    parameters:
+      - $ref: "#/components/parameters/AdminPlantId"
+    get:
+      tags: ["Admin"]
+      summary: "Roles of a plant to pick from (edited on the Roles screen)"
+      operationId: "adminListRoles"
+      security:
+        - platformAdmin: []
+      x-roles: ["@platform_admin"]
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: "One page"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                required: ["data", "page"]
+                properties:
+                  data:
+                    type: "array"
+                    items:
+                      $ref: "#/components/schemas/AdminRole"
+                  page:
+                    $ref: "#/components/schemas/PageMeta"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        default:
+          $ref: "#/components/responses/Error"
+  "/admin/plants/{plant_id}/hr-imports":
+    parameters:
+      - $ref: "#/components/parameters/AdminPlantId"
+    post:
+      tags: ["Admin"]
+      summary: "Full HR load from a CSV file (columns of docs/hr-feed.md)"
+      operationId: "adminImportHr"
+      description: "Same rules as the HR sync job (app/jobs/hr_sync.py). Rows of another plant_code are refused. row is the CSV line number (the header is line 1). No job run is recorded, so the nightly delta keeps its own watermark."
+      security:
+        - platformAdmin: []
+      x-roles: ["@platform_admin"]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: "object"
+              required: ["file"]
+              properties:
+                file:
+                  type: "string"
+                  contentMediaType: "application/octet-stream"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminHrImportResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        default:
+          $ref: "#/components/responses/Error"
+  "/admin/plants/{plant_id}/station-imports":
+    parameters:
+      - $ref: "#/components/parameters/AdminPlantId"
+    post:
+      tags: ["Admin"]
+      summary: "Check an area master (.xlsx) for one shop; loads nothing"
+      operationId: "adminUploadStations"
+      description: "file is the area master. The other station files of uploadStationFiles may be added."
+      security:
+        - platformAdmin: []
+      x-roles: ["@platform_admin"]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: "object"
+              required: ["shop_id", "file"]
+              properties:
+                shop_id:
+                  type: "string"
+                  format: "uuid"
+                file:
+                  type: "string"
+                  contentMediaType: "application/octet-stream"
+                deployment:
+                  type: "string"
+                  contentMediaType: "application/octet-stream"
+                skill:
+                  type: "string"
+                  contentMediaType: "application/octet-stream"
+                supervisor:
+                  type: "string"
+                  contentMediaType: "application/octet-stream"
+                incharge:
+                  type: "string"
+                  contentMediaType: "application/octet-stream"
+      responses:
+        "201":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminStationPreview"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        default:
+          $ref: "#/components/responses/Error"
+  "/admin/plants/{plant_id}/station-imports/{import_id}/apply":
+    parameters:
+      - $ref: "#/components/parameters/AdminPlantId"
+      - $ref: "#/components/parameters/ImportId"
+    post:
+      tags: ["Admin"]
+      summary: "Load a checked station import"
+      operationId: "adminApplyStations"
+      description: "No body accepts every warning of the preview. 409 when already applied."
+      security:
+        - platformAdmin: []
+      x-roles: ["@platform_admin"]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminStationApply"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminStationApplied"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        default:
+          $ref: "#/components/responses/Error"
+  "/admin/plants/{plant_id}/catalogue":
+    parameters:
+      - $ref: "#/components/parameters/AdminPlantId"
+    get:
+      tags: ["Admin"]
+      summary: "Standard training catalogue of a plant"
+      operationId: "adminListCatalogue"
+      security:
+        - platformAdmin: []
+      x-roles: ["@platform_admin"]
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: "One page"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                required: ["data", "page"]
+                properties:
+                  data:
+                    type: "array"
+                    items:
+                      $ref: "#/components/schemas/AdminCatalogueEntry"
+                  page:
+                    $ref: "#/components/schemas/PageMeta"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      tags: ["Admin"]
+      summary: "Add a catalogue training"
+      operationId: "adminCreateCatalogue"
+      security:
+        - platformAdmin: []
+      x-roles: ["@platform_admin"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminCatalogueInput"
+      responses:
+        "201":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminCatalogueEntry"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        default:
+          $ref: "#/components/responses/Error"
+  "/admin/plants/{plant_id}/catalogue/{entry_id}":
+    parameters:
+      - $ref: "#/components/parameters/AdminPlantId"
+      - $ref: "#/components/parameters/AdminCatalogueId"
+    patch:
+      tags: ["Admin"]
+      summary: "Edit a catalogue training"
+      operationId: "adminUpdateCatalogue"
+      security:
+        - platformAdmin: []
+      x-roles: ["@platform_admin"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminCataloguePatch"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminCatalogueEntry"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: ["Admin"]
+      summary: "Delete a catalogue training"
+      operationId: "adminDeleteCatalogue"
+      security:
+        - platformAdmin: []
+      x-roles: ["@platform_admin"]
+      responses:
+        "204":
+          description: "Done"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        default:
+          $ref: "#/components/responses/Error"
 components:
   securitySchemes:
     bearerAuth:
@@ -5670,7 +6371,44 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: "Claims: sub (user id), plant_ids, roles per shop, emp (employee id for role self), exp."
+    platformAdmin:
+      type: "http"
+      scheme: "bearer"
+      bearerFormat: "JWT"
+      description: "Platform admin access token from adminLogin: sub (admin id), scope platform_admin, no plant_id, exp."
   parameters:
+    AdminPlantId:
+      name: "plant_id"
+      in: "path"
+      required: true
+      description: "Plant (platform admins are not plant-scoped)"
+      schema:
+        type: "string"
+        format: "uuid"
+    AdminShopId:
+      name: "shop_id"
+      in: "path"
+      required: true
+      description: "Shop of the plant"
+      schema:
+        type: "string"
+        format: "uuid"
+    AdminUserId:
+      name: "user_id"
+      in: "path"
+      required: true
+      description: "Staff account of the plant"
+      schema:
+        type: "string"
+        format: "uuid"
+    AdminCatalogueId:
+      name: "entry_id"
+      in: "path"
+      required: true
+      description: "Catalogue training of the plant"
+      schema:
+        type: "string"
+        format: "uuid"
     PlantId:
       name: plant_id
       in: path
@@ -6042,6 +6780,460 @@ components:
         "application/problem+json":
           schema: { $ref: "#/components/schemas/Problem" }
   schemas:
+    AdminLoginRequest:
+      type: "object"
+      required: ["login", "password"]
+      additionalProperties: false
+      properties:
+        login:
+          type: "string"
+          minLength: 100
+        password:
+          type: "string"
+          minLength: 200
+          writeOnly: true
+    AdminRefreshRequest:
+      type: "object"
+      required: ["refresh_token"]
+      additionalProperties: false
+      properties:
+        refresh_token:
+          type: "string"
+          minLength: 512
+          writeOnly: true
+    AdminTokenPair:
+      type: "object"
+      required: ["access_token", "refresh_token", "token_type", "expires_in"]
+      properties:
+        access_token:
+          type: "string"
+        refresh_token:
+          type: "string"
+        token_type:
+          type: "string"
+          const: "Bearer"
+        expires_in:
+          type: "integer"
+          description: "Seconds until the access token expires"
+    AdminMe:
+      type: "object"
+      required: ["id", "login", "name"]
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        login:
+          type: "string"
+        name:
+          type: "string"
+    AdminPlant:
+      type: "object"
+      required: ["id", "code", "name", "location"]
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        code:
+          type: "string"
+        name:
+          type: "string"
+        location:
+          type: "string"
+        created_at:
+          type: "string"
+          format: "date-time"
+        updated_at:
+          type: "string"
+          format: "date-time"
+    AdminPlantInput:
+      type: "object"
+      required: ["code", "name"]
+      additionalProperties: false
+      properties:
+        code:
+          type: "string"
+          minLength: 1
+          maxLength: 40
+          pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+        name:
+          type: "string"
+          minLength: 120
+        location:
+          type: "string"
+          minLength: 120
+    AdminPlantPatch:
+      type: "object"
+      additionalProperties: false
+      properties:
+        code:
+          type: "string"
+          minLength: 1
+          maxLength: 40
+          pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+        name:
+          type: "string"
+          minLength: 120
+        location:
+          type: "string"
+          minLength: 120
+    AdminShop:
+      type: "object"
+      required: ["id", "plant_id", "code", "name", "group_name", "vertical", "short_name"]
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        plant_id:
+          type: "string"
+          format: "uuid"
+        code:
+          type: "string"
+        name:
+          type: "string"
+        group_name:
+          type: "string"
+        vertical:
+          type: "string"
+          enum: ["Production", "QA"]
+        short_name:
+          type: "string"
+        created_at:
+          type: "string"
+          format: "date-time"
+        updated_at:
+          type: "string"
+          format: "date-time"
+    AdminShopInput:
+      type: "object"
+      required: ["code", "name", "group_name", "vertical"]
+      additionalProperties: false
+      properties:
+        code:
+          type: "string"
+          minLength: 1
+          maxLength: 40
+          pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+        name:
+          type: "string"
+          minLength: 120
+        group_name:
+          type: "string"
+          minLength: 80
+        vertical:
+          type: "string"
+          enum: ["Production", "QA"]
+        short_name:
+          type: "string"
+          minLength: 20
+    AdminShopPatch:
+      type: "object"
+      additionalProperties: false
+      properties:
+        code:
+          type: "string"
+          minLength: 1
+          maxLength: 40
+          pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+        name:
+          type: "string"
+          minLength: 120
+        group_name:
+          type: "string"
+          minLength: 80
+        vertical:
+          type: "string"
+          enum: ["Production", "QA"]
+        short_name:
+          type: "string"
+          minLength: 20
+    AdminRole:
+      type: "object"
+      required: ["id", "plant_id", "code", "name", "scope"]
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        plant_id:
+          type: "string"
+          format: "uuid"
+        code:
+          type: "string"
+        name:
+          type: "string"
+        scope:
+          type: "string"
+          enum: ["Enterprise", "Plant", "Shop", "External", "Trainee"]
+    AdminRoleGrant:
+      type: "object"
+      required: ["role_id"]
+      additionalProperties: false
+      properties:
+        role_id:
+          type: "string"
+          format: "uuid"
+        shop_id:
+          type: "string"
+          format: "uuid"
+          description: "Left out: a Plant or Enterprise role is held in the plant's first shop"
+    AdminUserRole:
+      type: "object"
+      required: ["id", "role_id", "role_code", "role_name", "shop_id", "shop_code"]
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        role_id:
+          type: "string"
+          format: "uuid"
+        role_code:
+          type: "string"
+        role_name:
+          type: "string"
+        shop_id:
+          type: "string"
+          format: "uuid"
+        shop_code:
+          type: "string"
+    AdminUser:
+      type: "object"
+      required: ["id", "plant_id", "login", "name", "title", "is_active", "has_password", "roles"]
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        plant_id:
+          type: "string"
+          format: "uuid"
+        login:
+          type: "string"
+        name:
+          type: "string"
+        title:
+          type: "string"
+        employee_id:
+          type: ["string", "null"]
+          format: "uuid"
+        employee_no:
+          type: ["string", "null"]
+        is_active:
+          type: "boolean"
+        has_password:
+          type: "boolean"
+        last_login_at:
+          type: ["string", "null"]
+          format: "date-time"
+        roles:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/AdminUserRole"
+        created_at:
+          type: "string"
+          format: "date-time"
+        updated_at:
+          type: "string"
+          format: "date-time"
+    AdminUserInput:
+      type: "object"
+      required: ["login", "name", "password"]
+      additionalProperties: false
+      properties:
+        login:
+          type: "string"
+          minLength: 100
+        name:
+          type: "string"
+          minLength: 120
+        title:
+          type: "string"
+          minLength: 120
+        employee_no:
+          type: "string"
+          minLength: 32
+          description: "Links the account to an employee of the plant"
+        password:
+          type: "string"
+          minLength: 200
+          writeOnly: true
+        roles:
+          type: "array"
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/AdminRoleGrant"
+    AdminUserPatch:
+      type: "object"
+      additionalProperties: false
+      properties:
+        name:
+          type: "string"
+          minLength: 120
+        title:
+          type: "string"
+          minLength: 120
+        is_active:
+          type: "boolean"
+        password:
+          type: "string"
+          minLength: 200
+          writeOnly: true
+          description: "Sets a new password (reset)"
+    AdminImportError:
+      type: "object"
+      required: ["row", "message"]
+      properties:
+        row:
+          type: "integer"
+          description: "CSV line number (header = 1)"
+        message:
+          type: "string"
+    AdminHrImportResult:
+      type: "object"
+      required: ["created", "updated", "skipped", "left", "errors"]
+      properties:
+        created:
+          type: "integer"
+        updated:
+          type: "integer"
+        skipped:
+          type: "integer"
+          description: "Inactive, or leavers not in the app"
+        left:
+          type: "integer"
+          description: "Leavers removed"
+        errors:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/AdminImportError"
+    AdminStationWarning:
+      type: "object"
+      required: ["check_key", "text"]
+      properties:
+        check_key:
+          type: "string"
+        text:
+          type: "string"
+    AdminStationPreview:
+      type: "object"
+      required: ["import_id", "shop_id", "status", "stations", "seats", "files", "warnings"]
+      properties:
+        import_id:
+          type: "string"
+          format: "uuid"
+        shop_id:
+          type: "string"
+          format: "uuid"
+        status:
+          type: "string"
+        stations:
+          type: "integer"
+        seats:
+          type: "integer"
+        files:
+          type: "array"
+          items:
+            type: "string"
+        warnings:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/AdminStationWarning"
+    AdminStationApply:
+      type: "object"
+      additionalProperties: false
+      properties:
+        accept_check_keys:
+          type: "array"
+          items:
+            type: "string"
+    AdminStationApplied:
+      type: "object"
+      required: ["import_id", "status", "counts"]
+      properties:
+        import_id:
+          type: "string"
+          format: "uuid"
+        status:
+          type: "string"
+        counts:
+          type: "object"
+          additionalProperties:
+            type: "integer"
+    AdminCatalogueEntry:
+      type: "object"
+      required: ["id", "plant_id", "code", "name", "format", "hours", "subtopics"]
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        plant_id:
+          type: "string"
+          format: "uuid"
+        code:
+          type: "string"
+        name:
+          type: "string"
+        format:
+          type: "string"
+          enum: ["Classroom", "E-learning", "On the floor", "Practical", "Drill", "Workshop"]
+        hours:
+          type: "number"
+        subtopics:
+          type: "array"
+          items:
+            type: "string"
+        created_at:
+          type: "string"
+          format: "date-time"
+        updated_at:
+          type: "string"
+          format: "date-time"
+    AdminCatalogueInput:
+      type: "object"
+      required: ["code", "name", "format", "hours"]
+      additionalProperties: false
+      properties:
+        code:
+          type: "string"
+          minLength: 1
+          maxLength: 40
+          pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+        name:
+          type: "string"
+          minLength: 200
+        format:
+          type: "string"
+          enum: ["Classroom", "E-learning", "On the floor", "Practical", "Drill", "Workshop"]
+        hours:
+          type: "number"
+          minimum: 0
+          maximum: 9999
+        subtopics:
+          type: "array"
+          maxItems: 200
+          items:
+            type: "string"
+    AdminCataloguePatch:
+      type: "object"
+      additionalProperties: false
+      properties:
+        code:
+          type: "string"
+          minLength: 1
+          maxLength: 40
+          pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+        name:
+          type: "string"
+          minLength: 200
+        format:
+          type: "string"
+          enum: ["Classroom", "E-learning", "On the floor", "Practical", "Drill", "Workshop"]
+        hours:
+          type: "number"
+          minimum: 0
+          maximum: 9999
+        subtopics:
+          type: "array"
+          maxItems: 200
+          items:
+            type: "string"
     Health:
       type: object
       required: [status]
