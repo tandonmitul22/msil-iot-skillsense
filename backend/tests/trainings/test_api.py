@@ -251,6 +251,19 @@ def test_slides_upload_and_download(api: Api, tmp_path: Path, monkeypatch: pytes
         get_settings.cache_clear()
 
 
+def test_slides_cap_is_a_setting(api: Api, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SKILLSENSE_UPLOAD_DIR", str(tmp_path))
+    monkeypatch.setenv("SKILLSENSE_MATERIAL_MAX_BYTES", str(1024 * 1024))
+    get_settings.cache_clear()
+    try:
+        doc = live_one(api)
+        big = {"file": ("Big.pdf", b"%PDF-1.7" + b"0" * (1024 * 1024), "application/pdf")}
+        r = api.as_("ravi").client.post(api.url(f"/trainings/{doc['id']}/materials"), files=big)
+        assert r.status_code == 422 and "larger than 1 MB" in r.text, r.text
+    finally:
+        get_settings.cache_clear()
+
+
 def test_training_workflow_is_not_versioned(api: Api) -> None:
     doc = live_one(api)
     flow = {"conduct_role_code": "ct", "steps": [{"role_code": "sup", "action": "Approve"}], "second_test": False}

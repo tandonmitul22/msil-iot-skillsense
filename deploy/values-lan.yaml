@@ -85,7 +85,8 @@ ingress:
   host: skillsense.change-me.plant.local
   annotations:
     nginx.ingress.kubernetes.io/ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/proxy-body-size: 20m
+    # Above the 50 MB slide cap (SKILLSENSE_MATERIAL_MAX_BYTES) plus the multipart framing.
+    nginx.ingress.kubernetes.io/proxy-body-size: 60m
   tls:
     enabled: true
     secretName: skillsense-tls

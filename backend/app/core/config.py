@@ -70,6 +70,8 @@ class Settings(BaseSettings):
 
     upload_dir: str = "/data/uploads"  # mounted volume (ADR-7)
     photo_max_bytes: int = 2 * 1024 * 1024
+    # Training slides (PPT, PPTX, PDF) per file. Keep the ingress body limit above this (deploy/values-*.yaml).
+    material_max_bytes: int = 50 * 1024 * 1024
     import_max_bytes: int = 5 * 1024 * 1024
     cors_origins: list[str] = []
 

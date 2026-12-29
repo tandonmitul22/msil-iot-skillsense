@@ -304,15 +304,17 @@ async def upload_material(
     actor = await run_in_threadpool(_actor, db, user, plant_id)
     t = await run_in_threadpool(service.check_material_target, db, plant_id, training_id)
     root = Path(get_settings().upload_dir)
+    cap = get_settings().material_max_bytes
+    too_big = f"the file is larger than {cap // (1024 * 1024)} MB"
     boundary = upload.boundary_of(request.headers.get("content-type"))
-    tmp = await upload.receive_to_temp(request.stream(), root / "tmp", service.MAX_MATERIAL_BYTES + 1024 * 1024)
+    tmp = await upload.receive_to_temp(request.stream(), root / "tmp", cap + 1024 * 1024, too_big)
     try:
         parts = upload.split_multipart(tmp, boundary)
         file_part = next((p for p in parts if p.name == "file" and p.filename), None)
         if file_part is None:
             raise invalid("the form needs a file field")
-        if file_part.size > service.MAX_MATERIAL_BYTES:
-            raise invalid("the file is larger than 50 MB")
+        if file_part.size > cap:
+            raise invalid(too_big)
         if not service.material_kind_ok(file_part.filename or "", upload.read_part(tmp, file_part, 8)):
             raise invalid("slides must be a PPT, PPTX or PDF file")
         note_part = next((p for p in parts if p.name == "note"), None)

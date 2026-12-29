@@ -43,7 +43,9 @@ def boundary_of(content_type: str | None) -> bytes:
     return m.group(1).encode("latin-1")
 
 
-async def receive_to_temp(stream: AsyncIterator[bytes], folder: Path, limit: int) -> Path:
+async def receive_to_temp(
+    stream: AsyncIterator[bytes], folder: Path, limit: int, too_big: str = "the upload is too large"
+) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(prefix="upload-", suffix=".part", dir=folder)
     path = Path(name)
@@ -53,7 +55,7 @@ async def receive_to_temp(stream: AsyncIterator[bytes], folder: Path, limit: int
             async for chunk in stream:
                 total += len(chunk)
                 if total > limit:
-                    raise invalid("the file is larger than 50 MB")
+                    raise invalid(too_big)
                 f.write(chunk)
     except BaseException:
         path.unlink(missing_ok=True)

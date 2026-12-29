@@ -1074,7 +1074,6 @@ def list_log(
 
 
 # ---------------------------------------------------------------- materials
-MAX_MATERIAL_BYTES = 50 * 1024 * 1024
 MATERIAL_TYPES = {
     ".ppt": "application/vnd.ms-powerpoint",
     ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
