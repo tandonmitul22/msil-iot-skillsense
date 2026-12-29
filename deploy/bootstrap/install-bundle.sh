@@ -423,7 +423,8 @@ if [[ "$PRUNE" == 1 && "$SKIP_IMAGES" == 0 && ${#CURRENT_MARKERS[@]} -gt 0 ]]; t
   cat -- "${CURRENT_MARKERS[@]}" | sed '/^$/d' | sort -u > "${rr}/current.new"
   if [[ -f "${rr}/current" ]] && ! cmp -s "${rr}/current.new" "${rr}/current"; then mv -f "${rr}/current" "${rr}/previous"; fi
   mv -f "${rr}/current.new" "${rr}/current"
-  keep="$(cat "${rr}/current" "${rr}/previous" 2>/dev/null | sort -u)"
+  # No "previous" file on the first install: cat fails, and pipefail + set -e would end the script.
+  keep="$(cat "${rr}/current" "${rr}/previous" 2>/dev/null | sort -u || true)"
   # No refs read from the import output (unknown runtime output format): unpin nothing.
   [[ -s "${rr}/current" ]] || { warn "no image refs recorded for this bundle; old images left pinned"; keep=""; }
   if [[ -n "$keep" ]]; then

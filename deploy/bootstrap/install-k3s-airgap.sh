@@ -244,7 +244,7 @@ same_file() { [[ -f "$2" ]] && [[ "$(sha256sum < "$1")" == "$(sha256sum < "$2")"
 if ! same_file "$K3S_SRC" "$K3S_BIN"; then
   install -m 0755 "$K3S_SRC" "$K3S_BIN"
   CHANGED=1
-  log "k3s binary installed: $("$K3S_BIN" --version | head -n1)"
+  log "k3s binary installed: $("$K3S_BIN" --version | sed -n 1p)"
 fi
 
 mkdir -p "$K3S_IMAGES_DIR"
@@ -257,6 +257,18 @@ if ! same_file "$AIRGAP_SRC" "$AIRGAP_DST"; then
   log "airgap images placed in ${K3S_IMAGES_DIR}"
 fi
 
+# RHEL 10 kernels ship without the xtables match modules (xt_conntrack, xt_comment, nft_compat)
+# and without br_netfilter, so iptables-nft rules fail. Then run kube-proxy and flannel on native
+# nftables, masquerade service traffic (no br_netfilter for same-bridge replies) and drop the
+# iptables-only network policy controller.
+NFT_ONLY=0
+if ! modprobe -q xt_conntrack 2>/dev/null; then
+  NFT_ONLY=1
+  log "kernel has no xt_conntrack: using nftables kube-proxy, masquerade-all, no network policy controller"
+  echo 'net.ipv4.ip_unprivileged_port_start = 80' > /etc/sysctl.d/90-skillsense-ports.conf
+  sysctl -q -p /etc/sysctl.d/90-skillsense-ports.conf
+fi
+
 mkdir -p "$(dirname "$K3S_CONFIG")"
 tmp_cfg="$(mktemp)"
 {
@@ -266,6 +278,7 @@ tmp_cfg="$(mktemp)"
   [[ "$SELINUX_MODE" != Disabled ]] && echo 'selinux: true'
   echo 'disable:'
   echo '  - metrics-server'
+  [[ "$NFT_ONLY" == 1 ]] && echo '  - servicelb'
   echo 'kubelet-arg:'
   echo '  - "fail-swap-on=false"'
   echo "  - \"system-reserved=${K3S_SYSTEM_RESERVED}\""
@@ -276,6 +289,12 @@ tmp_cfg="$(mktemp)"
   echo '  - "container-log-max-size=5Mi"'
   echo '  - "container-log-max-files=3"'
   echo "  - \"max-pods=${K3S_MAX_PODS}\""
+  if [[ "$NFT_ONLY" == 1 ]]; then
+    echo 'disable-network-policy: true'
+    echo 'kube-proxy-arg:'
+    echo '  - "proxy-mode=nftables"'
+    echo '  - "masquerade-all=true"'
+  fi
 } > "$tmp_cfg"
 if [[ ! -f "$K3S_CONFIG" ]] || ! cmp -s "$tmp_cfg" "$K3S_CONFIG"; then
   install -m 0600 "$tmp_cfg" "$K3S_CONFIG"
@@ -304,6 +323,34 @@ spec:
         memory: 64Mi
       limits:
         memory: 192Mi
+EOF
+  if [[ "$NFT_ONLY" == 1 ]]; then
+    # No xtables: the portmap CNI plugin behind servicelb (klipper) cannot add hostPort rules.
+    # Traefik listens on the node's own 80/443 instead (hostNetwork); servicelb is disabled and
+    # net.ipv4.ip_unprivileged_port_start=80 lets the non-root Traefik bind them.
+    cat >> "${TRAEFIK_CFG}.new" <<'EOF'
+    hostNetwork: true
+    service:
+      type: ClusterIP
+    updateStrategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxUnavailable: 1
+        maxSurge: 0
+    ports:
+      web:
+        port: 80
+        http:
+          redirections:
+            entryPoint:
+              to: websecure
+              scheme: https
+              permanent: true
+      websecure:
+        port: 443
+EOF
+  else
+    cat >> "${TRAEFIK_CFG}.new" <<'EOF'
     ports:
       web:
         http:
@@ -313,6 +360,7 @@ spec:
               scheme: https
               permanent: true
 EOF
+  fi
   if cmp -s "${TRAEFIK_CFG}.new" "$TRAEFIK_CFG"; then rm -f "${TRAEFIK_CFG}.new"; else mv -f "${TRAEFIK_CFG}.new" "$TRAEFIK_CFG"; log "Traefik config written (memory cap, HTTPS redirect)"; fi
 elif [[ -f "$TRAEFIK_CFG" ]]; then
   rm -f "$TRAEFIK_CFG"
@@ -326,6 +374,8 @@ fi
 if [[ "$CHANGED" == 1 ]] || ! systemctl is-active --quiet k3s; then
   log "running pinned install.sh (INSTALL_K3S_SKIP_DOWNLOAD=true)"
   INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_SKIP_SELINUX_RPM=true sh "$INSTALL_SH"
+  # install.sh only restarts k3s when its own unit files change; a new config.yaml needs a restart too.
+  systemctl restart k3s
 else
   log "k3s already installed and unchanged; not restarting"
 fi
@@ -377,7 +427,7 @@ if [[ ! -e /root/.kube/config ]]; then
 fi
 
 log "k3s ready"
-"$K3S_BIN" --version | head -n1
+"$K3S_BIN" --version | sed -n 1p
 "${KC[@]}" get nodes -o wide
 "${KC[@]}" -n kube-system get pods
 free -m
