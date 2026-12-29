@@ -22,7 +22,11 @@ import StationsScreen from "@/screens/stations";
 import PhoneTest from "@/screens/training/PhoneTest";
 import { resumeSession, useAuth } from "@/api/auth";
 import { isApi } from "@/api/mode";
-import { loadAll, setNotifier, type SliceName } from "@/api/remote";
+import { loadAll, setNotifier, useRemote, type SliceName } from "@/api/remote";
+import { signOut } from "@/api/auth";
+import { useSession } from "@/store/core";
+import { Button } from "@/ui";
+import { Logo } from "@/ui/Logo";
 import { Login } from "@/app/Login";
 import { RemoteGate } from "@/app/RemoteGate";
 import { toast } from "@/store/core";
@@ -87,6 +91,8 @@ export default function App() {
 
 function StaffApp({ seg }: { seg: string[] }) {
   const auth = useAuth((s) => s.status);
+  const org = useRemote((s) => s.slices.org?.state);
+  const shopId = useSession((s) => s.shopId);
   // api mode: renew the session from the stored refresh token, then load every list once signed in.
   useEffect(() => { void resumeSession(); }, []);
   useEffect(() => { if (isApi() && auth === "signed-in") void loadAll(); }, [auth]);
@@ -94,9 +100,35 @@ function StaffApp({ seg }: { seg: string[] }) {
   if (auth === "signed-out") return <div id="app-root" data-theme="skillsense" className="contents"><Login qrToken={seg[0] === "test" ? seg[1] : undefined} /><Toaster /></div>;
   // The phone test page (the QR code opens it) has no menu: just the test.
   if (seg[0] === "test") return <div id="app-root" data-theme="skillsense" className="contents"><PhoneTest code={seg[1] ?? ""} /><Toaster /></div>;
+  // api mode: the menu reads the current shop and person, so wait for the org load before drawing it.
+  if (isApi() && org !== "ready") {
+    if (org !== "error") return <div id="app-root" data-theme="skillsense" className="contents"><PageSkeleton kind="home" /></div>;
+    return <StartNotice title="Could not load your plant" text="The server did not answer. Check the connection and try again." retry />;
+  }
+  if (isApi() && !shopId) return <StartNotice title="No shop for your login yet" text="Ask the admin to give your login a role in a shop. Then sign in again." />;
   return (
     <div id="app-root" data-theme="skillsense" className="contents">
       <Shell><Routes /></Shell>
+      <Toaster />
+    </div>
+  );
+}
+
+/** api mode: shown instead of the app when the org load failed or the login has no shop. */
+function StartNotice({ title, text, retry }: { title: string; text: string; retry?: boolean }) {
+  return (
+    <div id="app-root" data-theme="skillsense" className="contents">
+      <main id="main" className="app-wash grid min-h-screen place-items-center p-6 text-fg">
+        <div className="card-b flex w-full max-w-[420px] flex-col gap-4 p-8">
+          <Logo />
+          <h1 className="text-[1.5em] font-extrabold">{title}</h1>
+          <p className="text-fg-2">{text}</p>
+          <div className="flex gap-2">
+            {retry && <Button variant="primary" onClick={() => void loadAll()}>Try again</Button>}
+            <Button onClick={() => void signOut()}>Sign out</Button>
+          </div>
+        </div>
+      </main>
       <Toaster />
     </div>
   );
