@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Download, FileText, Images, Upload } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Download, Eye, FileText, Images, Upload } from "lucide-react";
 import { errorText } from "@/api/client";
 import { remoteTrainings, slidesFile } from "@/api/slices/trainings";
 import { cn } from "@/lib/cn";
@@ -32,28 +32,81 @@ export function SlideThumb({ s, className, selected }: { s: Slide; className?: s
 
 const strip = ({ older: _o, ...v }: Material): MaterialVersion => v;
 
-/** The uploaded file itself (api build): a PDF opens in the page, a PPT / PPTX is offered as a download. */
-export function ServerFile({ m, dark }: { m: MaterialVersion; dark?: boolean }) {
-  const [state, setState] = useState<{ url?: string; error?: string }>({});
-  const pdf = /\.pdf$/i.test(m.file);
+type FileKind = "pdf" | "pptx" | "ppt" | "other";
+const kindOf = (name: string): FileKind => (/\.pdf$/i.test(name) ? "pdf" : /\.pptx$/i.test(name) ? "pptx" : /\.ppt$/i.test(name) ? "ppt" : "other");
+/** The bytes of a slide version: the server file, or the picked file that waits for its upload (Add pop-up). */
+const fileOf = (m: MaterialVersion): Promise<Blob> | null => (m.url ? slidesFile(m.url) : m.blob ? Promise.resolve(m.blob) : null);
+
+/** Saves a slide version as a file (the "Download" action next to "View"). */
+export async function downloadSlides(m: MaterialVersion): Promise<void> {
+  const got = fileOf(m);
+  if (!got) return;
+  try {
+    const url = URL.createObjectURL(await got);
+    Object.assign(document.createElement("a"), { href: url, download: m.file }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  } catch (e) {
+    toast(`${m.file} could not be downloaded: ${errorText(e)}`, { tone: "bad" });
+  }
+}
+
+/** PPTX slides drawn in the page by pptx-preview (bundled, loaded on first use: no online viewer, the plant has no
+    internet). One slide under the other, scaled to the box width. */
+function PptxSlides({ data, name, onFail }: { data: ArrayBuffer; name: string; onFail: (why: string) => void }) {
+  const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!m.url) return;
+    const el = box.current;
+    if (!el) return;
+    let gone = false;
+    let viewer: { destroy: () => void } | null = null;
+    void import("pptx-preview").then(async ({ init }) => {
+      if (gone) return;
+      const width = Math.max(320, Math.floor(el.clientWidth));
+      const p = init(el, { width, height: Math.round((width * 9) / 16), mode: "list" });
+      viewer = p;
+      await p.preview(data.slice(0));
+    }).catch((e: unknown) => { if (!gone) onFail(e instanceof Error ? e.message : String(e)); });
+    return () => { gone = true; viewer?.destroy(); el.replaceChildren(); };
+  }, [data, onFail]);
+  return <div ref={box} aria-label={`Slides of ${name}`} className="min-h-[40vh] w-full overflow-y-auto rounded-[12px] bg-white" />;
+}
+
+/** The uploaded file itself (api build), shown in the app: a PDF in the page's PDF viewer, a PPTX as slides drawn in
+    the page, a legacy .ppt as a download with a message. Download stays as a second action. */
+export function ServerFile({ m, dark }: { m: MaterialVersion; dark?: boolean }) {
+  const [state, setState] = useState<{ url?: string; data?: ArrayBuffer; error?: string }>({});
+  const [failed, setFailed] = useState("");
+  const kind = kindOf(m.file);
+  useEffect(() => {
+    const got = fileOf(m);
+    if (!got) return;
     let url = "";
     let live = true;
-    slidesFile(m.url)
-      .then((b) => { url = URL.createObjectURL(pdf ? new Blob([b], { type: "application/pdf" }) : b); if (live) setState({ url }); })
+    setState({}); setFailed("");
+    got
+      .then(async (b) => {
+        if (kind === "pptx") { const data = await b.arrayBuffer(); if (live) setState({ data }); return; }
+        url = URL.createObjectURL(kind === "pdf" ? new Blob([b], { type: "application/pdf" }) : b);
+        if (live) setState({ url });
+      })
       .catch((e: unknown) => live && setState({ error: errorText(e) }));
     return () => { live = false; if (url) URL.revokeObjectURL(url); };
-  }, [m.url, pdf]);
+  }, [m.url, m.blob, m.file]); // eslint-disable-line react-hooks/exhaustive-deps
+  const onFail = useCallback((why: string) => setFailed(why), []);
   const text = dark ? "text-white/70" : "text-fg-3";
-  if (!m.url) return <p className={text}>The file is uploaded once the training is saved.</p>;
+  const download = <Button size="sm" onClick={() => void downloadSlides(m)}><Download /> Download</Button>;
+  if (!m.url && !m.blob) return <p className={text}>The file is uploaded once the training is saved.</p>;
   if (state.error) return <p className="text-bad">The file could not be opened: {state.error}</p>;
-  if (!state.url) return <p className={text}>Opening {m.file}...</p>;
-  if (pdf) return <iframe title={m.file} src={state.url} className="h-full min-h-[70vh] w-full flex-1 rounded-[12px] bg-white" />;
+  const note = (msg: string) => <div className={cn("flex flex-col items-center gap-3 py-10 text-center", text)}><span>{msg}</span>{download}</div>;
+  if (kind === "ppt") return note(`${m.file} is an old PowerPoint file (.ppt), which the app cannot show. Download it, or save it as .pptx or PDF in PowerPoint and upload that.`);
+  if (kind === "other") return note(`${m.file} cannot be shown in the app.`);
+  if (failed) return note(`The slides of ${m.file} could not be drawn (${failed}). Download the file to open it in PowerPoint.`);
+  if (!state.url && !state.data) return <p className={text}>Opening {m.file}...</p>;
   return (
-    <div className={cn("flex flex-col items-center gap-3 py-10", text)}>
-      <span>{m.file} is a PowerPoint file. Open it in PowerPoint to see the slides.</span>
-      <a href={state.url} download={m.file} className={buttonClass("primary", "sm")}><Download /> Download</a>
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
+      <div className="flex justify-end">{download}</div>
+      {kind === "pdf" ? <iframe title={m.file} src={state.url} className="h-full min-h-[70vh] w-full flex-1 rounded-[12px] bg-white" />
+        : <PptxSlides data={state.data!} name={m.file} onFail={onFail} />}
     </div>
   );
 }
@@ -105,7 +158,8 @@ export function MaterialCard({ training, material, locked, onChange, liveV }: { 
           <div className="flex items-center gap-2"><span className="truncate font-bold">{material.file}</span>{notSent && <Badge tone="accent">New, not sent</Badge>}</div>
           <div className="text-[0.8em] text-fg-3">{material.slides.length ? `${material.slides.length} slides · ` : ""}{material.by}{material.at ? ` · ${fmtAgo(material.at)}` : ""}</div>
         </div>
-        <Button size="sm" onClick={() => setOpen(strip(material))}><Images /> {material.slides.length ? "Slides" : "Open"}</Button>
+        <Button size="sm" onClick={() => setOpen(strip(material))}>{material.slides.length ? <Images /> : <Eye />} {material.slides.length ? "Slides" : "View"}</Button>
+        {(material.url || material.blob) && <Button size="sm" variant="ghost" onClick={() => void downloadSlides(material)}><Download /> Download</Button>}
         {!locked && picker("Replace slides")}
       </div>
       {material.slides.length > 0 && <div className="grid grid-cols-4 gap-2">{material.slides.slice(0, 4).map((s) => <SlideThumb key={s.n} s={s} />)}</div>}
