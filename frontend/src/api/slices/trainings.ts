@@ -110,6 +110,7 @@ const toTraining = (shopId: string, flow: S.ResultFlow | null | undefined) => (c
   minDays: c.min_days,
   stationSpecific: c.station_specific,
   forAll: c.for_all,
+  enterprise: c.enterprise || undefined,
   refresherFor: c.refresher_of_id ? trainingKeys.fromApi(c.refresher_of_id) : undefined,
 });
 
@@ -174,6 +175,7 @@ export const contentBody = (t: Training): S.TrainingContent => ({
   subtopics: t.subtopics.map((s) => ({ subtopic_key: s.id, title: s.title, criterion: criterionBody(s.criterion, t.rules.method) })),
   category_ids: t.categories.map((c) => categoryKeys.toApi(c)),
   for_all: t.forAll,
+  enterprise: !!t.enterprise,
   station_codes: t.stations,
   station_specific: t.stationSpecific,
   paper_type: t.paperType,

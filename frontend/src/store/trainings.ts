@@ -8,6 +8,7 @@ import { makeSlides, type Slide } from "./ai";
 import { outcomeById, roleName, stationsForShop, useMasters } from "./masters";
 import { flowSteps, templateMaker, templatesOf, useWorkflows } from "./workflows";
 import { isApi } from "@/api/mode";
+import { missingEnterprise } from "@/lib/enterprise";
 import { registerSlice } from "@/api/remote";
 import { loadTrainings, remoteTrainings } from "@/api/slices/trainings";
 import { discardDraft, docState, editDoc, markApproved, markSentBack, markSubmitted, markWithdrawn, newDoc, restoreDraft, same, stateBadge, working, type Versioned } from "./versioned";
@@ -262,6 +263,9 @@ export type Training = {
   stationSpecific?: boolean;
   /** "For all": no employee category is picked; any pathway (also a new one) can add it from its Trainings step. */
   forAll?: boolean;
+  /** "Enterprise training (required for everyone)": set in Add training and Edit training only. Every shop of the
+      plant must have it (library coverage check, lib/enterprise.ts). */
+  enterprise?: boolean;
   /** A refresher training (24 Dec): a training of its own (sub-topics, rules, slides, paper) that refreshes this
       main training. It is in no pathway; passing it renews the main training's qualification. */
   refresherFor?: string;
@@ -318,9 +322,9 @@ const yearly: Period = { n: 1, unit: "years" };
 // The 7 stations of the Chassis line (area master). Matched by code.
 const AS1_ST = ["24R", "24RA", "24RB", "24L", "24C", "25R", "25RB"];
 const enterprise = (s: string): Training[] => [
-  makeTraining(s, "ENT-01", "Basic Safety", "common", "Classroom", 2, [["PPE usage", S(80)], ["Fire safety", S(80)], ["Emergency exits", S(70)]], { source: "Enterprise", locked: true, sourceDetail: "Corporate L&D", approverRoles: ["tm"], rules: { refresher: yearly, refresherPaper: true, criterion: S(75) } }),
-  makeTraining(s, "ENT-02", "Code of Conduct", "common", "E-learning", 0.5, [], { source: "Enterprise", locked: true, sourceDetail: "Corporate L&D", evaluatorRole: "tm", approverRoles: [], rules: { criterion: S(80), refresher: { n: 2, unit: "years" } } }),
-  makeTraining(s, "ENT-03", "MSTA Common Training", "common", "E-learning", 0.75, ["Company values", "Shop-floor discipline"], { source: "Enterprise", locked: true, sourceDetail: "Corporate L&D", paperType: "msta", evaluatorRole: "hr", approverRoles: [], rules: { method: "Assessment", rewardIds: ["msta"] } }),
+  makeTraining(s, "ENT-01", "Basic Safety", "common", "Classroom", 2, [["PPE usage", S(80)], ["Fire safety", S(80)], ["Emergency exits", S(70)]], { source: "Enterprise", enterprise: true, locked: true, sourceDetail: "Corporate L&D", approverRoles: ["tm"], rules: { refresher: yearly, refresherPaper: true, criterion: S(75) } }),
+  makeTraining(s, "ENT-02", "Code of Conduct", "common", "E-learning", 0.5, [], { source: "Enterprise", enterprise: true, locked: true, sourceDetail: "Corporate L&D", evaluatorRole: "tm", approverRoles: [], rules: { criterion: S(80), refresher: { n: 2, unit: "years" } } }),
+  makeTraining(s, "ENT-03", "MSTA Common Training", "common", "E-learning", 0.75, ["Company values", "Shop-floor discipline"], { source: "Enterprise", enterprise: true, locked: true, sourceDetail: "Corporate L&D", paperType: "msta", evaluatorRole: "hr", approverRoles: [], rules: { method: "Assessment", rewardIds: ["msta"] } }),
 ];
 const ojt = (s: string, code: string, stations: string[], reward = "l3"): Training =>
   makeTraining(s, code, "On-the-Job Training", "station", "On the floor", 24, [["Line walk with trainer", SO], ["Station work under supervision", P], ["Independent station operation", P]], { stations, paperType: "ojt", evaluatorRole: s === "PA-AS1" ? "lic" : "sup", approverRoles: s === "PA-AS1" ? ["lic", "mgr"] : ["sic", "mgr"], rules: { criterion: S(80), rewardIds: [reward], expiry: { n: 12, unit: "months" }, retrigger: { newStation: true, lineChange: false, returnAfter: true, awayDays: 30 }, refresher: yearly } });
@@ -390,7 +394,7 @@ if (__LOCAL_DATA__) SEED.forEach((t) => {
 export const refresherDraft = (m: Training): Training => {
   const c: Training = structuredClone(m);
   return {
-    ...c, id: `${shopOf(m.id)}:${m.code}-R`, code: `${m.code}-R`, name: `${m.name} Refresher`, refresherFor: m.id, categories: [], forAll: undefined, locked: undefined, closed: undefined,
+    ...c, id: `${shopOf(m.id)}:${m.code}-R`, code: `${m.code}-R`, name: `${m.name} Refresher`, refresherFor: m.id, categories: [], forAll: undefined, enterprise: undefined, locked: undefined, closed: undefined,
     source: "Shop", sourceDetail: undefined, subtopics: c.subtopics.map((s) => ({ ...s, id: uid("sub") })), rules: { ...c.rules, refresher: undefined, refresherPaper: false, expiry: undefined, expiryPlan: undefined },
   };
 };
@@ -485,8 +489,9 @@ export const libraryChecks = (shop: Shop, all: Record<string, Versioned<Training
   list.forEach((t) => keys.set(nameKey(t.name), (keys.get(nameKey(t.name)) ?? 0) + 1));
   return [
     { id: "coverage", label: "Coverage", issues: [
-      // The prototype's enterprise codes; the api build has no list of required enterprise trainings yet.
-      ...(__LOCAL_DATA__ ? ["ENT-01", "ENT-02", "ENT-03"] : []).filter((c) => !list.some((t) => t.code === c)).map((c) => `Enterprise training ${c} is missing`),
+      // Every approved enterprise training of the plant (flag set in Add / Edit training) must be in this shop too.
+      ...missingEnterprise(shop.id, Object.entries(all).flatMap(([id, d]) => (d.live ? [{ ...d.live, shopId: shopOf(id) }] : [])), list.map((t) => ({ ...t, shopId: shop.id })), nameKey)
+        .map((t) => `Enterprise training "${t.name}" (${shopById(t.shopId)?.name ?? t.shopId}) is missing. Add it to this shop`),
     ] },
     { id: "names", label: "Common names", issues: [
       ...[...keys.entries()].filter(([, n]) => n > 1).map(([k]) => `"${list.find((t) => nameKey(t.name) === k)?.name}" is in the shop twice`),
@@ -502,7 +507,7 @@ export const rulesFields = (r: Rules): [string, string][] => [
   ["Refresher", r.refresher ? periodLabel(r.refresher) : "None"], ["Qualification expires", r.refresher ? "On the refresher date" : expiryOn(r) ? `${periodLabel(r.expiry)} · ${expiryPlanLabel(r)}` : "Never"],
 ];
 const fields = (t: Training, heads: MainHead[]): [string, string][] => [
-  ["Name", t.name], ["List section", heads.find((h) => h.id === t.headId)?.name ?? t.headId], ["Applies to", t.forAll ? "For all" : t.categories.map((c) => categoryName(c)).join(", ") || "No category"], ["Duration", fmtHours(t.hours)],
+  ["Name", t.name], ["List section", heads.find((h) => h.id === t.headId)?.name ?? t.headId], ["Applies to", t.forAll ? "For all" : t.categories.map((c) => categoryName(c)).join(", ") || "No category"], ["Enterprise training", t.enterprise ? "Yes (required for everyone)" : "No"], ["Duration", fmtHours(t.hours)],
   ["Sub-topics", t.subtopics.map((s) => `${s.title} (${subCritLabel(s.criterion, t.rules.method)})`).join(", ") || "None"], ["Stations", t.stations.join(", ") || "None"],
   ["Slides", t.material ? `${t.material.file} · v${t.material.v}` : "None"], ["Paper type", paperTypeOf(t.paperType).label], ["Evaluator", roleName(t.evaluatorRole)], ["Approvers", t.approverRoles.map(roleName).join(" → ") || "None"], ["Result workflow", flowText(flowOf(t)) || "None"], ["Test workflow", templateName(templateOf(t))], ["Days run", spacingLabel(t.spacing)],
   ...rulesFields(t.rules),

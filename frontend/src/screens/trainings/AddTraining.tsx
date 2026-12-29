@@ -44,6 +44,7 @@ export function AddTraining({ shopId, onClose, onCreated, preset, note }: { shop
   const [reason, setReason] = useState(note ?? "");
   const central = useMe().roleIds.includes("central");
   const [corporate, setCorporate] = useState(false);
+  const [enterprise, setEnterprise] = useState(false); // "Enterprise training (required for everyone)": every shop must have it
   // Errors show under their fields only after the person tried to go on (Next / Send), not while typing.
   const [tried, setTried] = useState<number[]>([]);
   const shown = (k: number) => tried.includes(k);
@@ -67,7 +68,7 @@ export function AddTraining({ shopId, onClose, onCreated, preset, note }: { shop
     [],
   ];
   const create = (send: boolean) => {
-    const id = useTrainings.getState().create(shopId, { name: name.trim(), headId, format, hours, subtopics: subs, stations: [], stationSpecific: station, rules, evaluatorRole: evaluator, approverRoles: approvers, paperType, categories: forAll ? [] : categories, forAll: forAll || undefined, material, ...(central && corporate ? { locked: true, sourceDetail: "Corporate L&D" } : {}) }, reason.trim() || undefined);
+    const id = useTrainings.getState().create(shopId, { name: name.trim(), headId, format, hours, subtopics: subs, stations: [], stationSpecific: station, rules, evaluatorRole: evaluator, approverRoles: approvers, paperType, categories: forAll ? [] : categories, forAll: forAll || undefined, enterprise: enterprise || undefined, material, ...(central && corporate ? { locked: true, sourceDetail: "Corporate L&D" } : {}) }, reason.trim() || undefined);
     // A refresher is made with its standard training (when the refresher option is on) and both go together.
     const ref = rules.refresher ? makeRefresherTraining(id) : null;
     if (send) useTrainings.getState().submit(ref ? [id, ref] : [id], reason.trim());
@@ -119,6 +120,7 @@ export function AddTraining({ shopId, onClose, onCreated, preset, note }: { shop
               options={[{ value: "no", label: "No" }, { value: "yes", label: "Yes" }]} />
           </Field>
           <Field label="Duration"><Stepper value={hours} min={0} max={200} step={0.25} suffix="h" onChange={setHours} label="Hours" /></Field>
+          <Checkbox checked={enterprise} onChange={setEnterprise}>Enterprise training (required for everyone)</Checkbox>
           {/* Only the central team can create corporate-locked trainings. */}
           {central && <Checkbox checked={corporate} onChange={setCorporate}>Corporate lock (only the central team can change it)</Checkbox>}
         </div>

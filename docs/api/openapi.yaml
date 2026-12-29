@@ -8680,6 +8680,9 @@ components:
             format: uuid
         for_all:
           type: boolean
+        enterprise:
+          type: boolean
+          description: "Enterprise training (required for everyone): every shop of the plant must have it (library coverage check). Set in Add training and Edit training only."
         station_codes:
           type: array
           items:

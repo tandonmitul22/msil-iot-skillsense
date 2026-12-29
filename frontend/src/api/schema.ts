@@ -648,6 +648,8 @@ export type TrainingContent = {
   subtopics: SubTopic[];
   category_ids?: string[];
   for_all?: boolean;
+  /** Enterprise training (required for everyone): every shop of the plant must have it. Set in Add / Edit training only. */
+  enterprise?: boolean;
   station_codes?: string[];
   station_specific?: boolean;
   paper_type?: string;

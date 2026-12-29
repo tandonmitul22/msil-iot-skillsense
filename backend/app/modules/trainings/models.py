@@ -63,6 +63,7 @@ class TrainingVersion(RowMixin, DocVersionMixin, Base):
     min_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     station_specific: Mapped[bool] = mapped_column(Boolean, default=False)
     for_all: Mapped[bool] = mapped_column(Boolean, default=False)
+    enterprise: Mapped[bool] = mapped_column(Boolean, default=False)  # 0010: required for everyone
     refresher_for_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     material_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     evaluator_role_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)

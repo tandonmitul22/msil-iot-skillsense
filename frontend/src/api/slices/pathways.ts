@@ -86,7 +86,7 @@ export const toPathway = (c: S.PathwayContent): PathwayDoc => ({
   scope: toScope(c.scope),
   items: c.items.map(toItem),
   journey: {
-    startTrigger: c.journey.start_trigger ?? "join",
+    startTrigger: c.journey.start_trigger ?? "",
     stationType: c.journey.station_type ?? undefined,
     resultsWorkflow: wfIn(c.journey.results_workflow_id),
     stages: c.journey.stages.map(toStage),
@@ -161,7 +161,7 @@ const stageBody = (s: Stage): S.PathwayStage => ({
   batch_workflow_id: wfOut(s.batchWorkflow),
 });
 const journeyBody = (j: Journey): S.PathwayContent["journey"] => ({
-  start_trigger: j.startTrigger,
+  start_trigger: j.startTrigger || undefined,
   station_type: j.stationType ?? null,
   results_workflow_id: wfOut(j.resultsWorkflow),
   stages: j.stages.map(stageBody),

@@ -279,3 +279,31 @@ def test_result_flow_keeps_retest_steps_fail_rule_and_conditions_w28(api: Api) -
         ("mgr", "any_fail", None),
     ]
     assert got["retest"][0]["role_code"] == "mgr" and got["on_fail"] == flow["on_fail"]
+
+
+def test_enterprise_flag_is_stored_versioned_and_diffed(api: Api) -> None:
+    t = create(api, content={"name": "Basic Safety", "enterprise": True})
+    assert t["draft"]["enterprise"] is True
+    assert submit(api, t["id"])["status"] == "done"
+    doc = api.get(f"/trainings/{t['id']}").json()
+    assert doc["live"]["enterprise"] is True and doc["draft"] is None
+    assert create(api, content={"name": "Not Enterprise"})["draft"]["enterprise"] is False  # default off
+    # Edit training: turning it off is a draft change (shown in the diff) and goes live as a new version.
+    r = api.put(
+        f"/trainings/{doc['id']}/draft",
+        json={**doc["live"], "enterprise": False},
+        headers={"If-Match": doc["meta"]["etag"]},
+    )
+    assert r.status_code == 200 and r.json()["draft"]["enterprise"] is False and r.json()["live"]["enterprise"] is True
+    assert submit(api, doc["id"])["status"] == "done"
+    assert api.get(f"/trainings/{doc['id']}").json()["live"]["enterprise"] is False
+    assert api.get(f"/trainings/{doc['id']}/versions/1").json()["enterprise"] is True
+    assert api.get(f"/trainings/{doc['id']}/versions/2").json()["enterprise"] is False
+
+
+def test_enterprise_flag_in_the_change_diff() -> None:
+    from app.modules.trainings.rules import Names, training_diff
+
+    base = {"name": "Basic Safety", "main_head_id": "h", "hours": 1, "rules": {}, "enterprise": False}
+    rows = training_diff(base, {**base, "enterprise": True}, Names(heads={}, categories={}, roles={}, outcomes={}))
+    assert any(r["label"] == "Enterprise training" and r["after"] == "Yes (required for everyone)" for r in rows), rows

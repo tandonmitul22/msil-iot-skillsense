@@ -10,6 +10,7 @@
     "build": "tsc -b && vite build",
     "build:api": "tsc -b && vite build --mode api",
     "typecheck": "tsc -b --noEmit",
+    "test:unit": "node --test src/lib/enterprise.test.ts",
     "preview": "vite preview --port 5180 --host 127.0.0.1"
   },
   "dependencies": {

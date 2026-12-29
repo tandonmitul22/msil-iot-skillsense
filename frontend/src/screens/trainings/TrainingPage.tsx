@@ -14,7 +14,7 @@ import { changeKind, formatForHead, groupNames, headNote, nameProblems, shopOf, 
 import { approvalLine, chainText } from "@/store/approvals";
 import { useRefreshers } from "@/store/refreshers";
 import { docState, working } from "@/store/versioned";
-import { Badge, Button, EmptyState, Input, Stepper, Textarea } from "@/ui";
+import { Badge, Button, Checkbox, EmptyState, Input, Stepper, Textarea } from "@/ui";
 import { CatBadge, Tile } from "@/ui/b";
 import { Dialog, HoldButton } from "@/ui/overlay";
 import { HistorySheet } from "@/ui/HistorySheet";
@@ -176,6 +176,7 @@ export default function TrainingPage({ id }: { id: string }) {
                 <Segmented disabled={locked} value={t.stationSpecific ? "yes" : "no"} onChange={(v) => edit((x) => ({ ...x, stationSpecific: v === "yes", format: v === "yes" ? "On the floor" : x.format === "On the floor" ? formatForHead() : x.format }))}
                   options={[{ value: "no", label: "No" }, { value: "yes", label: "Yes" }]} />
               </Field>
+              {!t.refresherFor && <Checkbox disabled={locked} checked={!!t.enterprise} onChange={(on) => edit((x) => ({ ...x, enterprise: on || undefined }))}>Enterprise training (required for everyone)</Checkbox>}
               <Field label="Duration"><Stepper disabled={locked} value={t.hours} min={0} max={200} step={0.25} suffix="h" onChange={(hours) => edit((x) => ({ ...x, hours }))} label="Hours" /></Field>
               {/* No end date: a batch runs at least this many days; the trainer sets its real days and tests. */}
               <Field label="Minimum days"><Stepper disabled={locked} value={minDaysOf(t)} min={1} max={90} suffix="d" onChange={(minDays) => edit((x) => ({ ...x, minDays }))} label="Minimum days" /></Field>

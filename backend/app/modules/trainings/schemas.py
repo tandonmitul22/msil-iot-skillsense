@@ -52,6 +52,7 @@ class TrainingContent(BaseModel):
     subtopics: list[SubTopic]
     category_ids: list[uuid.UUID] | None = None
     for_all: bool | None = None
+    enterprise: bool | None = None
     station_codes: list[str] | None = None
     station_specific: bool | None = None
     paper_type: str | None = None
