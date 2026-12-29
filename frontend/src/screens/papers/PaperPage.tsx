@@ -9,7 +9,7 @@ import { chainText } from "@/store/approvals";
 import { checklistIssues, drawTotal, paperDiff, paperIssues, totalMarks, type PaperDoc, type PaperKind } from "@/store/content";
 import { useCan, useMasters } from "@/store/masters";
 import { findCopySource, ownerCap, ownerLabel, paperChain, paperKey, paperLabel, parsePaperKey, shopOfKey, usePaperDoc, usePapers } from "@/store/papers";
-import { usePathways } from "@/store/pathways";
+import { usePathways, viewItems } from "@/store/pathways";
 import { trainingById, useTrainings } from "@/store/trainings";
 import { docState, working } from "@/store/versioned";
 import { Badge, Button, EmptyState, Switch } from "@/ui";
@@ -39,7 +39,7 @@ export default function PaperPage({ id }: { id: string }) {
   const ai = useAi();
   const t = trainingById(`${shopId}:${ref.trainingCode}`);
   // The pathways (categories) that use this training share this one paper.
-  const using = Object.entries(pathways).filter(([, x]) => { const w0 = x.draft ?? x.live; return !!w0 && w0.scope.shopId === shopId && !!t && t.categories.includes(w0.scope.categoryId); });
+  const using = Object.entries(pathways).filter(([, x]) => { const w0 = x.draft ?? x.live; return !!w0 && w0.scope.shopId === shopId && !!t && (viewItems(w0).some((i) => i.trainingId === t.id) || t.forAll || t.categories.includes(w0.scope.categoryId)); });
   const pd = using[0]?.[1];
   const pdoc = pd ? pd.draft ?? pd.live : null;
   const catNames = using.map(([, x]) => cats.find((c) => c.id === (x.draft ?? x.live)!.scope.categoryId)?.name).filter(Boolean).join(", ");
