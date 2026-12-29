@@ -127,6 +127,8 @@ export type Me = {
     current_shop_id?: string | null;
     ai_enabled?: boolean;
   };
+  /** Training codes the Stations screens use in this plant (developer admin page; else the backend settings default) */
+  station_codes?: { maru_code: string; ojt_code: string };
   features: {
     /** Server feature flag. false in release 1; ai_enabled has no effect then. */
     ai?: boolean;

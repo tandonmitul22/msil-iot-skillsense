@@ -329,6 +329,46 @@ def test_hr_import_full_load(client: TestClient, h: dict[str, str], db: Session,
     assert n == 0  # the nightly delta keeps its own watermark
 
 
+def test_station_codes_read_update_and_logged(
+    client: TestClient, h: dict[str, str], db: Session, admin: PlatformAdmin
+) -> None:
+    from app.core.config import get_settings
+    from app.modules.org.models import Plant
+    from app.modules.org.service import station_codes_of
+
+    p = _plant(client, h, "ZST")
+    url = f"{A}/plants/{p['id']}/station-settings"
+    s = get_settings()
+    got = client.get(url, headers=h).json()
+    assert got == {
+        "maru_code": s.stations_maru_code,
+        "ojt_code": s.stations_ojt_code,
+        "maru_code_stored": None,
+        "ojt_code_stored": None,
+        "maru_code_default": s.stations_maru_code,
+        "ojt_code_default": s.stations_ojt_code,
+    }
+    r = client.put(url, headers=h, json={"maru_code": "ZS-TE-001", "ojt_code": "ZS-OJT-9"})
+    assert r.status_code == 200, r.text
+    assert (r.json()["maru_code"], r.json()["ojt_code"], r.json()["maru_code_stored"]) == (
+        "ZS-TE-001",
+        "ZS-OJT-9",
+        "ZS-TE-001",
+    )
+    plant_id = uuid.UUID(p["id"])
+    assert station_codes_of(db, plant_id) == {"maru_code": "ZS-TE-001", "ojt_code": "ZS-OJT-9"}
+    assert db.get(Plant, plant_id).station_ojt_code == "ZS-OJT-9"  # type: ignore[union-attr]
+    back = client.put(url, headers=h, json={"maru_code": "", "ojt_code": "ZS-OJT-9"}).json()
+    assert back["maru_code"] == s.stations_maru_code and back["maru_code_stored"] is None  # "" = settings default
+    assert client.put(url, headers=h, json={"maru_code": "bad code!"}).status_code == 422
+    assert client.put(url, headers=h, json={"other": "x"}).status_code == 422
+    assert client.get(f"{A}/plants/{uuid.uuid4()}/station-settings", headers=h).status_code == 404
+    log = _admin_activity(db, admin)
+    first = f"Maru code {s.stations_maru_code} -> ZS-TE-001, OJT code {s.stations_ojt_code} -> ZS-OJT-9"
+    assert f"edited station codes of plant ZST: {first}" in log
+    assert f"edited station codes of plant ZST: Maru code ZS-TE-001 -> {s.stations_maru_code}" in log
+
+
 def test_hr_import_fills_profile_fields(client: TestClient, h: dict[str, str], db: Session) -> None:
     p = _plant(client, h, "ZHP")
     _shop(client, h, p["id"], "ZHP-AS1")

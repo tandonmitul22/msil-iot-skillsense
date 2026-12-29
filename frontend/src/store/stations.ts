@@ -1,4 +1,4 @@
-﻿import { useMemo } from "react";
+import { useMemo } from "react";
 import { create } from "zustand";
 import { STATION_FILES, personById } from "@/data/org";
 import { now, uid } from "@/lib/util";
@@ -14,6 +14,7 @@ import { flowSteps } from "./workflows";
 import { isApi } from "@/api/mode";
 import { registerSlice, run } from "@/api/remote";
 import { loadStations, remoteStations } from "@/api/slices/stations";
+import { stationCodes as trainingCodes } from "@/api/slices/org";
 import type { Station } from "@/data/org";
 
 /* ---------- Stations: who sits where, who is skilled, who is the senior ----------
@@ -25,12 +26,10 @@ import type { Station } from "@/data/org";
 export const SENIOR_LABEL = "L4";
 /** The shop the Stations screens work on: the demo shop in local mode, the shop picked in the top bar in the api build. */
 export const stationShop = (): string => (__LOCAL_DATA__ ? "PA-AS1" : getShopId());
-/* MSIL control numbers of the Maru A / AR operator test and the station OJT training. Same values as the backend
-   settings stations_maru_code / stations_ojt_code; an install sets both with VITE_STATION_MARU_CODE / VITE_STATION_OJT_CODE. */
-const MARU_CODE = import.meta.env.VITE_STATION_MARU_CODE || "AS1-TE-022";
-const OJT_CODE = import.meta.env.VITE_STATION_OJT_CODE || "TR-031";
-export const maruId = (): string => `${stationShop()}:${MARU_CODE}`;
-export const ojtId = (): string => `${stationShop()}:${OJT_CODE}`;
+/* Training codes of the Maru A / AR operator test and the station OJT training. Set in one place: the developer admin
+   page (per plant, stored on the server); the api build reads them from GET /me (api/slices/org.ts stationCodes). */
+export const maruId = (): string => `${stationShop()}:${trainingCodes.maru}`;
+export const ojtId = (): string => `${stationShop()}:${trainingCodes.ojt}`;
 /** A person is skilled at a station from this level. */
 export const SKILLED = 3;
 /** One trainee per station (and group) at a time. */

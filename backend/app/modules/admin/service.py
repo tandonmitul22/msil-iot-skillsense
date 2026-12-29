@@ -25,6 +25,7 @@ from app.modules.admin.auth import CurrentAdmin
 from app.modules.auth import service as staff_auth
 from app.modules.auth.models import RefreshToken
 from app.modules.masters.models import CatalogueTraining
+from app.modules.org import service as org_service
 from app.modules.org.models import AppUser, Plant, Role, RolePermission, Shop, UserRole
 from app.modules.people.models import Employee
 from app.modules.people.service import normalise_emp_no
@@ -205,6 +206,44 @@ def update_plant(session: Session, admin: CurrentAdmin, plant_id: uuid.UUID, cha
     session.flush()
     log_admin(session, admin, "edited", f"plant {plant.code}", f"/admin/plants/{plant.id}")
     return plant
+
+
+def station_settings(plant: Plant) -> dict[str, Any]:
+    """GET /admin/plants/{plant_id}/station-settings."""
+    s = get_settings()
+    return {
+        **org_service.station_codes(plant),
+        "maru_code_stored": plant.station_maru_code,
+        "ojt_code_stored": plant.station_ojt_code,
+        "maru_code_default": s.stations_maru_code,
+        "ojt_code_default": s.stations_ojt_code,
+    }
+
+
+def set_station_settings(
+    session: Session, admin: CurrentAdmin, plant_id: uuid.UUID, maru_code: str | None, ojt_code: str | None
+) -> dict[str, Any]:
+    """PUT /admin/plants/{plant_id}/station-settings: the only place the codes are set (None = settings default).
+    One activity line names what changed."""
+    plant = get_plant(session, plant_id)
+    before = org_service.station_codes(plant)
+    plant.station_maru_code, plant.station_ojt_code = maru_code, ojt_code
+    session.flush()
+    after = org_service.station_codes(plant)
+    changes = [
+        f"{label} {before[k]} -> {after[k]}"
+        for k, label in (("maru_code", "Maru code"), ("ojt_code", "OJT code"))
+        if before[k] != after[k]
+    ]
+    what = ", ".join(changes) or "no change"
+    log_admin(
+        session,
+        admin,
+        "edited",
+        f"station codes of plant {plant.code}: {what}",
+        f"/admin/plants/{plant.id}/station-settings",
+    )
+    return station_settings(plant)
 
 
 def delete_plant(session: Session, admin: CurrentAdmin, plant_id: uuid.UUID) -> None:

@@ -13,6 +13,9 @@ export type AdminMe = { id: string; login: string; name: string };
 
 export type AdminPlant = { id: string; code: string; name: string; location: string };
 export type AdminPlantInput = { code: string; name: string; location: string };
+/** Stations training codes of a plant: in use, stored (null = settings default), and the settings default. */
+export type StationSettings = { maru_code: string; ojt_code: string; maru_code_stored: string | null; ojt_code_stored: string | null; maru_code_default: string; ojt_code_default: string };
+export type StationSettingsInput = { maru_code: string | null; ojt_code: string | null };
 
 export const VERTICALS = ["Production", "QA"] as const;
 export type Vertical = (typeof VERTICALS)[number];
@@ -171,6 +174,9 @@ export const createPlant = (body: AdminPlantInput): Promise<AdminPlant> => admin
 export const updatePlant = (plantId: string, body: Partial<AdminPlantInput>): Promise<AdminPlant> => adminCall("PATCH", P(plantId), { body });
 /** 409 when anything references the plant. */
 export const deletePlant = (plantId: string): Promise<void> => adminCall("DELETE", P(plantId));
+/** The only place the Stations training codes are set (per plant). null = back to the settings default. */
+export const getStationSettings = (plantId: string): Promise<StationSettings> => adminCall("GET", `${P(plantId)}/station-settings`);
+export const setStationSettings = (plantId: string, body: StationSettingsInput): Promise<StationSettings> => adminCall("PUT", `${P(plantId)}/station-settings`, { body });
 
 /* ---------- Shops ---------- */
 

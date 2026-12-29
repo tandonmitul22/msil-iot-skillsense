@@ -104,7 +104,7 @@ function AdminFrame({ me, onOut }: { me: A.AdminMe; onOut: () => void }) {
           : tab === "shops" ? <ShopsTab plantId={plantId} />
           : tab === "users" ? <UsersTab plantId={plantId} />
           : tab === "employees" ? <EmployeesTab plantId={plantId} />
-          : tab === "stations" ? <StationsTab plantId={plantId} />
+          : tab === "stations" ? <><StationCodes plantId={plantId} /><StationsTab plantId={plantId} /></>
           : <CatalogueTab plantId={plantId} />}
       </main>
     </div>
@@ -247,5 +247,54 @@ function CatalogueTab({ plantId }: { plantId: string }) {
       rowLabel={(c) => c.code}
       empty="No catalogue trainings yet."
     />
+  );
+}
+
+/* ---------- Stations training codes (per plant) ---------- */
+
+/** The only place the Stations training codes are set. Empty = the backend settings default. Saved on the server
+    (one activity line per change); the app reads them at sign-in (GET /me). */
+function StationCodes({ plantId }: { plantId: string }) {
+  const [cur, setCur] = useState<A.StationSettings | null>(null);
+  const [maru, setMaru] = useState("");
+  const [ojt, setOjt] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const take = (x: A.StationSettings) => { setCur(x); setMaru(x.maru_code_stored ?? ""); setOjt(x.ojt_code_stored ?? ""); };
+  useEffect(() => {
+    setCur(null); setMsg(null);
+    A.getStationSettings(plantId).then(take).catch((x) => setMsg({ ok: false, text: errorText(x) }));
+  }, [plantId]);
+  const changed = !!cur && (maru.trim() !== (cur.maru_code_stored ?? "") || ojt.trim() !== (cur.ojt_code_stored ?? ""));
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true); setMsg(null);
+    try {
+      take(await A.setStationSettings(plantId, { maru_code: maru.trim() || null, ojt_code: ojt.trim() || null }));
+      setMsg({ ok: true, text: "Saved. People see the new codes when they next sign in." });
+    } catch (x) {
+      setMsg({ ok: false, text: errorText(x) });
+    }
+    setBusy(false);
+  };
+  return (
+    <form onSubmit={(e) => void save(e)} className="card-b flex flex-col gap-4 p-5" aria-labelledby="station-codes-title">
+      <div>
+        <h2 id="station-codes-title" className="t-section">Station training codes</h2>
+        <p className="t-meta">The trainings the Stations screens look for in this plant. Leave a box empty to use the default.</p>
+      </div>
+      {!cur ? <p className="t-meta">{msg?.text ?? "Loading"}</p> : (
+        <div className="grid grid-cols-2 gap-4">
+          <label className="flex flex-col"><Label>Maru A / AR operator test</Label><Input value={maru} onChange={(e) => setMaru(e.target.value)} placeholder={`Default ${cur.maru_code_default}`} /><span className="t-meta mt-1">In use: <b>{cur.maru_code}</b></span></label>
+          <label className="flex flex-col"><Label>Station OJT training</Label><Input value={ojt} onChange={(e) => setOjt(e.target.value)} placeholder={`Default ${cur.ojt_code_default}`} /><span className="t-meta mt-1">In use: <b>{cur.ojt_code}</b></span></label>
+        </div>
+      )}
+      {cur && (
+        <div className="flex items-center gap-3">
+          <Button type="submit" variant="primary" disabled={busy || !changed}>{busy ? "Saving" : "Save codes"}</Button>
+          {msg && <p role="status" className={msg.ok ? "text-ok-ink" : "text-bad-ink"}>{msg.text}</p>}
+        </div>
+      )}
+    </form>
   );
 }

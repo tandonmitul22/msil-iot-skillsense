@@ -22,6 +22,10 @@ export const toShop = (s: S.Shop): Shop => ({
   short: s.short_name ?? s.code.slice(-2),
 });
 
+/** Training codes the Stations screens look for (Maru A / AR operator test, station OJT). The api build takes them
+    from GET /me (set per plant on the developer admin page); local mode keeps the MSIL control numbers of the demo. */
+export const stationCodes = { maru: __LOCAL_DATA__ ? "AS1-TE-022" : "", ojt: __LOCAL_DATA__ ? "TR-031" : "" };
+
 /** Session fields the core store takes after the org load. */
 export type OrgSession = { personId: string; shopId: string; ai: boolean };
 
@@ -61,6 +65,7 @@ export async function loadOrg(): Promise<OrgSession> {
   replace(STAFF, []);
   replace(DIRECTORY, people);
 
+  if (me?.station_codes) Object.assign(stationCodes, { maru: me.station_codes.maru_code, ojt: me.station_codes.ojt_code });
   const mine = me?.shops.map((s) => shopKeys.fromApi(s.shop_id)) ?? [];
   const pref = shopKeys.fromApiOpt(me?.preferences.current_shop_id);
   return {

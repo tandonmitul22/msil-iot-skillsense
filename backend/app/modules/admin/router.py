@@ -95,6 +95,22 @@ def delete_plant(plant_id: uuid.UUID, session: DB, admin: Admin) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.get(
+    "/plants/{plant_id}/station-settings", response_model=s.StationSettings, operation_id="adminGetStationSettings"
+)
+def get_station_settings(plant_id: uuid.UUID, session: DB, admin: Admin) -> dict[str, Any]:
+    return service.station_settings(service.get_plant(session, plant_id))
+
+
+@router.put(
+    "/plants/{plant_id}/station-settings", response_model=s.StationSettings, operation_id="adminSetStationSettings"
+)
+def set_station_settings(
+    plant_id: uuid.UUID, body: s.StationSettingsInput, session: DB, admin: Admin
+) -> dict[str, Any]:
+    return service.set_station_settings(session, admin, plant_id, body.maru_code or None, body.ojt_code or None)
+
+
 # ---------------------------------------------------------------- shops
 @router.get("/plants/{plant_id}/shops", response_model=s.Page[s.AdminShop], operation_id="adminListShops")
 def list_shops(

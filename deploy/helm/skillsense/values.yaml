@@ -124,8 +124,9 @@ backend:
     # Site data rules (backend/app/core/config.py), set per install when they differ from the defaults:
     #   SKILLSENSE_HR_SHOP_MAP: '{"AS3": "PA-AS1"}'      HR department code -> shop code (default: none)
     #   SKILLSENSE_INSTALL_PLANT_CODE: "PA"               plant a tablet signs in to (default: the only plant)
-    #   SKILLSENSE_STATIONS_MARU_CODE: "AS1-TE-022"       Maru A / AR operator test training code
-    #   SKILLSENSE_STATIONS_OJT_CODE: "TR-031"            station OJT training code
+    #   SKILLSENSE_STATIONS_MARU_CODE: "AS1-TE-022"       default Maru A / AR operator test training code
+    #   SKILLSENSE_STATIONS_OJT_CODE: "TR-031"            default station OJT training code
+    #     (both only for a plant whose codes are not set on the developer admin page, Stations tab)
     #   SKILLSENSE_STATIONS_FLOOR_CATEGORIES: '["FTE", "RA", "APP", "CW"]'
     #   SKILLSENSE_STATIONS_NEW_PERSON_CATEGORY: "RA"
   # Uploaded files live on this volume (no S3, ADR-7). SKILLSENSE_UPLOAD_DIR = mountPath.

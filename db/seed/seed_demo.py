@@ -25,6 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 # isort: split
+from app.core.config import get_settings
 from app.modules.stations import rules
 from app.modules.stations import service as stations
 from app.modules.stations.models import EmployeeSkill, Placement, Seat
@@ -115,7 +116,7 @@ def _ojt_training(
         s,
         plant,
         shop,
-        rules.OJT_CODE,
+        get_settings().stations_ojt_code,
         "On-the-Job Training",
         "station",
         report=report,
@@ -172,9 +173,9 @@ def seed_demo(s: Session, plant_code: str = "PA", shop_code: str = "PA-AS1", rep
     s.flush()
 
     # Maru test passed: everyone on a seat and the bench people.
-    maru = stations.training_by_code(s, shop, rules.MARU_CODE)
+    maru = stations.training_by_code(s, shop, get_settings().stations_maru_code)
     if maru is None:
-        report.skip("Maru", f"training {rules.MARU_CODE} missing: run load_templates first")
+        report.skip("Maru", f"training {get_settings().stations_maru_code} missing: run load_templates first")
     else:
         seated = {uuid.UUID(x.employee_id) for x in loaded.ctx.seats if x.employee_id}
         for person in sorted(seated | {emp_ids[no] for no in MARU_EXTRA}, key=str):

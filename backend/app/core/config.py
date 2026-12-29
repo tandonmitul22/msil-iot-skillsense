@@ -59,8 +59,9 @@ class Settings(BaseSettings):
     hr_shop_map: dict[str, str] = {}
     hr_overlap_min: int = Field(default=60, ge=0)  # a delta re-reads this many minutes before the last watermark
 
-    # Stations (MSIL rules, same values in the frontend build: VITE_STATION_MARU_CODE / VITE_STATION_OJT_CODE).
-    # Training codes of the Maru A / AR operator test and of the station OJT training (MSIL control numbers), the
+    # Stations (MSIL rules). Training codes of the Maru A / AR operator test and of the station OJT training (MSIL
+    # control numbers): the default for a plant whose codes are not set on the developer admin page (plant row,
+    # 0011; the web client reads them from GET /me). Also the
     # employee categories who work on the line, and the category given to a person first seen in a deployment master.
     stations_maru_code: str = "AS1-TE-022"
     stations_ojt_code: str = "TR-031"

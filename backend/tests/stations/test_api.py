@@ -14,6 +14,7 @@ from typing import Any
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
+from app.core.config import get_settings
 from app.modules.approvals import service as approvals
 from app.modules.stations import rules
 from app.modules.stations import service as svc
@@ -148,6 +149,16 @@ def test_propose_then_apply(client: TestClient, world: World) -> None:
 
 
 # ---------------------------------------------------------------- OJT
+def test_start_ojt_uses_the_plants_ojt_code_w5b(client: TestClient, world: World) -> None:
+    world.db.execute(sa.text("UPDATE plant SET station_ojt_code = 'NO-SUCH-OJT' WHERE id = :p"), {"p": world.plant})
+    r = client.post(
+        f"{world.base}/placements",
+        headers=world.headers(*FLOOR),
+        json={"seat_id": str(world.seat("A-24L")), "employee_id": str(world.emp("EMP-2034")), "station_code": "24L"},
+    )
+    assert r.status_code == 409 and "NO-SUCH-OJT" in r.text, r.text
+
+
 def test_start_ojt_and_one_trainee(client: TestClient, world: World) -> None:
     h = world.headers(*FLOOR)
     kav = world.emp("EMP-2034")
@@ -167,7 +178,7 @@ def test_start_ojt_and_one_trainee(client: TestClient, world: World) -> None:
         ),
         {"b": p["batch_id"]},
     ).one()
-    assert batch.code == rules.OJT_CODE and batch.station_id is not None  # ST-50
+    assert batch.code == get_settings().stations_ojt_code and batch.station_id is not None  # ST-50 (plant code unset)
     assert batch.login == "lic-147214"  # ST-51
     reason = world.db.execute(
         sa.text("SELECT reason FROM employee_retrain WHERE employee_id = :e"), {"e": kav}

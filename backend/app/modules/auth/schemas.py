@@ -70,6 +70,13 @@ class Features(BaseModel):
     ai: bool = False
 
 
+class StationCodes(BaseModel):
+    """Training codes the Stations screens use in this plant (developer admin page; else the settings default)."""
+
+    maru_code: str
+    ojt_code: str
+
+
 class Me(BaseModel):
     user: AppUserOut
     employee_id: uuid.UUID | None = None
@@ -77,6 +84,7 @@ class Me(BaseModel):
     shops: list[ShopAccess]
     preferences: Preferences
     features: Features
+    station_codes: StationCodes
 
 
 class MePatch(In):

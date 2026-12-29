@@ -29,6 +29,7 @@ from app.auth.deps import CurrentUser
 from app.core.config import Settings, get_settings
 from app.core.errors import ProblemError
 from app.modules.auth.models import EmployeeOtp, LoginFailure, RefreshToken
+from app.modules.org import service as org
 from app.modules.org.access import TRAINEE, caps_for, role_rows, shop_roles
 from app.modules.org.models import AppUser, Plant, Shop
 from app.modules.people.models import Employee
@@ -524,6 +525,7 @@ def me(session: Session, user: CurrentUser) -> dict[str, Any]:
             "shops": [{"shop_id": str(emp.shop_id), "role_codes": [TRAINEE], "caps": []}],
             "preferences": {"current_shop_id": str(emp.shop_id), "ai_enabled": False},
             "features": dict(FEATURES),
+            "station_codes": org.station_codes_of(session, emp.plant_id),
         }
     u = session.get(AppUser, _uuid(user.user_id))
     if u is None or u.deleted_at is not None or not u.is_active or str(u.plant_id) != user.plant_id:
@@ -550,6 +552,7 @@ def me(session: Session, user: CurrentUser) -> dict[str, Any]:
         ],
         "preferences": {"current_shop_id": current, "ai_enabled": bool(prefs.get("ai_enabled", False))},
         "features": dict(FEATURES),
+        "station_codes": org.station_codes_of(session, u.plant_id),
     }
 
 

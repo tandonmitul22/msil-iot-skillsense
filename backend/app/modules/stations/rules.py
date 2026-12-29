@@ -22,11 +22,10 @@ from app.core.config import get_settings
 SENIOR_LABEL = "L4"
 SKILLED = 3
 COVER_MIN = 3
-# MSIL codes from the settings (SKILLSENSE_STATIONS_*), read once at import.
+# MSIL floor categories from the settings (SKILLSENSE_STATIONS_FLOOR_CATEGORIES), read once at import. The Maru and
+# OJT training codes are per plant (org.service.station_codes: plant row, else the settings default).
 FLOOR_CATEGORIES = tuple(get_settings().stations_floor_categories)
 AREA_GATE = "Area / line allocation"
-MARU_CODE = get_settings().stations_maru_code
-OJT_CODE = get_settings().stations_ojt_code
 
 VerdictKind = Literal["ok", "ojt", "nomentor", "maru"]
 GroupLiteral = Literal["A", "B"]

@@ -5874,6 +5874,59 @@ paths:
           $ref: "#/components/responses/Conflict"
         default:
           $ref: "#/components/responses/Error"
+  "/admin/plants/{plant_id}/station-settings":
+    parameters:
+      - $ref: "#/components/parameters/AdminPlantId"
+    get:
+      tags: ["Admin"]
+      summary: "Stations training codes of a plant"
+      operationId: "adminGetStationSettings"
+      description: "The codes in use (stored, else the backend settings default), what is stored, and the defaults."
+      security:
+        - platformAdmin: []
+      x-roles: ["@platform_admin"]
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StationSettings"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      tags: ["Admin"]
+      summary: "Set the Stations training codes of a plant"
+      operationId: "adminSetStationSettings"
+      description: "The only place the codes are set. null or empty = back to the settings default. One admin activity line per call."
+      security:
+        - platformAdmin: []
+      x-roles: ["@platform_admin"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StationSettingsInput"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StationSettings"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        default:
+          $ref: "#/components/responses/Error"
   "/admin/plants/{plant_id}/shops":
     parameters:
       - $ref: "#/components/parameters/AdminPlantId"
@@ -6826,6 +6879,47 @@ components:
           type: "string"
         name:
           type: "string"
+    StationCodes:
+      type: "object"
+      required: ["maru_code", "ojt_code"]
+      description: "Training codes the Stations rules use in the plant: set on the developer admin page, else the backend settings default."
+      properties:
+        maru_code:
+          type: "string"
+        ojt_code:
+          type: "string"
+    StationSettings:
+      type: "object"
+      required: ["maru_code", "ojt_code", "maru_code_stored", "ojt_code_stored", "maru_code_default", "ojt_code_default"]
+      properties:
+        maru_code:
+          type: "string"
+          description: "In use"
+        ojt_code:
+          type: "string"
+          description: "In use"
+        maru_code_stored:
+          type: ["string", "null"]
+        ojt_code_stored:
+          type: ["string", "null"]
+        maru_code_default:
+          type: "string"
+          description: "SKILLSENSE_STATIONS_MARU_CODE"
+        ojt_code_default:
+          type: "string"
+          description: "SKILLSENSE_STATIONS_OJT_CODE"
+    StationSettingsInput:
+      type: "object"
+      additionalProperties: false
+      properties:
+        maru_code:
+          type: ["string", "null"]
+          maxLength: 40
+          description: "null or empty = the settings default"
+        ojt_code:
+          type: ["string", "null"]
+          maxLength: 40
+          description: "null or empty = the settings default"
     AdminPlant:
       type: "object"
       required: ["id", "code", "name", "location"]
@@ -7522,6 +7616,7 @@ components:
             ai:
               type: boolean
               description: "Server feature flag. false in release 1; ai_enabled has no effect then."
+        station_codes: { $ref: "#/components/schemas/StationCodes" }
     MePatch:
       type: object
       properties:

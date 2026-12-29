@@ -24,6 +24,7 @@ from app.modules.approvals import service as approvals
 from app.modules.masters.common import app_user_t, conflict, invalid, not_found, shop_row
 from app.modules.masters.models import Category, Outcome, Station
 from app.modules.masters.service import new_station_steps, put_wis_rows, wis_for
+from app.modules.org import service as org
 from app.modules.org.jobs import JobOutcome, register_job
 from app.modules.stations import parse, rules
 from app.modules.stations.models import (
@@ -252,7 +253,7 @@ def load_ctx(session: Session, plant_id: uuid.UUID, shop_id: uuid.UUID) -> Loade
             levels=levels,
             placements=placements,
             batch_passes=_batch_passes(session, shop_id, sid_code),
-            maru_passed=_maru_passed(session, shop_id),
+            maru_passed=_maru_passed(session, plant_id, shop_id),
         ),
         {c: s.id for c, s in stations.items()},
         shop_id,
@@ -293,8 +294,8 @@ def _batch_passes(session: Session, shop_id: uuid.UUID, sid_code: dict[uuid.UUID
     return out
 
 
-def _maru_passed(session: Session, shop_id: uuid.UUID) -> set[str]:
-    maru = training_by_code(session, shop_id, rules.MARU_CODE)
+def _maru_passed(session: Session, plant_id: uuid.UUID, shop_id: uuid.UUID) -> set[str]:
+    maru = training_by_code(session, shop_id, org.station_codes_of(session, plant_id)["maru_code"])
     if maru is None:
         return set()
     passed = session.execute(
@@ -462,9 +463,14 @@ def start_ojt(
         raise conflict("conflict", f"Cannot start training at {station_code}: {m.reason}")
     if any(p.employee_id == str(employee_id) and p.status == "ojt" for p in loaded.ctx.placements):
         raise conflict("conflict", f"{emp.name} is already in training")
-    ojt = training_by_code(session, seat.shop_id, rules.OJT_CODE)
+    ojt_code = org.station_codes_of(session, plant_id)["ojt_code"]
+    ojt = training_by_code(session, seat.shop_id, ojt_code)
     if ojt is None:
-        raise conflict("conflict", f"The station OJT training {rules.OJT_CODE} does not exist in this shop")
+        raise conflict(
+            "conflict",
+            f"The station OJT training {ojt_code} does not exist in this shop. Add it in Trainings, or set the plant's "
+            "OJT code on the developer admin page",
+        )
     pass_area_gate(session, plant_id, employee_id, f"Allocated at station {station_code}", actor)
     batch_id = uuid.uuid4()
     session.execute(

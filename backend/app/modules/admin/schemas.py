@@ -53,6 +53,24 @@ class AdminMe(BaseModel):
 
 
 # ---------------------------------------------------------------- plants and shops
+class StationSettings(BaseModel):
+    """Stations training codes of one plant: what the rules use now, what is stored, and the settings default."""
+
+    maru_code: str
+    ojt_code: str
+    maru_code_stored: str | None
+    ojt_code_stored: str | None
+    maru_code_default: str
+    ojt_code_default: str
+
+
+class StationSettingsInput(In):
+    """null or "" = back to the settings default."""
+
+    maru_code: CodeStr | Literal[""] | None = None
+    ojt_code: CodeStr | Literal[""] | None = None
+
+
 class PlantInput(In):
     code: CodeStr
     name: str = Field(min_length=1, max_length=120)

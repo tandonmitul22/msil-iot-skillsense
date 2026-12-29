@@ -41,6 +41,9 @@ class Plant(Audit, Base):
     code: Mapped[str] = mapped_column(Text)
     name: Mapped[str] = mapped_column(Text)
     location: Mapped[str] = mapped_column(Text)
+    # 0011: Stations training codes; NULL = the settings default (org.service.station_codes).
+    station_maru_code: Mapped[str | None] = mapped_column(Text)
+    station_ojt_code: Mapped[str | None] = mapped_column(Text)
 
 
 class Shop(PlantScoped, Base):

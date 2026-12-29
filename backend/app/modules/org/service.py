@@ -12,6 +12,7 @@ from typing import Any
 from sqlalchemy import Select, delete, exists, func, select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.errors import ProblemError
 from app.modules.org.access import CENTRAL, TRAINEE, get_shop, not_found
 from app.modules.org.models import AppUser, Plant, Role, RolePermission, Shop, UserRole
@@ -25,6 +26,23 @@ def _now() -> datetime:
 
 
 # ---------------------------------------------------------------- plants and shops
+def station_codes(plant: Plant) -> dict[str, str]:
+    """Training codes the Stations rules use in this plant: the plant row (developer admin page, 0011), else the
+    settings default (SKILLSENSE_STATIONS_MARU_CODE / SKILLSENSE_STATIONS_OJT_CODE)."""
+    s = get_settings()
+    return {
+        "maru_code": plant.station_maru_code or s.stations_maru_code,
+        "ojt_code": plant.station_ojt_code or s.stations_ojt_code,
+    }
+
+
+def station_codes_of(session: Session, plant_id: uuid.UUID) -> dict[str, str]:
+    plant = session.get(Plant, plant_id)
+    if plant is None:
+        raise not_found("plant")
+    return station_codes(plant)
+
+
 def plants_query(plant_id: uuid.UUID) -> Select[Plant]:
     """A token is for one plant, so the list holds that plant."""
     return select(Plant).where(Plant.id == plant_id)

@@ -395,5 +395,6 @@ Not a prototype store: the admin page writes master data the app has no screen f
 | Users tab: list, add, edit / deactivate / reset password | `GET /admin/plants/{plant_id}/users`, `POST /admin/plants/{plant_id}/users`, `PATCH /admin/plants/{plant_id}/users/{user_id}` |
 | Users tab: roles to pick from | `GET /admin/plants/{plant_id}/roles` |
 | Employees tab: HR CSV full load | `POST /admin/plants/{plant_id}/hr-imports` |
+| Stations tab: station training codes of the plant (Maru test, OJT); the app reads them from `GET /me` (`station_codes`) | `GET /admin/plants/{plant_id}/station-settings`, `PUT /admin/plants/{plant_id}/station-settings` |
 | Stations tab: check the area master, then load it | `POST /admin/plants/{plant_id}/station-imports`, `POST /admin/plants/{plant_id}/station-imports/{import_id}/apply` |
 | Catalogue tab: list, add, edit, delete | `GET /admin/plants/{plant_id}/catalogue`, `POST /admin/plants/{plant_id}/catalogue`, `PATCH /admin/plants/{plant_id}/catalogue/{entry_id}`, `DELETE /admin/plants/{plant_id}/catalogue/{entry_id}` |

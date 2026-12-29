@@ -223,6 +223,19 @@ def test_me_and_patch_me(client: TestClient, w: World) -> None:
     assert pctl.json()["preferences"]["current_shop_id"] == str(w.shop2.id)  # plant role: every shop
 
 
+def test_me_carries_the_plants_station_codes_w5b(client: TestClient, w: World, db: Session) -> None:
+    s = get_settings()
+    me = client.get("/api/v1/me", headers=w.h(w.u_sadmin)).json()
+    assert me["station_codes"] == {"maru_code": s.stations_maru_code, "ojt_code": s.stations_ojt_code}  # default
+    w.plant.station_maru_code, w.plant.station_ojt_code = "PX-TE-1", "PX-OJT-1"  # set on the admin page
+    db.flush()
+    me = client.get("/api/v1/me", headers=w.h(w.u_sadmin)).json()
+    assert me["station_codes"] == {"maru_code": "PX-TE-1", "ojt_code": "PX-OJT-1"}
+    _emp(w)
+    trainee = client.get("/api/v1/me", headers={"Authorization": f"Bearer {_token(client, w, db)}"}).json()
+    assert trainee["station_codes"] == {"maru_code": "PX-TE-1", "ojt_code": "PX-OJT-1"}
+
+
 def test_idempotency_store(db: Session, w: World) -> None:
     key, user = uuid.uuid4(), w.u_ct.id
     h = idempotency.request_hash("PUT", "/a", {"x": 1})
