@@ -69,7 +69,7 @@ export function DeskRunnerView({ r }: { r: DeskRunner }) {
             <h1 className="t-page">Enter your employee ID</h1>
             {limitMin ? <p className="text-fg-2">You have {limitMin} minutes. The clock starts when you open your first question.</p> : null}
             <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); find(); }}>
-              <Input autoFocus value={id} onChange={(e) => setId(e.target.value)} placeholder="e.g. EMP-4101" className="h-14 text-[1.25em]" />
+              <Input autoFocus value={id} onChange={(e) => setId(e.target.value)} placeholder="e.g. 50123" className="h-14 text-[1.25em]" />
               <Button type="submit" variant="primary" size="lg" disabled={!id.trim()}>Next <ArrowRight /></Button>
             </form>
             {id.trim() && !trainees.some((x) => x.empId.toLowerCase() === id.trim().toLowerCase()) && <p className="text-bad">This ID is not in the list. Ask the trainer.</p>}

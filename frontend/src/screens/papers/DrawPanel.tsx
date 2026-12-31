@@ -1,24 +1,28 @@
 import { cn } from "@/lib/cn";
-import { GENERAL, drawTotal, topicOf, type PaperDoc } from "@/store/content";
-import { Stepper, Switch } from "@/ui";
+import { GENERAL, drawTotal, marksRange, topicOf, type PaperDoc } from "@/store/content";
+import { Segmented, Stepper, Switch } from "@/ui";
 
-/** Random questions: how many questions each test asks per sub-topic. Each trainee gets their own random set. */
+/** Paper settings (issue 41): one fixed paper or a question bank (questions per topic), total marks, shuffle. */
 export function DrawPanel({ paper, subtopics, locked, onChange }: { paper: PaperDoc; subtopics: string[]; locked: boolean; onChange: (p: PaperDoc) => void }) {
   const topics = [...subtopics, ...(paper.questions.some((q) => !q.subtopic) ? [GENERAL] : [])];
   const pool = (t: string) => paper.questions.filter((q) => topicOf(q) === t);
   const on = !!paper.draw?.on;
   const per = paper.draw?.perTopic ?? {};
-  const set = (t: string, n: number) => onChange({ ...paper, draw: { on: true, perTopic: { ...per, [t]: n } } });
+  const totalMarks = paper.draw?.totalMarks ?? 0;
+  // Every change keeps the total marks (issue 28: a count change or a Publish-as switch used to drop it).
+  const set = (t: string, n: number) => onChange({ ...paper, draw: { on: true, perTopic: { ...per, [t]: n }, totalMarks } });
   // Switching on starts with about half of each topic's questions.
-  const turn = (v: boolean) => onChange({ ...paper, draw: { on: v, perTopic: v && !paper.draw ? Object.fromEntries(topics.map((t) => [t, Math.ceil(pool(t).length / 2)])) : per } });
+  const turn = (v: boolean) => onChange({ ...paper, draw: { on: v, perTopic: v && !Object.keys(per).length ? Object.fromEntries(topics.map((t) => [t, Math.ceil(pool(t).length / 2)])) : per, totalMarks } });
   const total = drawTotal(paper);
+  const setTotal = (v: number) => onChange({ ...paper, draw: { on, perTopic: per, totalMarks: v } });
+  const [lo, hi] = marksRange(paper);
   return (
-    <div className="flex flex-col gap-3">
-      <label className="flex items-center gap-3 rounded-[14px] bg-subtle px-3 py-2.5">
-        <Switch checked={on} onChange={turn} disabled={locked || !paper.questions.length} label="Select random questions" />
-        <span className="flex-1 font-semibold">Select random questions</span>
-        <span className="num font-bold text-fg-2">{on ? `${total} of ${paper.questions.length}` : `All ${paper.questions.length}`}</span>
-      </label>
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1.5"><span className="t-label font-bold">Publish as</span>
+        <Segmented value={on ? "bank" : "paper"} disabled={locked || !paper.questions.length} onChange={(v) => turn(v === "bank")}
+          options={[{ value: "paper", label: "One fixed paper" }, { value: "bank", label: "Question bank" }]} />
+        <span className="t-meta">{on ? `Each trainee gets ${total} of the ${paper.questions.length} questions, picked per topic.` : `Everyone gets all ${paper.questions.length} questions.`}</span>
+      </div>
       {on && (
         <table className="w-full">
           <thead><tr className="border-b border-line">{["Sub-topic", "In the bank", "In each test"].map((h, i) => <th key={h} className={cn("t-label pb-2 font-bold", i ? "text-center" : "text-left")}>{h}</th>)}</tr></thead>
@@ -37,6 +41,13 @@ export function DrawPanel({ paper, subtopics, locked, onChange }: { paper: Paper
           <tfoot><tr><td className="pt-2 font-bold">Each test</td><td className="num pt-2 text-center">{paper.questions.length}</td><td className="num pt-2 text-center text-[1.125em]">{total}</td></tr></tfoot>
         </table>
       )}
+      <div className="flex flex-wrap items-center gap-3"><span className="t-label flex-1 font-bold">Total marks</span>
+        <Stepper value={totalMarks} min={0} max={1000} disabled={locked} onChange={setTotal} label="Total marks" />
+        <span className="t-meta w-full">{totalMarks ? (lo === totalMarks && hi === totalMarks ? "Questions match the total." : `Questions now give ${lo === hi ? lo : `${lo} to ${hi}`} marks.`) : "0 = no fixed total."}</span>
+      </div>
+      <label className="flex items-center gap-3 font-bold"><span className="t-label flex-1 font-bold">Shuffle questions</span>
+        <Switch checked={paper.settings.shuffle} disabled={locked} onChange={(shuffle) => onChange({ ...paper, settings: { ...paper.settings, shuffle } })} label="Shuffle questions" />
+      </label>
     </div>
   );
 }

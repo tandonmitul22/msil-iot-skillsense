@@ -158,6 +158,92 @@ def list_roles(
     return {"data": data, "page": page}
 
 
+@router.get("/plants/{plant_id}/role-tree", response_model=s.RoleTree, operation_id="adminRoleTree")
+def role_tree(plant_id: uuid.UUID, session: DB, admin: Admin) -> dict[str, Any]:
+    from app.modules.org.functions import FUNCTIONS, SCREENS
+
+    service.get_plant(session, plant_id)
+    return {
+        "roles": service.roles_out(session, plant_id),
+        "screens": [{"key": k, "label": v} for k, v in SCREENS],
+        "functions": [{"key": f.key, "screen": f.screen, "label": f.label} for f in FUNCTIONS if not f.hidden],
+    }
+
+
+def _node(session: Session, plant_id: uuid.UUID, role_id: uuid.UUID) -> dict[str, Any]:
+    return next(r for r in service.roles_out(session, plant_id) if r["id"] == role_id)
+
+
+@router.post("/plants/{plant_id}/roles", response_model=s.RoleNode, status_code=status.HTTP_201_CREATED, operation_id="adminCreateRole")
+def create_role(plant_id: uuid.UUID, body: s.RoleCreate, session: DB, admin: Admin) -> dict[str, Any]:
+    role = service.create_role(session, admin, plant_id, body.model_dump())
+    return _node(session, plant_id, role.id)
+
+
+@router.patch("/plants/{plant_id}/roles/{role_id}", response_model=s.RoleNode, operation_id="adminUpdateRole")
+def update_role(plant_id: uuid.UUID, role_id: uuid.UUID, body: s.RoleChange, session: DB, admin: Admin) -> dict[str, Any]:
+    service.update_role(session, admin, plant_id, role_id, body.model_dump(exclude_unset=True))
+    return _node(session, plant_id, role_id)
+
+
+@router.put("/plants/{plant_id}/roles/{role_id}/switches", response_model=s.RoleNode, operation_id="adminSetRoleSwitches")
+def set_role_switches(plant_id: uuid.UUID, role_id: uuid.UUID, body: s.RoleSwitches, session: DB, admin: Admin) -> dict[str, Any]:
+    service.set_role_switches(session, admin, plant_id, role_id, body.switches)
+    return _node(session, plant_id, role_id)
+
+
+@router.delete(
+    "/plants/{plant_id}/roles/{role_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    operation_id="adminDeleteRole",
+)
+def delete_role(plant_id: uuid.UUID, role_id: uuid.UUID, session: DB, admin: Admin) -> Response:
+    service.delete_role(session, admin, plant_id, role_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ---------------------------------------------------------------- rewards (levels, badges, certificates)
+def _reward(r: Any) -> dict[str, Any]:
+    return {"id": str(r.id), "code": r.code, "name": r.name, "kind": r.kind, "order": r.sort_order}
+
+
+@router.get("/plants/{plant_id}/rewards", operation_id="adminListRewards")
+def list_rewards(plant_id: uuid.UUID, session: DB, admin: Admin) -> dict[str, Any]:
+    from app.modules.masters import service as ms
+
+    service.get_plant(session, plant_id)
+    return {"data": [_reward(r) for r in session.scalars(ms.list_outcomes(plant_id))]}
+
+
+@router.post("/plants/{plant_id}/rewards", status_code=status.HTTP_201_CREATED, operation_id="adminCreateReward")
+def create_reward(plant_id: uuid.UUID, body: dict[str, Any], session: DB, admin: Admin) -> dict[str, Any]:
+    from app.modules.masters import service as ms
+
+    service.get_plant(session, plant_id)
+    kind = body.get("kind")
+    if kind not in ("Level", "Badge", "Certificate"):
+        raise ProblemError(422, "validation", "Pick Level, Badge or Certificate")
+    # No "valid for": a reward lasts as long as the training's "Expires in" (issue 2). Stored as 0.
+    return _reward(ms.create_outcome(session, plant_id, None, str(body.get("name") or ""), kind, int(body.get("order") or 0), 0))
+
+
+@router.patch("/plants/{plant_id}/rewards/{reward_id}", operation_id="adminUpdateReward")
+def update_reward(plant_id: uuid.UUID, reward_id: uuid.UUID, body: dict[str, Any], session: DB, admin: Admin) -> dict[str, Any]:
+    from app.modules.masters import service as ms
+
+    ch = {k: body[k] for k in ("name", "kind", "order") if k in body}
+    return _reward(ms.update_outcome(session, plant_id, reward_id, ch))
+
+
+@router.delete("/plants/{plant_id}/rewards/{reward_id}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response, operation_id="adminDeleteReward")
+def delete_reward(plant_id: uuid.UUID, reward_id: uuid.UUID, session: DB, admin: Admin) -> Response:
+    from app.modules.masters import service as ms
+
+    ms.delete_outcome(session, plant_id, reward_id, None)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.get("/plants/{plant_id}/users", response_model=s.Page[s.AdminUser], operation_id="adminListUsers")
 def list_users(
     plant_id: uuid.UUID, session: DB, admin: Admin, cursor: Cursor = None, limit: Limit = DEFAULT_LIMIT
@@ -182,6 +268,30 @@ def create_user(plant_id: uuid.UUID, body: s.UserInput, session: DB, admin: Admi
 def update_user(plant_id: uuid.UUID, user_id: uuid.UUID, body: s.UserPatch, session: DB, admin: Admin) -> Any:
     user = service.update_user(session, admin, plant_id, user_id, body.model_dump(exclude_unset=True))
     return service.users_out(session, [user])[0]
+
+
+@router.delete(
+    "/plants/{plant_id}/users/{user_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    operation_id="adminDeleteUser",
+)
+def delete_user(plant_id: uuid.UUID, user_id: uuid.UUID, session: DB, admin: Admin) -> Response:
+    service.delete_user(session, admin, plant_id, user_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete(
+    "/plants/{plant_id}/users/{user_id}/roles/{user_role_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    operation_id="adminRemoveUserRole",
+)
+def remove_user_role(
+    plant_id: uuid.UUID, user_id: uuid.UUID, user_role_id: uuid.UUID, session: DB, admin: Admin
+) -> Response:
+    service.remove_user_role(session, admin, plant_id, user_id, user_role_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # ---------------------------------------------------------------- uploads

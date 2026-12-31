@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertOctagon, CircleCheck, ClipboardList, Clock, Copy, Eye, FilePlus2, FileSpreadsheet, FileText, History, Info, ListChecks, RefreshCw, Route, Send, Shuffle, Sparkles, Trash2, Undo2 } from "lucide-react";
+import { AlertOctagon, CircleCheck, ClipboardList, Clock, Copy, Eye, FilePlus2, FileSpreadsheet, FileText, History, Info, ListChecks, RefreshCw, Route, Send, Settings2, Shuffle, Sparkles, Trash2, Undo2 } from "lucide-react";
 import { Page } from "@/app/Page";
 import { shopById } from "@/data/org";
 import { cn } from "@/lib/cn";
@@ -12,7 +12,7 @@ import { findCopySource, ownerCap, ownerLabel, paperChain, paperKey, paperLabel,
 import { usePathways, viewItems } from "@/store/pathways";
 import { trainingById, useTrainings } from "@/store/trainings";
 import { docState, working } from "@/store/versioned";
-import { Badge, Button, EmptyState, Switch } from "@/ui";
+import { Badge, Button, EmptyState } from "@/ui";
 import { CatBadge, Tile } from "@/ui/b";
 import { Dialog, HoldButton } from "@/ui/overlay";
 import { HistorySheet } from "@/ui/HistorySheet";
@@ -24,6 +24,7 @@ import { GenerateDialog } from "./GenerateDialog";
 import { ImportDialog } from "./ImportDialog";
 import { PreviewDialog } from "./PreviewDialog";
 import { QuestionEditor } from "./QuestionEditor";
+import { StillNeeds, useTrainingNeeds } from "../trainings/NextSteps";
 
 /* A paper holds only what a test needs (23 Dec): the questions (with translations), each question's sub-topic and
    marks, and two settings: random questions and shuffle. The pass mark lives in the training's rules.
@@ -52,6 +53,11 @@ export default function PaperPage({ id }: { id: string }) {
   const [preview, setPreview] = useState(false);
   const [random, setRandom] = useState(false);
   const started = useRef(false);
+  // Issue 15: once a paper is started here, say what its training still needs (workflow), permission-aware.
+  const begunHere = useRef(false);
+  const [needs, setNeeds] = useState(false);
+  const begin = (from?: string) => { begunHere.current = true; usePapers.getState().start(id, from); };
+  const needRows = useTrainingNeeds(t, (to) => { setNeeds(false); navigate(to); }).filter((r) => r.title !== "No paper yet"); // this page is the paper
   const source = useMemo(() => findCopySource(id, allPapers, pathways), [id, allPapers, pathways]);
   const w = working(d);
   const locked = !can || !!d.requestId;
@@ -59,9 +65,10 @@ export default function PaperPage({ id }: { id: string }) {
   useEffect(() => {
     if (started.current || w || !can || !source) return;
     started.current = true;
-    usePapers.getState().start(id, source.key);
+    begin(source.key);
     toast(`Started as a copy of ${source.label}`, { tone: "info", action: { label: "Start blank", run: () => { usePapers.getState().discard(id); usePapers.getState().start(id); } } });
-  }, [w, can, source, id]);
+  }, [w, can, source, id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (begunHere.current && w) { begunHere.current = false; setNeeds(true); } }, [w]);
   // A refresher training has no categories: no pathway uses it, but its batches need its paper.
   const main = t?.refresherFor ? trainingById(t.refresherFor) : undefined;
   if (!t || (!pdoc && !main)) return <Page crumbs={[{ label: "Papers", to: "/papers" }, { label: "Not found" }]}><EmptyState icon={<FileText />} title="This paper is not needed by any pathway" action={<Button onClick={() => navigate("/papers")}>Back to Papers</Button>} /></Page>;
@@ -101,7 +108,7 @@ export default function PaperPage({ id }: { id: string }) {
 
       {!w ? (
         <StartPanel can={can} owner={ownerLabel(t, ref.variant)} ojt={ojt} okng={okng} ai={ai} source={source}
-          onBlank={() => P.start(id)} onCopy={() => source && P.start(id, source.key)} onImport={() => { P.start(id); setImporting(true); }} onGen={() => { P.start(id); setGen(true); }} />
+          onBlank={() => begin()} onCopy={() => source && begin(source.key)} onImport={() => { begin(); setImporting(true); }} onGen={() => { begin(); setGen(true); }} />
       ) : ojt ? (
         <div className="mt-2 grid grid-cols-[260px_minmax(0,1fr)] gap-3">
           <Panel title={`Stations · ${siblings.length}`} tone="lane-d" pad>
@@ -118,13 +125,12 @@ export default function PaperPage({ id }: { id: string }) {
         </div>
       ) : (
         <div className="mt-2">
-          <QuestionEditor paper={w} kind={kind} subtopics={subtopics} issues={issues} locked={locked} sel={sel} setSel={setSel} onChange={(p) => edit(() => p)}
+          <QuestionEditor mediaKey={id} paper={w} kind={kind} subtopics={subtopics} issues={issues} locked={locked} sel={sel} setSel={setSel} onChange={(p) => edit(() => p)}
             emptyActions={!okng && <><Button variant="primary" onClick={() => setImporting(true)}><FileSpreadsheet /> Bulk upload</Button>{__LOCAL_DATA__ && ai && <Button variant="ai" onClick={() => setGen(true)}><Sparkles /> From PPT</Button>}</>}
             toolbar={<>
               <span className="font-semibold text-fg-2"><span className="num text-fg">{w.questions.length}</span> {okng ? (w.questions.length === 1 ? "check point" : "check points") : (w.questions.length === 1 ? "question" : "questions")}{!okng && <> · <span className="num text-fg">{totalMarks(w.questions)}</span> marks</>}</span>
               {!okng && <>
-                <Button size="sm" variant={w.draw?.on ? "soft" : "secondary"} disabled={locked && !w.draw?.on} onClick={() => setRandom(true)}><Shuffle /> {w.draw?.on ? `Random: ${drawTotal(w)} per test` : "Select random questions"}</Button>
-                <label className="flex items-center gap-2 font-semibold">Shuffle questions<Switch disabled={locked} checked={w.settings.shuffle} onChange={(shuffle) => edit((p) => ({ ...p, settings: { ...p.settings, shuffle } }))} label="Shuffle questions" /></label>
+                <Button size="sm" variant="secondary" onClick={() => setRandom(true)}><Settings2 /> Paper settings{w.draw?.on ? ` · bank, ${drawTotal(w)} per test` : ""}{w.draw?.totalMarks ? ` · ${w.draw.totalMarks} marks` : ""}</Button>
               </>}
               {/* One status: green when ready to send; otherwise how many to fix (each problem shows on its own question). */}
               {blocking.length ? <Button size="sm" variant="danger" onClick={() => setSel(blocking.find((i) => i.qId)?.qId ?? null)}><AlertOctagon /> {blocking.length} to fix</Button>
@@ -134,7 +140,7 @@ export default function PaperPage({ id }: { id: string }) {
       )}
       <HistorySheet open={hist} onClose={() => setHist(false)} title={paperLabel(id)} doc={d} diff={(a, b) => paperDiff(a, b)} onRestore={can ? (snap) => P.restore(id, snap) : undefined} />
       {random && w && (
-        <Dialog open onClose={() => setRandom(false)} width={620} icon={<Shuffle />} title="Random questions" footer={<Button variant="primary" onClick={() => setRandom(false)}>Done</Button>}>
+        <Dialog open onClose={() => setRandom(false)} width={620} icon={<Shuffle />} title="Paper settings" footer={<Button variant="primary" onClick={() => setRandom(false)}>Done</Button>}>
           <DrawPanel paper={w} subtopics={subtopics} locked={locked} onChange={(p) => edit(() => p)} />
         </Dialog>
       )}
@@ -145,6 +151,7 @@ export default function PaperPage({ id }: { id: string }) {
       )}
       {importing && w && <ImportDialog paper={w} subtopics={subtopics} lang={w.settings.outLang} onClose={() => setImporting(false)} onDone={(p) => edit(() => p)} />}
       {__LOCAL_DATA__ && gen && w && <GenerateDialog training={t} paper={w} onClose={() => setGen(false)} onGoMaterial={() => navigate(`/trainings/${encodeURIComponent(t.id)}`)} onAccept={(qs) => edit((p) => ({ ...p, questions: [...p.questions, ...qs] }))} />}
+      {needs && needRows.length > 0 && <StillNeeds title={`${t.name} still needs`} rows={needRows} onLater={() => setNeeds(false)} />}
       {preview && w && <PreviewDialog paper={w} title={title} order={subtopics} onClose={() => setPreview(false)} />}
     </Page>
   );

@@ -4,6 +4,7 @@ import { Page } from "@/app/Page";
 import { cn } from "@/lib/cn";
 import { Link } from "@/lib/router";
 import { fmtAgo, plural } from "@/lib/util";
+import { isApi } from "@/api/mode";
 import { getMe, toast, useShop } from "@/store/core";
 import { isDone, requiredFor, stateOf, useEvaluation } from "@/store/evaluation";
 import { useCan, useMasters } from "@/store/masters";
@@ -136,12 +137,20 @@ function Row({ p, can, checked, onCheck, open, onOpen, summary, trainings, cats 
 export function AddPerson({ onClose, shopId, batchId }: { onClose: () => void; shopId: string; batchId?: string }) {
   const cats = useMasters((s) => s.categories);
   const [f, setF] = useState({ name: "", empId: "", categoryId: cats[0].id, shift: "A" as Employee["shift"] });
-  const temp = !f.empId.trim();
+  // api mode: the server takes MSIL employee IDs only (5 to 8 digits); the prototype gives a temporary one.
+  const temp = !isApi() && !f.empId.trim();
+  const idOk = isApi() ? /^\d{5,8}$/.test(f.empId.trim()) : true;
+  const ok = !!f.name.trim() && idOk;
+  const apply = () => {
+    usePeople.getState().add({ ...f, empId: f.empId.trim() || `TMP-${String(Math.floor(Math.random() * 9000) + 1000)}`, shopId, batchId, source: "Manual" });
+    if (!isApi()) toast(`${f.name} added`); // api mode: the toast comes when the server has it
+    onClose();
+  };
   return (
-    <Dialog open onClose={onClose} title="Add a person" width={480} footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!f.name.trim()} onClick={() => { usePeople.getState().add({ ...f, empId: f.empId.trim() || `TMP-${String(Math.floor(Math.random() * 9000) + 1000)}`, shopId, batchId, source: "Manual" }); toast(`${f.name} added`); onClose(); }}>Add</Button></>}>
+    <Dialog open onClose={onClose} title="Add a person" width={480} footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!ok} onClick={apply}>Apply</Button></>}>
       <div className="grid grid-cols-2 gap-3">
         <label className="col-span-2"><span className="mb-1.5 block text-[0.875em] font-medium text-fg-2">Name</span><Input autoFocus value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
-        <label><span className="mb-1.5 block text-[0.875em] font-medium text-fg-2">Employee ID</span><Input value={f.empId} onChange={(e) => setF({ ...f, empId: e.target.value })} placeholder="Leave empty if HR has not issued it" /></label>
+        <label><span className="mb-1.5 block text-[0.875em] font-medium text-fg-2">Employee ID</span><Input value={f.empId} onChange={(e) => setF({ ...f, empId: e.target.value })} placeholder={isApi() ? "5 to 8 digits" : "Leave empty if HR has not issued it"} />{isApi() && f.empId.trim() && !idOk && <span className="mt-1 block text-[0.875em] text-bad-ink">5 to 8 digits</span>}</label>
         <label><span className="mb-1.5 block text-[0.875em] font-medium text-fg-2">Category</span><Select value={f.categoryId} onChange={(e) => setF({ ...f, categoryId: e.target.value })}>{cats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></label>
         <label><span className="mb-1.5 block text-[0.875em] font-medium text-fg-2">Shift</span><Select value={f.shift} onChange={(e) => setF({ ...f, shift: e.target.value as Employee["shift"] })}><option>A</option><option>B</option><option>C</option></Select></label>
         {temp && <p className="col-span-2 text-fg-3">Without an ID the person gets a temporary one (TMP-…). It is replaced when HR sync finds them.</p>}

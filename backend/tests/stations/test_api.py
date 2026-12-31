@@ -92,7 +92,7 @@ def test_skills_leads_and_events(client: TestClient, world: World) -> None:
 # ---------------------------------------------------------------- allocate and auto allocate
 def test_allocate_free_and_log(client: TestClient, world: World) -> None:
     h = world.headers(*FLOOR)
-    bench = world.emp("EMP-1057")
+    bench = world.emp("101057")
     r = client.put(f"{world.base}/seats/{world.seat('A-25R')}/occupant", headers=h, json={"employee_id": str(bench)})
     assert r.status_code == 200 and r.json()["employee_id"] == str(bench)  # ST-31
     s = seats(client, world)
@@ -111,7 +111,7 @@ def test_allocate_free_and_log(client: TestClient, world: World) -> None:
 
 def test_allocate_role_and_shop_scope(client: TestClient, world: World) -> None:
     url = f"{world.base}/seats/{world.seat('A-25R')}/occupant"
-    body = {"employee_id": str(world.emp("EMP-1057"))}
+    body = {"employee_id": str(world.emp("101057"))}
     assert client.put(url, headers=world.headers("ravi", "ct"), json=body).status_code == 403
     assert client.put(url, headers=world.headers("anil", "sadmin", shops=[]), json=body).status_code == 403
     assert client.put(url, headers=world.headers(*FLOOR), json={"employee_id": str(uuid.uuid4())}).status_code == 404
@@ -154,14 +154,14 @@ def test_start_ojt_uses_the_plants_ojt_code_w5b(client: TestClient, world: World
     r = client.post(
         f"{world.base}/placements",
         headers=world.headers(*FLOOR),
-        json={"seat_id": str(world.seat("A-24L")), "employee_id": str(world.emp("EMP-2034")), "station_code": "24L"},
+        json={"seat_id": str(world.seat("A-24L")), "employee_id": str(world.emp("102034")), "station_code": "24L"},
     )
     assert r.status_code == 409 and "NO-SUCH-OJT" in r.text, r.text
 
 
 def test_start_ojt_and_one_trainee(client: TestClient, world: World) -> None:
     h = world.headers(*FLOOR)
-    kav = world.emp("EMP-2034")
+    kav = world.emp("102034")
     r = client.post(
         f"{world.base}/placements",
         headers=h,
@@ -184,7 +184,7 @@ def test_start_ojt_and_one_trainee(client: TestClient, world: World) -> None:
         sa.text("SELECT reason FROM employee_retrain WHERE employee_id = :e"), {"e": kav}
     ).scalar_one()
     assert reason == "Allocated to station 24L"  # ST-52
-    other = world.emp("EMP-1063")
+    other = world.emp("101063")
     r = client.post(
         f"{world.base}/placements",
         headers=h,
@@ -212,7 +212,7 @@ def test_start_ojt_and_one_trainee(client: TestClient, world: World) -> None:
 
 def test_sync_levels_closes_placement(client: TestClient, world: World) -> None:
     h = world.headers(*FLOOR)
-    kav = world.emp("EMP-2034")
+    kav = world.emp("102034")
     p = client.post(
         f"{world.base}/placements",
         headers=h,
@@ -247,7 +247,7 @@ def test_sync_levels_closes_placement(client: TestClient, world: World) -> None:
 # ---------------------------------------------------------------- level change requests
 def test_level_change_request_and_approval(client: TestClient, world: World) -> None:
     h = world.headers("anil", "sadmin")
-    e = world.emp("EMP-1063")
+    e = world.emp("101063")
     body = {"employee_id": str(e), "station_code": "24C", "to_level": 3, "reason": "Checked on the line"}
     r = client.post(f"{world.base}/level-change-requests", headers=h, json=body)
     assert r.status_code == 201 and r.json()["status"] == "pending", r.text  # ST-71

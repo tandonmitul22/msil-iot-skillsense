@@ -26,7 +26,7 @@ def w(db: Session) -> World:
     return World(db)
 
 
-def _emp(w: World, emp_no: str = "EMP-4101") -> Employee:
+def _emp(w: World, emp_no: str = "104101") -> Employee:
     e = Employee(
         id=uuid.uuid4(),
         plant_id=w.plant.id,
@@ -142,17 +142,17 @@ def test_otp_sign_in(client: TestClient, w: World, db: Session) -> None:
         client.post("/api/v1/auth/employee-otps", json={"plant_id": str(w.plant.id), "emp_no": "nobody"}).status_code
         == 202
     )
-    code = service.request_otp(db, w.plant.id, "emp-4101")
+    code = service.request_otp(db, w.plant.id, "104101")
     assert code is not None and len(code) == 6
     r = client.post(
-        "/api/v1/auth/employee-login", json={"plant_id": str(w.plant.id), "emp_no": "EMP-4101", "otp": code}
+        "/api/v1/auth/employee-login", json={"plant_id": str(w.plant.id), "emp_no": "104101", "otp": code}
     )
     assert r.status_code == 200, r.text
     claims = jwt.decode(r.json()["access_token"], TEST_SECRET, algorithms=["HS256"])
     assert claims["roles"] == ["self"] and claims["emp"] == str(e.id) and claims["sub"] == str(e.id)
     # one use only
     r = client.post(
-        "/api/v1/auth/employee-login", json={"plant_id": str(w.plant.id), "emp_no": "EMP-4101", "otp": code}
+        "/api/v1/auth/employee-login", json={"plant_id": str(w.plant.id), "emp_no": "104101", "otp": code}
     )
     assert r.status_code == 401
     me = client.get("/api/v1/me", headers={"Authorization": f"Bearer {_token(client, w, db)}"})
@@ -161,9 +161,9 @@ def test_otp_sign_in(client: TestClient, w: World, db: Session) -> None:
 
 
 def _token(client: TestClient, w: World, db: Session) -> str:
-    code = service.request_otp(db, w.plant.id, "EMP-4101")
+    code = service.request_otp(db, w.plant.id, "104101")
     r = client.post(
-        "/api/v1/auth/employee-login", json={"plant_id": str(w.plant.id), "emp_no": "EMP-4101", "otp": code}
+        "/api/v1/auth/employee-login", json={"plant_id": str(w.plant.id), "emp_no": "104101", "otp": code}
     )
     token: str = r.json()["access_token"]
     return token
@@ -171,9 +171,9 @@ def _token(client: TestClient, w: World, db: Session) -> str:
 
 def test_wrong_otp_three_times_gives_429(client: TestClient, w: World, db: Session) -> None:
     _emp(w)
-    code = service.request_otp(db, w.plant.id, "EMP-4101")
+    code = service.request_otp(db, w.plant.id, "104101")
     wrong = "000000" if code != "000000" else "111111"
-    body = {"plant_id": str(w.plant.id), "emp_no": "EMP-4101", "otp": wrong}
+    body = {"plant_id": str(w.plant.id), "emp_no": "104101", "otp": wrong}
     for _ in range(3):
         assert client.post("/api/v1/auth/employee-login", json=body).status_code == 401
     r = client.post("/api/v1/auth/employee-login", json={**body, "otp": code})
@@ -182,7 +182,7 @@ def test_wrong_otp_three_times_gives_429(client: TestClient, w: World, db: Sessi
 
 def test_otp_requests_are_limited(client: TestClient, w: World) -> None:
     _emp(w)
-    body = {"plant_id": str(w.plant.id), "emp_no": "EMP-4101"}
+    body = {"plant_id": str(w.plant.id), "emp_no": "104101"}
     for _ in range(3):
         assert client.post("/api/v1/auth/employee-otps", json=body).status_code == 202
     assert client.post("/api/v1/auth/employee-otps", json=body).status_code == 429
@@ -193,13 +193,13 @@ def test_qr_sign_in(client: TestClient, w: World) -> None:
     sid = uuid.uuid4()
     tok = service.issue_join_token(w.plant.id, sid)
     r = client.post(
-        "/api/v1/auth/employee-login", json={"plant_id": str(w.plant.id), "emp_no": "EMP-4101", "qr_token": tok}
+        "/api/v1/auth/employee-login", json={"plant_id": str(w.plant.id), "emp_no": "104101", "qr_token": tok}
     )
     assert r.status_code == 200
     assert jwt.decode(r.json()["access_token"], TEST_SECRET, algorithms=["HS256"])["sid"] == str(sid)
     other = service.issue_join_token(uuid.uuid4(), sid)
     r = client.post(
-        "/api/v1/auth/employee-login", json={"plant_id": str(w.plant.id), "emp_no": "EMP-4101", "qr_token": other}
+        "/api/v1/auth/employee-login", json={"plant_id": str(w.plant.id), "emp_no": "104101", "qr_token": other}
     )
     assert r.status_code == 401
 
@@ -287,13 +287,13 @@ def test_tablet_plant_defaults_to_the_install_plant(client: TestClient, w: World
         monkey.setenv("SKILLSENSE_INSTALL_PLANT_CODE", w.plant.code)
         get_settings.cache_clear()
         assert service.install_plant_id(db) == w.plant.id
-        assert client.post("/api/v1/auth/employee-otps", json={"emp_no": "EMP-4101"}).status_code == 202
-        code = service.request_otp(db, w.plant.id, "EMP-4101")
-        r = client.post("/api/v1/auth/employee-login", json={"emp_no": "EMP-4101", "otp": code})
+        assert client.post("/api/v1/auth/employee-otps", json={"emp_no": "104101"}).status_code == 202
+        code = service.request_otp(db, w.plant.id, "104101")
+        r = client.post("/api/v1/auth/employee-login", json={"emp_no": "104101", "otp": code})
         assert r.status_code == 200, r.text
         monkey.setenv("SKILLSENSE_INSTALL_PLANT_CODE", "NO-SUCH-PLANT")
         get_settings.cache_clear()
-        r = client.post("/api/v1/auth/employee-otps", json={"emp_no": "EMP-4101"})
+        r = client.post("/api/v1/auth/employee-otps", json={"emp_no": "104101"})
         assert r.status_code == 422 and problem(r)["code"] == "validation-failed"
     finally:
         monkey.undo()
@@ -303,9 +303,9 @@ def test_tablet_plant_defaults_to_the_install_plant(client: TestClient, w: World
 def test_trainer_codes_sign_a_trainee_in(client: TestClient, w: World, db: Session) -> None:
     e = _emp(w)
     rows = service.issue_codes(db, w.plant.id, [e])
-    assert [(r["emp_no"], len(r["code"])) for r in rows] == [("EMP-4101", 6)]
+    assert [(r["emp_no"], len(r["code"])) for r in rows] == [("104101", 6)]
     again = service.issue_codes(db, w.plant.id, [e])  # a new code replaces the old one
-    body = {"plant_id": str(w.plant.id), "emp_no": "EMP-4101", "otp": rows[0]["code"]}
+    body = {"plant_id": str(w.plant.id), "emp_no": "104101", "otp": rows[0]["code"]}
     if rows[0]["code"] != again[0]["code"]:
         assert client.post("/api/v1/auth/employee-login", json=body).status_code == 401
     body["otp"] = again[0]["code"]

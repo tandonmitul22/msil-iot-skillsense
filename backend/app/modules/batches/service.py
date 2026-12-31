@@ -11,6 +11,7 @@ import binascii
 import json
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -35,7 +36,7 @@ from app.modules.batches.models import (
     ResultReward,
 )
 from app.modules.exam import attempts as adb
-from app.modules.exam.models import Attempt, ExamSession
+from app.modules.exam.models import Attempt, ExamCheckin, ExamSession
 from app.modules.org.access import CENTRAL, authorize, forbidden, is_trainee, plant_of, staff_plant
 from app.modules.org.paging import paginate
 
@@ -100,6 +101,9 @@ def _by(user: CurrentUser | None) -> uuid.UUID | None:
 
 # ---------------------------------------------------------------- loading
 def members_of(session: Session, b: Batch) -> list[BatchMember]:
+    c = _LIST_CACHE.get()
+    if c is not None and ("m", b.id) in c:
+        return list(c[("m", b.id)])
     return list(
         session.scalars(
             sa.select(BatchMember)
@@ -112,20 +116,120 @@ def members_of(session: Session, b: Batch) -> list[BatchMember]:
 
 
 def tests_rows(session: Session, b: Batch) -> list[BatchTest]:
+    c = _LIST_CACHE.get()
+    if c is not None and ("t", b.id) in c:
+        return list(c[("t", b.id)])
     return list(session.scalars(sa.select(BatchTest).where(BatchTest.batch_id == b.id).order_by(BatchTest.seq)))
+
+
+# A read-only cache for one list request (GET /batches): the same training, paper version and exam sessions are
+# read once instead of once per batch. None outside list_batches, so writes always read fresh rows.
+_LIST_CACHE: ContextVar[dict[Any, Any] | None] = ContextVar("batch_list_cache", default=None)
+
+
+def _cached(key: Any, make: Any) -> Any:
+    c = _LIST_CACHE.get()
+    if c is None:
+        return make()
+    if key not in c:
+        c[key] = make()
+    return c[key]
+
+
+def _prefetch(session: Session, ids: list[uuid.UUID]) -> dict[Any, Any]:
+    """List requests: members, tests, exam sessions and approval steps of every listed batch in 4 queries."""
+    c: dict[Any, Any] = {}
+    for k in ("m", "t", "es", "st"):
+        for i in ids:
+            c[(k, i)] = []
+    if not ids:
+        return c
+    for m in session.scalars(
+        sa.select(BatchMember)
+        .where(BatchMember.batch_id.in_(ids), BatchMember.deleted_at.is_(None), BatchMember.moved_to_batch_id.is_(None))
+        .order_by(BatchMember.created_at, BatchMember.id)
+    ):
+        c[("m", m.batch_id)].append(m)
+    for t in session.scalars(sa.select(BatchTest).where(BatchTest.batch_id.in_(ids)).order_by(BatchTest.seq)):
+        c[("t", t.batch_id)].append(t)
+    for es in session.scalars(
+        sa.select(ExamSession).where(ExamSession.batch_id.in_(ids)).order_by(ExamSession.opened_at.desc())
+    ):
+        c[("es", es.batch_id)].append(es)
+    for s in session.scalars(
+        sa.select(ResultApprovalStep).where(ResultApprovalStep.batch_id.in_(ids)).order_by(ResultApprovalStep.seq)
+    ):
+        c[("st", s.batch_id)].append(s)
+    for i in ids:
+        c[("mv", i)], c[("cat", i)], c[("ea", i)] = [], [], {}
+    for m in session.scalars(
+        sa.select(BatchMember).where(BatchMember.batch_id.in_(ids), BatchMember.moved_to_batch_id.is_not(None))
+    ):
+        c[("mv", m.batch_id)].append(m)
+    for bid, cat in session.execute(
+        sa.select(BatchCategory.batch_id, BatchCategory.category_id).where(BatchCategory.batch_id.in_(ids))
+    ):
+        c[("cat", bid)].append(cat)
+    for bid, e, n in session.execute(
+        sa.select(Attempt.batch_id, Attempt.employee_id, sa.func.count())
+        .where(Attempt.batch_id.in_(ids), Attempt.phase == "post", Attempt.superseded_at.is_not(None))
+        .group_by(Attempt.batch_id, Attempt.employee_id)
+    ):
+        c[("ea", bid)][str(e)] = int(n)
+    return c
 
 
 def batch_paper(session: Session, b: Batch, tr: reads.TrainingRow) -> reads.PaperInfo | None:
     """The pinned paper version, else the live paper the next test would pin."""
     if b.paper_version_id is not None:
-        return reads.paper_version(session, b.paper_version_id)
+        pv = b.paper_version_id
+        return _cached(("pv", pv), lambda: reads.paper_version(session, pv))
     return reads.live_paper(session, b.plant_id, b.shop_id, tr, b.kind)
 
 
 def open_session(session: Session, b: Batch) -> ExamSession | None:
+    if _LIST_CACHE.get() is not None:
+        return next((x for x in _sessions_of(session, b.id) if x.status == "open"), None)
     return session.scalars(
         sa.select(ExamSession).where(ExamSession.batch_id == b.id, ExamSession.status == "open")
     ).first()
+
+
+def _sessions_of(session: Session, batch_id: uuid.UUID) -> list[ExamSession]:
+    """List requests: every exam session of the batch, newest first, read once."""
+    return _cached(
+        ("es", batch_id),
+        lambda: list(
+            session.scalars(
+                sa.select(ExamSession).where(ExamSession.batch_id == batch_id).order_by(ExamSession.opened_at.desc())
+            )
+        ),
+    )
+
+
+def latest_session(session: Session, batch_id: uuid.UUID, test_id: uuid.UUID | None, pre: bool) -> ExamSession | None:
+    """Issue 38: the newest session of one test (open or closed). pre: the pre-test; else the test `test_id`."""
+    if _LIST_CACHE.get() is not None:
+        return next(
+            (x for x in _sessions_of(session, batch_id) if (x.phase == "pre" if pre else x.phase != "pre" and x.batch_test_id == test_id)),
+            None,
+        )
+    stmt = sa.select(ExamSession).where(ExamSession.batch_id == batch_id)
+    stmt = stmt.where(ExamSession.phase == "pre") if pre else stmt.where(
+        ExamSession.batch_test_id == test_id, ExamSession.phase != "pre"
+    )
+    return session.scalars(stmt.order_by(ExamSession.opened_at.desc()).limit(1)).first()
+
+
+def roll_call(session: Session, es: ExamSession | None) -> frozenset[str] | None:
+    """Issue 22/42: who the evaluator marked present in a session; None when the session had no roll call (not
+    started from Take attendance: paper, screen, or a test opened before 0015)."""
+    if es is None or es.started_at is None:
+        return None
+    rows = session.scalars(
+        sa.select(ExamCheckin.employee_id).where(ExamCheckin.session_id == es.id, ExamCheckin.present.is_(True))
+    )
+    return frozenset(str(e) for e in rows)
 
 
 @dataclass
@@ -147,7 +251,7 @@ class Loaded:
 
 
 def load(session: Session, b: Batch) -> Loaded:
-    tr = reads.load_training(session, b.plant_id, b.training_id)
+    tr = _cached(("tr", b.training_id), lambda: reads.load_training(session, b.plant_id, b.training_id))
     paper = batch_paper(session, b, tr)
     members = members_of(session, b)
     tests = tests_rows(session, b)
@@ -160,7 +264,7 @@ def load(session: Session, b: Batch) -> Loaded:
             scores[s.batch_test_id][str(s.employee_id)] = rl.TakenRow(
                 float(s.pct), {k: float(v) for k, v in (s.subs or {}).items()}, s.absent, s.edited
             )
-    earlier = adb.earlier_counts(session, b.id)
+    earlier = _cached(("ea", b.id), lambda: adb.earlier_counts(session, b.id))
     st = rl.BatchState(
         id=str(b.id),
         status=b.status,
@@ -170,7 +274,17 @@ def load(session: Session, b: Batch) -> Loaded:
         retest_scope=b.retest_scope,
         retrain_round=b.retrain_round,
         tests=[rl.TestDef(x.test_key, x.name, tuple(x.topics or []), x.day_no) for x in tests],
-        taken=[rl.Taken(x.test_key, x.name, tuple(x.topics or []), x.held_at, scores[x.id]) for x in held],
+        taken=[
+            rl.Taken(
+                x.test_key,
+                x.name,
+                tuple(x.topics or []),
+                x.held_at,
+                scores[x.id],
+                roll_call(session, latest_session(session, b.id, x.id, False)),
+            )
+            for x in held
+        ],
         final_by=b.final_by,
         days=b.days,
         members={
@@ -196,9 +310,16 @@ def load(session: Session, b: Batch) -> Loaded:
     cur_row = next((x for x in tests if cur and x.test_key == cur.key), None)
     st.attempts = adb.batch_scores(session, b.id, cur_row.id if cur_row else None, "post", paper) if cur_row else {}
     st.pre_attempts = adb.batch_scores(session, b.id, None, "pre", paper)
-    st.pre_at = session.scalar(
-        sa.select(sa.func.max(ExamSession.closed_at)).where(ExamSession.batch_id == b.id, ExamSession.phase == "pre")
-    )
+    if _LIST_CACHE.get() is not None:
+        st.pre_at = max(
+            (x.closed_at for x in _sessions_of(session, b.id) if x.phase == "pre" and x.closed_at), default=None
+        )
+    else:
+        st.pre_at = session.scalar(
+            sa.select(sa.func.max(ExamSession.closed_at)).where(ExamSession.batch_id == b.id, ExamSession.phase == "pre")
+        )
+    st.present = roll_call(session, latest_session(session, b.id, cur_row.id, False)) if cur_row else None
+    st.pre_present = roll_call(session, latest_session(session, b.id, None, True))
     return Loaded(b, tr, paper, members, tests, st)
 
 
@@ -207,11 +328,64 @@ def _iso(v: datetime | date | None) -> str | None:
     return v.isoformat() if v is not None else None
 
 
+def _auto_score(ld: Loaded, es: ExamSession | None, e: str, att: Attempt | None = None, answers: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
+    """The server's score of a submitted attempt of the shown test (pre-test while it is open), with marks got / total."""
+    pre = es is not None and es.phase == "pre"
+    raw = (ld.state.pre_attempts if pre else ld.state.attempts).get(e)
+    if raw is None:
+        return None
+    s = rl.judge(ld.t, raw, pre)
+    out: dict[str, Any] = {"pct": s.pct, "pass": s.passed, "pending": s.pending, "subs": s.subs}
+    if att is not None and answers is not None:
+        qs = adb.questions_of(ld.paper, att)
+        got = sum(rl.answer_marks(q, adb.to_answer(answers[q.key]) if q.key in answers else None) or 0.0 for q in qs)
+        draw = ld.paper.draw if ld.paper is not None else None
+        out["marks_got"] = round(got, 2)
+        out["marks_total"] = draw.total_marks if draw is not None and draw.total_marks else sum(q.marks for q in qs)
+    return out
+
+
+def test_state(ld: Loaded, es: ExamSession | None, att: Attempt | None, ci: ExamCheckin | None, e: str) -> str | None:
+    """Issue 42 status chain of one trainee on the shown test:
+    not_joined -> waiting -> present -> answering -> submitted -> scored | to_mark; after close without a
+    submission: not_submitted (marked present) or absent. None = no test held yet."""
+    if es is None:
+        return None
+    present = bool(ci and ci.present)
+    if es.status == "open":
+        if att is not None:
+            return "answering" if att.status == "Answering" else "submitted"
+        if present:
+            return "present"
+        return "waiting" if ci is not None and ci.joined_at is not None else "not_joined"
+    pre = es.phase == "pre"
+    raw = (ld.state.pre_attempts if pre else ld.state.attempts).get(e)
+    if att is not None and att.status == "Submitted" and raw is not None:
+        return "to_mark" if raw.pending else "scored"
+    m = ld.state.members.get(e)
+    absent = m is not None and (m.manual_pre_absent if pre else m.manual_absent)
+    if not absent and rl.score_of(ld.state, ld.t, e, pre=pre) is not None:
+        return "scored"
+    if es.share_mode in rl.MANUAL_MODES and not absent:
+        return "to_mark"
+    return "not_submitted" if present else "absent"
+
+
 def view(session: Session, b: Batch, ld: Loaded | None = None) -> dict[str, Any]:
     """The batch as openapi.yaml Batch."""
     ld = ld or load(session, b)
     sess = open_session(session, b)
-    open_att = adb.open_attempts(session, sess.id) if sess else {}
+    # Issue 38: after Close test the attempts of the current test still show (a submitter never looks absent).
+    cur_row = ld.current()
+    shown = sess or (latest_session(session, b.id, cur_row.id, False) if cur_row else None)
+    open_att = adb.open_attempts(session, shown.id) if shown else {}
+    checkins = {
+        str(c.employee_id): c
+        for c in (
+            session.scalars(sa.select(ExamCheckin).where(ExamCheckin.session_id == shown.id)) if shown else []
+        )
+    }
+    given = adb.answers_of(session, [a.id for a in open_att.values() if a.status == "Submitted"])
     stations = reads.station_codes(session, [m.station_id for m in ld.members if m.station_id])
     role_code = reads.role_codes(session, [m.decision_role_id for m in ld.members if m.decision_role_id])
     members = []
@@ -241,6 +415,9 @@ def view(session: Session, b: Batch, ld: Loaded | None = None) -> dict[str, Any]
                 "edited": m.score_edited,
                 "attempt_id": str(att.id) if att else None,
                 "attempt_status": ("answering" if att.status == "Answering" else "submitted") if att else None,
+                "present": (checkins[e].present if e in checkins else False) if shown and shown.started_at else None,
+                "test_state": test_state(ld, shown, att, checkins.get(e), e),
+                "auto_score": _auto_score(ld, shown, e, att, given.get(att.id) if att is not None else None),
             }
         )
     held = [x for x in ld.tests if x.held_at is not None]
@@ -255,6 +432,7 @@ def view(session: Session, b: Batch, ld: Loaded | None = None) -> dict[str, Any]
                 "at": _iso(x.held_at),
                 "share_mode": x.share_mode,
                 "limit_min": x.limit_min,
+                "present_ids": sorted(tk.present) if tk.present is not None else None,
                 "scores": [
                     {"employee_id": e, "pct": r.pct, "subs": r.subs, "absent": r.absent, "edited": r.edited}
                     for e, r in tk.scores.items()
@@ -282,9 +460,12 @@ def view(session: Session, b: Batch, ld: Loaded | None = None) -> dict[str, Any]
         }
         for s in steps
     ]
-    moved_rows = session.scalars(
-        sa.select(BatchMember).where(BatchMember.batch_id == b.id, BatchMember.moved_to_batch_id.is_not(None))
-    ).all()
+    moved_rows = _cached(
+        ("mv", b.id),
+        lambda: session.scalars(
+            sa.select(BatchMember).where(BatchMember.batch_id == b.id, BatchMember.moved_to_batch_id.is_not(None))
+        ).all(),
+    )
     moved: dict[uuid.UUID, dict[str, Any]] = {}
     for m in moved_rows:
         if m.moved_to_batch_id is None:
@@ -304,7 +485,10 @@ def view(session: Session, b: Batch, ld: Loaded | None = None) -> dict[str, Any]
             "version": ld.paper.version,
             "version_id": str(ld.paper.version_id),
         }
-    cats = session.scalars(sa.select(BatchCategory.category_id).where(BatchCategory.batch_id == b.id)).all()
+    cats = _cached(
+        ("cat", b.id),
+        lambda: session.scalars(sa.select(BatchCategory.category_id).where(BatchCategory.batch_id == b.id)).all(),
+    )
     hold = None
     if b.hold_status:
         hold = {
@@ -371,7 +555,7 @@ def open_batch_of(
         .where(
             Batch.plant_id == plant_id,
             Batch.training_id.in_(ids),
-            Batch.status != "Done",
+            Batch.status.not_in(rl.CLOSED_STATUSES),
             BatchMember.employee_id == employee_id,
             BatchMember.deleted_at.is_(None),
             BatchMember.moved_to_batch_id.is_(None),
@@ -637,7 +821,11 @@ def list_batches(
             )
         )
     rows, page = paginate(session, stmt, sort_col=Batch.created_at, id_col=Batch.id, cursor=cursor, limit=limit)
-    return {"data": [view(session, b) for b in rows], "page": page}
+    token = _LIST_CACHE.set(_prefetch(session, [b.id for b in rows]))
+    try:
+        return {"data": [view(session, b) for b in rows], "page": page}
+    finally:
+        _LIST_CACHE.reset(token)
 
 
 def _editable(b: Batch) -> None:
@@ -770,12 +958,66 @@ def remove_member(
 ) -> None:
     b = get_batch_row(session, plant_id, batch_id, lock=True)
     may_run(session, user, b, FORM_ROLES)
-    _editable(b)
+    if b.status != "Cancelled":
+        _editable(b)
     m = _member(session, b, employee_id)
-    if len(members_of(session, b)) <= 1:
-        raise conflict("conflict", "A batch needs at least one person")
+    if len(members_of(session, b)) <= 1 and b.status != "Cancelled" and not not_started(session, b):
+        raise conflict("conflict", "A batch needs at least one person. Cancel the batch instead.")
     m.deleted_at, m.deleted_by = now or utcnow(), _by(user)
-    _event(session, b, user, "Removed a person")
+    from app.modules.people.models import Employee
+
+    emp = session.get(Employee, employee_id)
+    # Issue 23: who left stays in the history; their attempts and scores stay too.
+    _event(session, b, user, f"Removed {emp.emp_no} {emp.name}" if emp is not None else "Removed a person")
+    session.flush()
+
+
+def not_started(session: Session, b: Batch) -> bool:
+    """Gap 7/8: Planned, no exam session, no marks, no checks, no scores and no results yet."""
+    if b.status != "Planned":
+        return False
+    if session.scalar(sa.select(ExamSession.id).where(ExamSession.batch_id == b.id).limit(1)) is not None:
+        return False
+    if session.scalar(sa.select(BatchTestScore.id).join(BatchTest, BatchTest.id == BatchTestScore.batch_test_id).where(BatchTest.batch_id == b.id).limit(1)) is not None:
+        return False
+    if session.scalar(sa.select(Result.id).where(Result.batch_id == b.id).limit(1)) is not None:
+        return False
+    marked = sa.or_(
+        BatchMember.manual_pct.is_not(None),
+        BatchMember.manual_pre_pct.is_not(None),
+        BatchMember.manual_absent.is_(True),
+        BatchMember.manual_pre_absent.is_(True),
+        BatchMember.checks.is_not(None),
+        BatchMember.pre_checks.is_not(None),
+    )
+    return session.scalar(sa.select(BatchMember.id).where(BatchMember.batch_id == b.id, marked).limit(1)) is None
+
+
+def cancel_batch(
+    session: Session, user: CurrentUser, plant_id: uuid.UUID, batch_id: uuid.UUID, reason: str
+) -> dict[str, Any]:
+    """Gap 7: any status before Done goes to Cancelled; open exam sessions close; the start hold is cleared."""
+    b = get_batch_row(session, plant_id, batch_id, lock=True)
+    may_run(session, user, b, FORM_ROLES)
+    if b.status in rl.CLOSED_STATUSES:
+        raise conflict("conflict", f"The batch is already {rl.STATUS_TO_API[b.status]}")
+    session.execute(
+        sa.update(ExamSession).where(ExamSession.batch_id == b.id, ExamSession.status == "open").values(status="closed")
+    )
+    b.status = "Cancelled"
+    b.hold_request_id, b.hold_status, b.hold_note = None, None, None
+    _event(session, b, user, f"Cancelled: {reason.strip()}")
+    session.flush()
+    return view(session, b)
+
+
+def delete_batch(session: Session, user: CurrentUser, plant_id: uuid.UUID, batch_id: uuid.UUID) -> None:
+    """Gap 7: only a batch that has not started (no attendance, no scores). Child rows go by cascade."""
+    b = get_batch_row(session, plant_id, batch_id, lock=True)
+    may_run(session, user, b, FORM_ROLES)
+    if not not_started(session, b):
+        raise conflict("conflict", "This batch has started (marks, a test or results). Cancel it instead.")
+    session.delete(b)
     session.flush()
 
 
@@ -863,6 +1105,8 @@ def set_tests(
     if b.status in ("Approval", "Done"):
         raise conflict("batch-not-editable", "The batch was sent for approval")
     tr = reads.load_training(session, plant_id, b.training_id)
+    if tr.rules.no_eval and body["tests"]:
+        raise conflict("no-evaluation", "This training has no evaluation, so it has no tests. Only Teach and attendance.")
     rows = tests_rows(session, b)
     held = {x.test_key: x for x in rows if x.held_at is not None}
     want = [
@@ -1034,6 +1278,9 @@ def set_manual_score(
     _scoring_open(b, phase)
     ld = load(session, b)
     m = _member(session, b, employee_id)
+    sat = ld.state.pre_attempts if phase == "pre" else ld.state.attempts
+    if pct == -1 and str(employee_id) in sat:  # issue 38: a submitted test is never absent
+        raise conflict("attempt-submitted", "Submitted the test, so cannot be absent")
     if phase == "pre":
         m.manual_pre_absent = pct == -1
         m.manual_pre_pct = None if pct is None or pct == -1 else Decimal(str(pct))
@@ -1247,6 +1494,9 @@ def retest(
 
 # ---------------------------------------------------------------- result approvals
 def steps_of(session: Session, b: Batch) -> list[ResultApprovalStep]:
+    c = _LIST_CACHE.get()
+    if c is not None and ("st", b.id) in c:
+        return list(c[("st", b.id)])
     return list(
         session.scalars(
             sa.select(ResultApprovalStep).where(ResultApprovalStep.batch_id == b.id).order_by(ResultApprovalStep.seq)
@@ -1456,9 +1706,9 @@ def decide(
     plant_of(user, plant_id)
     authorize(session, user, plant_id, roles=(*DECIDE_ROLES, *_pending_roles(session, b)), shop_id=b.shop_id)
     tr = reads.load_training(session, plant_id, b.training_id)
-    role = (tr.rules.flow.on_fail.decide_role if tr.rules.flow else None) or "mgr"
+    role = tr.rules.flow.on_fail.decide_role if tr.rules.flow else None
     m = _member(session, b, employee_id)
-    m.decision_choice, m.decision_role_id = choice, reads.role_ids(session, plant_id, [role]).get(role)
+    m.decision_choice, m.decision_role_id = choice, (reads.role_ids(session, plant_id, [role]).get(role) if role else None)
     m.decision_by, m.decision_at = _by(user), now or utcnow()
     if b.status == "Done":
         session.execute(
@@ -1584,7 +1834,7 @@ def _open_pairs(session: Session, plant_id: uuid.UUID) -> set[tuple[str, str]]:
         .join(Batch, Batch.id == BatchMember.batch_id)
         .where(
             Batch.plant_id == plant_id,
-            Batch.status != "Done",
+            Batch.status.not_in(rl.CLOSED_STATUSES),
             BatchMember.deleted_at.is_(None),
             BatchMember.moved_to_batch_id.is_(None),
         )

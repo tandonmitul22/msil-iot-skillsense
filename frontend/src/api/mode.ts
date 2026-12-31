@@ -4,7 +4,7 @@
 
 export type DataMode = "local" | "api";
 
-export const DATA_MODE: DataMode = import.meta.env.VITE_DATA_MODE === "api" ? "api" : "local";
+export const DATA_MODE: DataMode = "api"; // always the backend: the hardcoded prototype data is off
 export const isApi = (): boolean => DATA_MODE === "api";
 
 const base = import.meta.env.VITE_API_BASE ?? "/api/v1";

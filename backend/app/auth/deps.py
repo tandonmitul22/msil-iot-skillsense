@@ -64,6 +64,10 @@ def require_roles(*roles: str) -> Callable[[CurrentUser], CurrentUser]:
     allowed = frozenset(roles)
 
     def _dep(user: Annotated[CurrentUser, Depends(get_current_user)]) -> CurrentUser:
+        from app.core import fnstate
+
+        if fnstate.granted():
+            return user
         if allowed and not (user.roles & allowed):
             raise HTTPException(status.HTTP_403_FORBIDDEN, detail="role not allowed")
         return user

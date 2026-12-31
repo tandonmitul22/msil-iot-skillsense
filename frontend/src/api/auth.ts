@@ -25,6 +25,13 @@ const remembered = (): string | null => {
 export const devicePlantId = (): string | null =>
   new URLSearchParams(window.location.search).get("plant") ?? remembered() ?? import.meta.env.VITE_PLANT_ID ?? null;
 
+/** A trainee sign-in (role self only): it reaches its test and nothing else. */
+export const isTraineeMe = (me: Me | null): boolean => !!me && me.shops.length > 0 && me.shops.every((s) => s.role_codes.length === 1 && s.role_codes[0] === "self");
+
+/* The person signed in before the session was lost. Another person signing in on the same tab gets a clean reload,
+   so none of the stores keep the earlier person's data. */
+let lastUserId: string | null = null;
+
 /** Plant uuid of the signed-in user, for every /plants/{plant_id} path. Throws 401 when nobody is signed in. */
 export function plantId(): string {
   const p = useAuth.getState().plantId;
@@ -43,6 +50,11 @@ async function afterTokens(): Promise<void> {
       /* storage blocked: the tablet asks for the plant next time */
     }
   }
+  if (lastUserId && lastUserId !== me.user.id) {
+    window.location.reload();
+    return;
+  }
+  lastUserId = me.user.id;
   useAuth.setState({ status: "signed-in", me, plantId: plant });
 }
 

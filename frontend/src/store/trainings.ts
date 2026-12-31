@@ -5,10 +5,9 @@ import { clone, fmtHours, hoursAgo, now, uid } from "@/lib/util";
 import { getMe, logActivity, toast } from "./core";
 import { isOpenRequest, mergeChains, registerApprovalHandler, seedRequest, useApprovals, type DiffRow, type Part, type StepDef } from "./approvals";
 import { makeSlides, type Slide } from "./ai";
-import { outcomeById, roleName, stationsForShop, useMasters } from "./masters";
+import { can, outcomeById, roleName, stationsForShop, useMasters } from "./masters";
 import { flowSteps, templateMaker, templatesOf, useWorkflows } from "./workflows";
 import { isApi } from "@/api/mode";
-import { missingEnterprise } from "@/lib/enterprise";
 import { registerSlice } from "@/api/remote";
 import { loadTrainings, remoteTrainings } from "@/api/slices/trainings";
 import { discardDraft, docState, editDoc, markApproved, markSentBack, markSubmitted, markWithdrawn, newDoc, restoreDraft, same, stateBadge, working, type Versioned } from "./versioned";
@@ -91,7 +90,7 @@ export type FlowStep = { id: string; roleId: string; people?: string[]; sign?: S
 /** When a trainee does not pass (item 9): re-train only the failed sub-topics or the whole training, retest only
     those sub-topics or all of them, how many re-training rounds, and what happens after the last one. */
 export type FailRule = { retrain: "failed" | "all"; retest: "failed" | "all"; tries: number; after: "decide" | "whole" | "stop"; decideRole?: string };
-export const DEFAULT_FAIL: FailRule = { retrain: "failed", retest: "failed", tries: 2, after: "decide", decideRole: "mgr" };
+export const DEFAULT_FAIL: FailRule = { retrain: "failed", retest: "failed", tries: 2, after: "decide" }; // decideRole: picked from the roles (no built-in role code)
 export const failRuleOf = (t: Pick<Training, "flow">): FailRule => ({ ...DEFAULT_FAIL, ...t.flow?.onFail });
 /** Each training's own result workflow. Two approval paths, each edited on its own:
     `normal` signs a batch that had no 2nd test; `retest` signs a batch after a 2nd test.
@@ -104,7 +103,7 @@ export const hasResultFlow = (t: Pick<Training, "flow" | "source">) => !!t.flow 
 export type TemplateUse = "paper";
 export type TrainingTemplates = Partial<Record<TemplateUse, string>>;
 /** The role behind each paper type (who sets the paper); a test paper template's maker sets the paper type. */
-export const WRITER_ROLE: Record<PaperType, string> = { classroom: "ct", ojt: "sadmin", l4: "qic", wis: "sup", msta: "hr" };
+export const WRITER_ROLE: Partial<Record<PaperType, string>> = {}; // no built-in roles: the paper type is picked, not guessed from a role
 /** The test template a training follows: the one picked for it, else the first template whose "used by default for"
     rule matches its list section or way of scoring. None = its papers need no approval (auto-approved). */
 export const templateOf = (t: Pick<Training, "templates" | "id"> & Partial<Pick<Training, "headId" | "rules">>, use: TemplateUse = "paper") =>
@@ -250,7 +249,6 @@ export type Training = {
   templates?: TrainingTemplates;
   source: Source;
   sourceDetail?: string;
-  locked?: boolean;
   closed?: boolean;
   /** Employee categories this training applies to. Its rules are the same for every one of them.
       A category's pathway contains exactly the trainings that apply to it. */
@@ -263,9 +261,11 @@ export type Training = {
   stationSpecific?: boolean;
   /** "For all": no employee category is picked; any pathway (also a new one) can add it from its Trainings step. */
   forAll?: boolean;
-  /** "Enterprise training (required for everyone)": set in Add training and Edit training only. Every shop of the
-      plant must have it (library coverage check, lib/enterprise.ts). */
+  /** "Enterprise training (required for everyone)": set in Add training and Edit training, only by people with the
+      Enterprise trainings switch. When it goes live, the server gives every other shop of the plant a linked copy. */
   enterprise?: boolean;
+  /** This shop's linked copy of an Enterprise training of another shop (server: source_training_id). */
+  enterpriseCopy?: boolean;
   /** A refresher training (24 Dec): a training of its own (sub-topics, rules, slides, paper) that refreshes this
       main training. It is in no pathway; passing it renews the main training's qualification. */
   refresherFor?: string;
@@ -273,7 +273,7 @@ export type Training = {
 
 /** List sections group the Trainings list (no order meaning). Editable by people with the "List sections"
     permission. The journey's stages ("functional heads") are set per pathway instead. */
-export const DEFAULT_HEADS: MainHead[] = [
+export const DEFAULT_HEADS: MainHead[] = !__LOCAL_DATA__ ? [] : [ // the app starts with no list sections (30 Dec)
   { id: "common", name: "Common Mandatory", stationBased: false, system: true },
   { id: "additional", name: "Additional Training", stationBased: false, system: true },
 ];
@@ -308,23 +308,22 @@ const SO: Criterion = P;
 type Seed = Partial<Omit<Training, "rules" | "subtopics">> & { rules?: Partial<Rules> };
 export const makeTraining = (shopId: string, code: string, name: string, headId: string, format: Format, hours: number, subtopics: (string | [string, Criterion])[], p: Seed = {}): Training => {
   const { rules, ...rest } = p;
-  const practical = isPractical(format);
   const r0 = defaultRules(format, rules);
   // OJT is checked at the station, step by step, OK or NG: it passes only when every step is OK.
   const r = format === "On the floor" && (rest.stations ?? []).length ? { ...r0, method: "OkNg" as const, criterion: { type: "Score" as const, score: OKNG_PASS } } : r0;
   return {
     id: `${shopId}:${code}`, code, name, headId: headFor(headId, p.source === "Enterprise"), format, hours, subtopics: linkSubtopics(subs(subtopics, format), r.criterion), stations: [], material: null, paperType: "classroom",
     stationSpecific: headId === "station" || undefined,
-    rules: r, evaluatorRole: practical ? "sup" : "ct", approverRoles: practical ? ["mgr"] : ["sup"], source: "Shop", categories: [], ...rest,
+    rules: r, evaluatorRole: "", approverRoles: [], source: "Shop", categories: [], ...rest,
   };
 };
 const yearly: Period = { n: 1, unit: "years" };
 // The 7 stations of the Chassis line (area master). Matched by code.
 const AS1_ST = ["24R", "24RA", "24RB", "24L", "24C", "25R", "25RB"];
 const enterprise = (s: string): Training[] => [
-  makeTraining(s, "ENT-01", "Basic Safety", "common", "Classroom", 2, [["PPE usage", S(80)], ["Fire safety", S(80)], ["Emergency exits", S(70)]], { source: "Enterprise", enterprise: true, locked: true, sourceDetail: "Corporate L&D", approverRoles: ["tm"], rules: { refresher: yearly, refresherPaper: true, criterion: S(75) } }),
-  makeTraining(s, "ENT-02", "Code of Conduct", "common", "E-learning", 0.5, [], { source: "Enterprise", enterprise: true, locked: true, sourceDetail: "Corporate L&D", evaluatorRole: "tm", approverRoles: [], rules: { criterion: S(80), refresher: { n: 2, unit: "years" } } }),
-  makeTraining(s, "ENT-03", "MSTA Common Training", "common", "E-learning", 0.75, ["Company values", "Shop-floor discipline"], { source: "Enterprise", enterprise: true, locked: true, sourceDetail: "Corporate L&D", paperType: "msta", evaluatorRole: "hr", approverRoles: [], rules: { method: "Assessment", rewardIds: ["msta"] } }),
+  makeTraining(s, "ENT-01", "Basic Safety", "common", "Classroom", 2, [["PPE usage", S(80)], ["Fire safety", S(80)], ["Emergency exits", S(70)]], { source: "Enterprise", enterprise: true, sourceDetail: "Corporate L&D", approverRoles: ["tm"], rules: { refresher: yearly, refresherPaper: true, criterion: S(75) } }),
+  makeTraining(s, "ENT-02", "Code of Conduct", "common", "E-learning", 0.5, [], { source: "Enterprise", enterprise: true, sourceDetail: "Corporate L&D", evaluatorRole: "tm", approverRoles: [], rules: { criterion: S(80), refresher: { n: 2, unit: "years" } } }),
+  makeTraining(s, "ENT-03", "MSTA Common Training", "common", "E-learning", 0.75, ["Company values", "Shop-floor discipline"], { source: "Enterprise", enterprise: true, sourceDetail: "Corporate L&D", paperType: "msta", evaluatorRole: "hr", approverRoles: [], rules: { method: "Assessment", rewardIds: ["msta"] } }),
 ];
 const ojt = (s: string, code: string, stations: string[], reward = "l3"): Training =>
   makeTraining(s, code, "On-the-Job Training", "station", "On the floor", 24, [["Line walk with trainer", SO], ["Station work under supervision", P], ["Independent station operation", P]], { stations, paperType: "ojt", evaluatorRole: s === "PA-AS1" ? "lic" : "sup", approverRoles: s === "PA-AS1" ? ["lic", "mgr"] : ["sic", "mgr"], rules: { criterion: S(80), rewardIds: [reward], expiry: { n: 12, unit: "months" }, retrigger: { newStation: true, lineChange: false, returnAfter: true, awayDays: 30 }, refresher: yearly } });
@@ -394,7 +393,7 @@ if (__LOCAL_DATA__) SEED.forEach((t) => {
 export const refresherDraft = (m: Training): Training => {
   const c: Training = structuredClone(m);
   return {
-    ...c, id: `${shopOf(m.id)}:${m.code}-R`, code: `${m.code}-R`, name: `${m.name} Refresher`, refresherFor: m.id, categories: [], forAll: undefined, enterprise: undefined, locked: undefined, closed: undefined,
+    ...c, id: `${shopOf(m.id)}:${m.code}-R`, code: `${m.code}-R`, name: `${m.name} Refresher`, refresherFor: m.id, categories: [], forAll: undefined, enterprise: undefined, closed: undefined,
     source: "Shop", sourceDetail: undefined, subtopics: c.subtopics.map((s) => ({ ...s, id: uid("sub") })), rules: { ...c.rules, refresher: undefined, refresherPaper: false, expiry: undefined, expiryPlan: undefined },
   };
 };
@@ -464,10 +463,7 @@ const shopWorking = (shopId: string, all: Record<string, Versioned<Training>>) =
 export const trainingIssues = (t: Training, heads: MainHead[], all: Record<string, Versioned<Training>>): string[] => {
   const shop = shopById(shopOf(t.id));
   const out: string[] = [];
-  if (t.closed) {
-    if (t.locked) out.push("Enterprise trainings cannot be closed");
-    return out;
-  }
+  if (t.closed) return out;
   const own = shopWorking(shop.id, all).filter((x) => x.id !== t.id).map((x) => x.name);
   if (t.source !== "Enterprise") out.push(...nameProblems(t.name, own, groupNames(shop, all)).blocking);
   const h = heads.find((x) => x.id === t.headId);
@@ -477,22 +473,18 @@ export const trainingIssues = (t: Training, heads: MainHead[], all: Record<strin
   if (!h) out.push("Choose a list section");
   void codes; // which stations a station-specific training covers is defined later, so no station checks here
   if (t.rules.method === "API" && !t.rules.api.endpoint.trim()) out.push("Add the API address");
-  if (!t.evaluatorRole) out.push("Choose who evaluates");
+  // Who runs and evaluates comes from the training's workflow (30 Dec), so no evaluator check here.
   t.subtopics.filter((s) => !s.title.trim()).forEach(() => out.push("A sub-topic has no name"));
   return out;
 };
-/** Library-wide checks (v4 validateDraft): coverage, common names, heads, stations. */
+/** Library-wide checks (v4 validateDraft): common names, heads. */
 export const libraryChecks = (shop: Shop, all: Record<string, Versioned<Training>>, heads: MainHead[]) => {
   const list = shopWorking(shop.id, all);
   const group = groupNames(shop, all);
   const keys = new Map<string, number>();
   list.forEach((t) => keys.set(nameKey(t.name), (keys.get(nameKey(t.name)) ?? 0) + 1));
   return [
-    { id: "coverage", label: "Coverage", issues: [
-      // Every approved enterprise training of the plant (flag set in Add / Edit training) must be in this shop too.
-      ...missingEnterprise(shop.id, Object.entries(all).flatMap(([id, d]) => (d.live ? [{ ...d.live, shopId: shopOf(id) }] : [])), list.map((t) => ({ ...t, shopId: shop.id })), nameKey)
-        .map((t) => `Enterprise training "${t.name}" (${shopById(t.shopId)?.name ?? t.shopId}) is missing. Add it to this shop`),
-    ] },
+    // No Enterprise coverage check (30 Dec): the server copies every live Enterprise training into each shop.
     { id: "names", label: "Common names", issues: [
       ...[...keys.entries()].filter(([, n]) => n > 1).map(([k]) => `"${list.find((t) => nameKey(t.name) === k)?.name}" is in the shop twice`),
       ...list.filter((t) => t.source !== "Enterprise").flatMap((t) => { const g = group.find((x) => nameKey(x.name) === nameKey(t.name) && x.name !== t.name); return g ? [`"${t.name}" should be "${g.name}"`] : []; }),
@@ -552,7 +544,7 @@ type State = {
   discard: (id: string) => void;
   restore: (id: string, snap: Training) => void;
   submit: (ids: string[], reason: string) => void;
-  setHeads: (shopId: string, fn: (h: MainHead[]) => MainHead[]) => void;
+  setHeads: (shopId: string, fn: (h: MainHead[]) => MainHead[], now?: boolean) => void;
   dismiss: (shopId: string, sugId: string) => void;
   log: (id: string, action: string, note?: string) => void;
 };
@@ -570,11 +562,18 @@ const addLog = (logs: Record<string, LogEntry[]>, id: string, action: string, no
 // Demo: live trainings already have a result workflow; new (Add) drafts and a few others still need one.
 const NO_FLOW_YET = ["AS1-11", "TR-071"];
 if (__LOCAL_DATA__) Object.values(docs).forEach((d) => {
-  const set1 = (t: Training | null) => (t && !t.locked && !NO_FLOW_YET.includes(t.code) ? { ...t, flow: flowOf(t) } : t);
+  const set1 = (t: Training | null) => (t && t.source !== "Enterprise" && !NO_FLOW_YET.includes(t.code) ? { ...t, flow: flowOf(t) } : t);
   if (d.live) { d.live = set1(d.live); if (d.draft) d.draft = set1(d.draft); }
 });
+/** 30 Dec: an Enterprise trainings holder's Enterprise changes go live at once, with no workflow (same rule as the
+    server): every training sent has the flag (draft or live) or is the refresher of one sent with it. */
+const entAtOnce = (ids: string[], all: Record<string, Versioned<Training>>) => {
+  const ent = new Set(ids.filter((id) => all[id]?.draft?.enterprise || all[id]?.live?.enterprise));
+  if (!ent.size || !can("fn:trainings.enterprise" as Parameters<typeof can>[0])) return false;
+  return ids.every((id) => ent.has(id) || ent.has(working(all[id])?.refresherFor ?? ""));
+};
 /** A training still needs a result workflow (Workflows › Evaluate & approve). Enterprise trainings come with theirs. */
-export const needsFlow = (t: Training) => !t.flow && !t.locked && !t.closed;
+export const needsFlow = (t: Training) => !t.flow && !t.closed;
 
 export const useTrainings = create<State>((set, get) => ({
   docs,
@@ -622,11 +621,12 @@ export const useTrainings = create<State>((set, get) => ({
     const shopId = shopOf(ids[0]);
     const one = get().docs[ids[0]];
     const title = ids.length === 1 ? (one.draft ?? one.live)!.name || ids[0] : `${ids.length} trainings`;
-    const rid = useApprovals.getState().submit({ kind: "training", shopId, parts: b.parts, title, version: ids.length === 1 ? b.parts[0].version : `${ids.length} changes`, link: ids.length === 1 ? `/trainings/${encodeURIComponent(ids[0])}` : "/trainings", diff: b.diff, note: reason, steps: b.chain });
+    const steps = entAtOnce(ids, get().docs) ? null : b.chain;
+    const rid = useApprovals.getState().submit({ kind: "training", shopId, parts: b.parts, title, version: ids.length === 1 ? b.parts[0].version : `${ids.length} changes`, link: ids.length === 1 ? `/trainings/${encodeURIComponent(ids[0])}` : "/trainings", diff: b.diff, note: reason, steps });
     markTrainingsSubmitted(ids, rid, reason);
     if (isApi()) remoteTrainings.submit(ids, reason);
   },
-  setHeads: (shopId, fn) => { set((s) => ({ heads: { ...s.heads, [shopId]: fn(s.heads[shopId] ?? DEFAULT_HEADS) } })); if (isApi()) remoteTrainings.setHeads(shopId, get().heads[shopId] ?? DEFAULT_HEADS); },
+  setHeads: (shopId, fn, now) => { set((s) => ({ heads: { ...s.heads, [shopId]: fn(s.heads[shopId] ?? DEFAULT_HEADS) } })); if (isApi()) remoteTrainings.setHeads(shopId, get().heads[shopId] ?? DEFAULT_HEADS, now); },
   dismiss: (shopId, sugId) => { set((s) => ({ dismissed: { ...s.dismissed, [shopId]: [...(s.dismissed[shopId] ?? []), sugId] } })); if (isApi()) remoteTrainings.dismiss(shopId, sugId); },
   log: (id, action, note) => set((s) => ({ logs: addLog(s.logs, id, action, note) })),
 }));

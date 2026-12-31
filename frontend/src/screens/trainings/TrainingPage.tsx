@@ -1,8 +1,7 @@
 import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Archive, Check, Clock, History, Lightbulb, ListChecks, Lock, LockOpen, Pencil, Plus, RotateCcw, Route, ScrollText, Send, Settings2, Trash2, TriangleAlert, Undo2, Users, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Archive, Building2, Check, Clock, History, Lightbulb, ListChecks, Lock, Pencil, Plus, RotateCcw, Route, ScrollText, Send, Settings2, Trash2, TriangleAlert, Undo2, Users, X } from "lucide-react";
 import { Page } from "@/app/Page";
-import { shopById, stepPeople } from "@/data/org";
-import { useNotices } from "@/store/notices";
+import { shopById } from "@/data/org";
 import { Link, navigate, useQuery } from "@/lib/router";
 import { uid } from "@/lib/util";
 import { useMe } from "@/store/core";
@@ -23,6 +22,8 @@ import { Field, FormatTile, Panel } from "../shared/bits";
 import { RulesForm, SubPassList } from "../shared/Rules";
 import { CategoryPicker } from "./CategoryPicker";
 import { MaterialCard } from "./Material";
+import { useEnterpriseHolder } from "./enterprise";
+import { ENTERPRISE_ON } from "@/features";
 
 export default function TrainingPage({ id }: { id: string }) {
   const d = useTrainingDoc(id);
@@ -35,7 +36,7 @@ export default function TrainingPage({ id }: { id: string }) {
   const cats = useMasters((s) => s.categories);
   const pathways = usePathways((s) => s.docs);
   const rTasks = useRefreshers((s) => s.tasks);
-  const notices = useNotices((s) => s.list);
+  const entHolder = useEnterpriseHolder(); // 30 Dec: the Enterprise trainings switch
   const [hist, setHist] = useState(false);
   const [send, setSend] = useState(false);
   const [ask, setAsk] = useState(false); // standard training: "update the refresher too?" before the send dialog
@@ -53,9 +54,10 @@ export default function TrainingPage({ id }: { id: string }) {
   const t = t0;
   const state = docState(d);
   const kind = changeKind(d);
-  // Corporate-locked trainings: only the central team may change them (and lock or unlock any training).
-  const central = me.roleIds.includes("central");
-  const locked = !can || (!!t.locked && !central) || !!d.requestId || !!t.closed;
+  // 30 Dec: an Enterprise training changes only with the Enterprise trainings switch (the server checks it too).
+  const entSource = !!(t.enterprise || d.live?.enterprise);
+  const entLocked = entSource && !entHolder;
+  const locked = !can || entLocked || !!d.requestId || !!t.closed;
   const T = useTrainings.getState();
   const edit = (fn: (x: Training) => Training) => !locked && T.edit(id, fn);
   const own = Object.entries(all).filter(([k]) => shopOf(k) === shopId && k !== id).map(([, x]) => working(x)).filter((x) => x && !x.closed).map((x) => x!.name);
@@ -91,11 +93,10 @@ export default function TrainingPage({ id }: { id: string }) {
 
   return (
     <Page crumbs={[{ label: "Trainings", to: "/trainings" }, { label: t.name || "New training" }]} icon={<FormatTile format={t.format} size={44} className="rounded-[16px]" />}
-      meta={<><Badge tone={badge.tone}>{badge.label}</Badge>{t.locked && <Badge><Lock /> Corporate locked</Badge>}{created && <span className="t-meta">Created {new Date(created).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}</span>}</>}
+      meta={<><Badge tone={badge.tone}>{badge.label}</Badge>{ENTERPRISE_ON && (t.enterprise || t.enterpriseCopy) && <Badge><Building2 /> Enterprise</Badge>}{created && <span className="t-meta">Created {new Date(created).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}</span>}</>}
       actions={<>
         <Button variant="ghost" onClick={() => setHist(true)}><History /> History</Button>
-        {central && can && !d.requestId && !t.closed && <Button variant="ghost" onClick={() => edit((x) => ({ ...x, locked: !x.locked, sourceDetail: !x.locked ? x.sourceDetail ?? "Corporate L&D" : x.sourceDetail }))}>{t.locked ? <><LockOpen /> Unlock</> : <><Lock /> Corporate lock</>}</Button>}
-        {can && d.live && (!t.locked || central) && !d.draft && !d.requestId && !d.live.closed && <Button variant="danger" onClick={() => setClosing(true)}><Archive /> Close</Button>}
+        {can && d.live && !entLocked && !t.enterpriseCopy && !d.draft && !d.requestId && !d.live.closed && <Button variant="danger" onClick={() => setClosing(true)}><Archive /> Close</Button>}
         {can && d.draft && !d.requestId && <HoldButton variant="ghost" onDone={() => { T.discard(id); if (!d.live) navigate("/trainings"); }} label={d.live ? "Discard the draft" : "Drop this new training"}><Trash2 /> {d.live ? "Discard" : "Drop"}</HoldButton>}
         {can && !d.requestId && (d.draft || both) && <Button variant="primary" size="lg" onClick={() => { setUpdated(false); if (refId && d.draft) setAsk(true); else setSend(true); }}><Send /> {sendLabel}</Button>}
         {d.requestId && <Link to={`/approvals/${d.requestId}`} className="inline-flex h-ctl items-center gap-2 rounded-full bg-info-soft px-4 font-bold text-info"><Clock className="size-4" /> In review</Link>}
@@ -104,27 +105,19 @@ export default function TrainingPage({ id }: { id: string }) {
       {t.closed && !d.live?.closed && <div className="mb-3 flex items-center gap-3 rounded-[18px] bg-bad-soft px-4 py-3 text-bad"><Archive className="size-5" /><span className="flex-1"><b>Close requested.</b> It leaves {usedIn.length ? `the ${usedIn.map((u) => cats.find((c) => c.id === u.categoryId)?.name ?? u.categoryId).join(", ")} pathway${usedIn.length > 1 ? "s" : ""}` : "no pathway"} after approval.</span>{!d.requestId && can && <Button size="sm" onClick={() => T.discard(id)}><Undo2 /> Keep it</Button>}</div>}
       {/* One banner for every read-only reason: why, who owns it, and the next step (28 Dec). */}
       {locked && !(t.closed && !d.live?.closed) && (() => {
-        const sent = notices.find((n) => n.key === `edit:${id}` && n.by === me.name);
-        const owner = t.sourceDetail ?? "Corporate L&D";
-        const request = () => {
-          const people = stepPeople("central", shopId).map((p) => p.id);
-          useNotices.getState().push({ shopId, kind: "info", people, title: `${me.name} asks to edit ${t.name}`, sub: `Corporate locked training of ${owner}`, to: `/trainings/${encodeURIComponent(id)}`, by: me.name, key: `edit:${id}` });
-        };
-        const why = d.live?.closed ? { icon: <Archive className="size-5" />, head: "Closed. History is kept.", sub: "It is no longer used. Ask the central team if it should come back.", ask: true }
-          : d.requestId ? { icon: <Clock className="size-5" />, head: "In review. You cannot edit it until it is approved or returned.", sub: "The approver is notified.", ask: false }
-          : t.locked && !central ? { icon: <Lock className="size-5" />, head: "Corporate locked: live and shared by every shop.", sub: `Owner: ${owner} (central team). Only they can change it.`, ask: true }
-          : !can ? { icon: <Lock className="size-5" />, head: "View only: your role cannot edit trainings.", sub: "Ask the training owner of your shop.", ask: false } : null;
+        const why = d.live?.closed ? { icon: <Archive className="size-5" />, head: "Closed. History is kept.", sub: "It is no longer used." }
+          : d.requestId ? { icon: <Clock className="size-5" />, head: "In review. You cannot edit it until it is approved or returned.", sub: "The approver is notified." }
+          : entLocked ? { icon: <Building2 className="size-5" />, head: "Enterprise training.", sub: "Only people with the Enterprise trainings switch can change it." }
+          : !can ? { icon: <Lock className="size-5" />, head: "View only: your role cannot edit trainings.", sub: "Ask the training owner of your shop." } : null;
         if (!why) return null;
         return (
           <div className="mb-3 flex flex-wrap items-center gap-3 rounded-[18px] bg-subtle px-4 py-3 text-fg-2">
             <span className="shrink-0">{why.icon}</span>
             <span className="min-w-0 flex-1"><b className="text-fg">{why.head}</b> {why.sub}</span>
             {d.requestId && <Link to={`/approvals/${d.requestId}`} className="font-bold text-primary-text">Open the request</Link>}
-            {why.ask && (sent ? <Badge tone="ok"><Check /> Request sent to {owner}</Badge> : <Button size="sm" variant="primary" onClick={request}><Send /> Request edit</Button>)}
           </div>
         );
       })()}
-      {t.locked && central && <div className="mb-3 flex items-center gap-2 rounded-[18px] bg-subtle px-4 py-3 text-fg-2"><Lock className="size-5" />Corporate locked. Only the central team can change it.</div>}
       {/* Refresher workflow (optional step): asked to check this refresher training before its next round. */}
       {review && (
         <div className="mb-3 flex flex-wrap items-center gap-3 rounded-[18px] bg-info-soft px-4 py-3 text-info">
@@ -176,7 +169,7 @@ export default function TrainingPage({ id }: { id: string }) {
                 <Segmented disabled={locked} value={t.stationSpecific ? "yes" : "no"} onChange={(v) => edit((x) => ({ ...x, stationSpecific: v === "yes", format: v === "yes" ? "On the floor" : x.format === "On the floor" ? formatForHead() : x.format }))}
                   options={[{ value: "no", label: "No" }, { value: "yes", label: "Yes" }]} />
               </Field>
-              {!t.refresherFor && <Checkbox disabled={locked} checked={!!t.enterprise} onChange={(on) => edit((x) => ({ ...x, enterprise: on || undefined }))}>Enterprise training (required for everyone)</Checkbox>}
+              {ENTERPRISE_ON && !t.refresherFor && !t.enterpriseCopy && entHolder && <Checkbox disabled={locked} checked={!!t.enterprise} onChange={(on) => edit((x) => ({ ...x, enterprise: on || undefined }))}>Enterprise training (required for everyone)</Checkbox>}
               <Field label="Duration"><Stepper disabled={locked} value={t.hours} min={0} max={200} step={0.25} suffix="h" onChange={(hours) => edit((x) => ({ ...x, hours }))} label="Hours" /></Field>
               {/* No end date: a batch runs at least this many days; the trainer sets its real days and tests. */}
               <Field label="Minimum days"><Stepper disabled={locked} value={minDaysOf(t)} min={1} max={90} suffix="d" onChange={(minDays) => edit((x) => ({ ...x, minDays }))} label="Minimum days" /></Field>
@@ -229,7 +222,7 @@ export default function TrainingPage({ id }: { id: string }) {
         </div>
       </div>
 
-      <HistorySheet open={hist} onClose={() => setHist(false)} title={t.name} doc={d} diff={(a, b) => trainingDiff(a, b, heads)} onRestore={can && !t.locked ? (snap) => T.restore(id, snap) : undefined} />
+      <HistorySheet open={hist} onClose={() => setHist(false)} title={t.name} doc={d} diff={(a, b) => trainingDiff(a, b, heads)} onRestore={can ? (snap) => T.restore(id, snap) : undefined} />
       <Dialog open={ask} onClose={() => setAsk(false)} width={560} icon={<RotateCcw />} title="Update the refresher training too?" description={refName}
         footer={<><Button variant="ghost" onClick={() => setAsk(false)}>Cancel</Button><Button variant="primary" onClick={() => { setAsk(false); setSend(true); }}><Send /> Continue</Button></>}>
         <div className="flex flex-col gap-3">

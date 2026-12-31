@@ -14,6 +14,7 @@ import { assessmentKeys, paperKeys, realId, shopKeys, trainingKeys } from "../id
 import { sendWrite, type SliceName } from "../remote";
 import type * as S from "../schema";
 import { ifMatch, toVersioned, versionOfSnapshot } from "./docs";
+import { sendFile, type OnProgress } from "./trainings";
 
 const path = (uuid: string) => `/plants/${plantId()}/papers/${uuid}`;
 const shopOf = (holder: string) => (holder.includes("|") ? holder.split("|")[5] : holder);
@@ -35,6 +36,8 @@ const toQuestion = (q: S.Question): Question => ({
   image: q.image ?? undefined,
   audio: q.audio ?? undefined,
   options: q.options ?? [],
+  optionImages: q.option_images?.some(Boolean) ? q.option_images : undefined,
+  optionAudio: q.option_audio?.some(Boolean) ? q.option_audio : undefined,
   correct: q.correct ?? [],
   okng: q.okng ?? "OK",
   key: q.answer_key ?? "",
@@ -49,16 +52,25 @@ const toQuestion = (q: S.Question): Question => ({
   group: q.group_key ?? undefined,
   tr: q.translations as Question["tr"],
 });
+/** The backend reads and writes snake_case `out_lang`; the store calls it outLang. */
+const settingsOf = (raw: unknown): Settings => {
+  const { out_lang, outLang, ...rest } = (raw ?? {}) as Record<string, unknown>;
+  return { attempt: "Written", shuffle: true, ...rest, outLang: (out_lang ?? outLang ?? "Hinglish") as Lang } as Settings;
+};
+const settingsBody = (s: Settings): Record<string, unknown> => {
+  const { outLang, ...rest } = s;
+  return { ...rest, out_lang: outLang };
+};
 export const toPaper = (c: S.PaperContent): PaperDoc => ({
   questions: c.questions.map(toQuestion),
   groups: (c.groups ?? []) as unknown as QGroup[],
   overallPass: c.overall_pass,
-  settings: { attempt: "Written", shuffle: true, outLang: "Hinglish", ...(c.settings as Partial<Settings> | undefined) },
+  settings: settingsOf(c.settings),
   checklist: c.checklist
     ? { station: c.checklist.station_code, wisRev: c.checklist.wis_rev ?? 1, steps: c.checklist.steps.map((s) => ({ id: s.step_key, title: s.text, keyPoint: s.key_point ?? "", check: s.check ?? "", kind: (s.kind ?? "normal") as WisKind })) }
     : null,
   copiedFrom: c.copied_from ?? undefined,
-  draw: (c.draw ?? undefined) as Draw | undefined,
+  draw: c.draw ? (() => { const d = c.draw as Record<string, unknown>; return { on: !!d.on, perTopic: (d.per_topic ?? d.perTopic ?? {}) as Record<string, number>, totalMarks: (d.total_marks ?? d.totalMarks) as number | undefined } as Draw; })() : undefined,
 });
 
 /** Store key of a paper: built from its training or assessment and variant, else the server's paper_key. */
@@ -89,9 +101,12 @@ const questionBody = (q: Question): S.Question => ({
   lang: q.lang,
   op_text: q.opText,
   input: q.input,
-  image: q.image ?? null,
-  audio: q.audio ?? null,
+  // Only the media of the chosen input kind are sent: a picture left behind after switching to Sound is dropped.
+  image: q.input === "Image" ? q.image ?? null : null,
+  audio: q.input === "Audio" ? q.audio ?? null : null,
   options: q.options,
+  option_images: q.optionImages?.some(Boolean) ? q.options.map((_, i) => q.optionImages?.[i] ?? null) : [],
+  option_audio: q.optionAudio?.some(Boolean) ? q.options.map((_, i) => q.optionAudio?.[i] ?? null) : [],
   correct: q.correct,
   okng: q.okng,
   answer_key: q.key,
@@ -115,15 +130,24 @@ export const paperBody = (p: PaperDoc): S.PaperContent => ({
   questions: p.questions.map(questionBody),
   groups: p.groups as unknown as Record<string, unknown>[],
   overall_pass: p.overallPass,
-  settings: p.settings as unknown as Record<string, unknown>,
+  settings: settingsBody(p.settings),
   checklist: p.checklist ? checklistBody(p.checklist) : null,
   copied_from: p.copiedFrom ?? null,
-  draw: (p.draw ?? null) as Record<string, unknown> | null,
+  draw: p.draw ? { on: p.draw.on, per_topic: p.draw.perTopic, total_marks: p.draw.totalMarks ?? 0 } : null, // the backend reads snake_case
 });
 
-/** The paper's uuid, starting it on the server first when this key has none yet (an edit before start()). */
-async function ensurePaper(key: string, from?: string): Promise<string> {
-  if (paperKeys.has(key)) return paperKeys.toApi(key);
+/** The paper's uuid, starting it on the server first when this key has none yet (an edit before start()).
+    One start per key at a time: a media upload and the first draft save must not start two papers. */
+const starting = new Map<string, Promise<string>>();
+function ensurePaper(key: string, from?: string): Promise<string> {
+  if (paperKeys.has(key)) return Promise.resolve(paperKeys.toApi(key));
+  const busy = starting.get(key);
+  if (busy) return busy;
+  const run = startPaper(key, from).finally(() => starting.delete(key));
+  starting.set(key, run);
+  return run;
+}
+async function startPaper(key: string, from?: string): Promise<string> {
   const r = splitKey(key);
   const owner = `${r.shop}:${r.code}`;
   const res = await api.startPaper(plantId(), {
@@ -135,6 +159,13 @@ async function ensurePaper(key: string, from?: string): Promise<string> {
   });
   toPaperDoc(res);
   return res.id;
+}
+
+/** Issues 25-27: uploads a question or option picture / sound clip and answers the URL the draft stores. */
+export async function uploadPaperMedia(key: string, file: Blob, name: string, onProgress?: OnProgress): Promise<S.MediaFile> {
+  const id = await ensurePaper(key);
+  const f = file instanceof File ? file : new File([file], name, { type: file.type });
+  return sendFile<S.MediaFile>(`/plants/${plantId()}/papers/${id}/media`, { file: f }, onProgress);
 }
 
 /* ---------- writes ---------- */

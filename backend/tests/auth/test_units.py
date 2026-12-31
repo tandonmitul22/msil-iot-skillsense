@@ -107,13 +107,13 @@ def test_login_schemas() -> None:
     with pytest.raises(ValidationError):
         LoginRequest(login="x", password="short")  # noqa: S106 - test value
     p = uuid.uuid4()
-    assert EmployeeLoginRequest(plant_id=p, emp_no="EMP-1", otp="123456").otp == "123456"
+    assert EmployeeLoginRequest(plant_id=p, emp_no="100001", otp="123456").otp == "123456"
     with pytest.raises(ValidationError):
-        EmployeeLoginRequest(plant_id=p, emp_no="EMP-1")
+        EmployeeLoginRequest(plant_id=p, emp_no="100001")
     with pytest.raises(ValidationError):
-        EmployeeLoginRequest(plant_id=p, emp_no="EMP-1", otp="123456", qr_token="t")  # noqa: S106 - test value
+        EmployeeLoginRequest(plant_id=p, emp_no="100001", otp="123456", qr_token="t")  # noqa: S106 - test value
     with pytest.raises(ValidationError):
-        EmployeeLoginRequest(plant_id=p, emp_no="EMP-1", otp="12345a")
+        EmployeeLoginRequest(plant_id=p, emp_no="100001", otp="12345a")
 
 
 def test_idempotency_helpers() -> None:
@@ -132,6 +132,6 @@ def test_idempotency_helpers() -> None:
 
 def test_cursor_round_trip() -> None:
     rid = uuid.uuid4()
-    assert decode_cursor(encode_cursor("EMP-1", rid)) == ("EMP-1", rid)
+    assert decode_cursor(encode_cursor("100001", rid)) == ("100001", rid)
     with pytest.raises(ProblemError):
         decode_cursor("!!not-a-cursor")

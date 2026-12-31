@@ -1,3 +1,4 @@
+import { useMasters } from "@/store/masters";
 import { useMemo } from "react";
 import { create } from "zustand";
 import { STATION_FILES, peopleForRole, personById, personForRole, shopById, stepPeople, type Lang } from "@/data/org";
@@ -26,12 +27,12 @@ import { busy, loadEvaluation, remoteEvaluation, run } from "@/api/slices/evalua
    The paper is the training's (one per training per shop), shared by every category.
    Approved results go to each employee's profile; refresher batches are formed from them when due. */
 
-export type BatchStatus = "Planned" | "Pre-test open" | "Training" | "Test open" | "Scoring" | "Approval" | "Done";
+export type BatchStatus = "Planned" | "Pre-test open" | "Training" | "Test open" | "Scoring" | "Approval" | "Done" | "Cancelled";
 export const STATUS_TONE: Record<BatchStatus, "neutral" | "info" | "accent" | "warn" | "primary" | "ok"> = {
-  Planned: "neutral", "Pre-test open": "info", Training: "accent", "Test open": "info", Scoring: "warn", Approval: "primary", Done: "ok",
+  Planned: "neutral", "Pre-test open": "info", Training: "accent", "Test open": "info", Scoring: "warn", Approval: "primary", Done: "ok", Cancelled: "neutral",
 };
 export const STATUS_LABEL: Record<BatchStatus, string> = {
-  Planned: "Not started", "Pre-test open": "Pre-test open", Training: "Teaching", "Test open": "Test open", Scoring: "To evaluate", Approval: "Waiting for approval", Done: "Completed",
+  Planned: "Not started", "Pre-test open": "Pre-test open", Training: "Teaching", "Test open": "Test open", Scoring: "To evaluate", Approval: "Waiting for approval", Done: "Completed", Cancelled: "Cancelled",
 };
 /** How a test is given. Trainees' phones (QR) and this desktop are scored by themselves (written answers wait for the
     evaluator). A printed paper or a paper shown on the screen is marked by the evaluator: typed in or from Excel. */
@@ -40,14 +41,16 @@ export const isManualMode = (m?: ShareMode) => m === "paper" || m === "screen";
 /** One test of a batch (24 Dec): the whole course (no topics) or one or more sub-topics, on a day of the batch. */
 export type BatchTest = { id: string; name: string; topics: string[]; day: number };
 /** A test that was held and saved: every trainee's score, or absent (counts 0). */
-export type TakenTest = { testId: string; name: string; topics: string[]; at: string; mode: ShareMode; limitMin?: number; scores: Record<string, { pct: number; subs: Record<string, number>; absent?: boolean; edited?: boolean }> };
+export type TakenTest = { testId: string; name: string; topics: string[]; at: string; mode: ShareMode; limitMin?: number; /** The evaluator's roll call (issue 22); undefined = none. */ presentIds?: string[]; scores: Record<string, { pct: number; subs: Record<string, number>; absent?: boolean; edited?: boolean }> };
 /** What decides the batch: the average of all its tests (a missed test counts 0) or its final test. */
 export type FinalBy = "average" | "final";
 /** `marks`: the evaluator's marks for a written answer. `override`: the evaluator changed the marks of an answer the
     app scored by itself (an objective question); `marks` then counts instead. */
 export type Answer = { choice?: number[]; okng?: "OK" | "NG"; text?: string; marks?: number; override?: boolean };
 /** `seeded` holds results for demo batches that have no stored answers. */
-export type Attempt = { status: "Answering" | "Submitted"; answers: Record<string, Answer>; at?: string; startedAt?: string; seeded?: { pct: number; subs: Record<string, number> } };
+export type Attempt = { status: "Answering" | "Submitted"; answers: Record<string, Answer>; at?: string; startedAt?: string; seeded?: { pct: number; subs: Record<string, number>; pending?: number; marksGot?: number; marksTotal?: number } };
+/** Issue 42: where a trainee is on the test being given (from the server). */
+export type TestState = "not_joined" | "waiting" | "present" | "answering" | "submitted" | "scored" | "to_mark" | "not_submitted" | "absent";
 /** `forId`: the person the training's workflow names for this step (when the role has several people). */
 /** `need` = how many people of the step must sign (workflow "who must sign"); `signed` = who already did. */
 export type ApprovalStep = { roleId: string; status: "waiting" | "pending" | "approved"; byId?: string; forId?: string; forIds?: string[]; at?: string; note?: string; need?: number; signed?: string[];
@@ -105,6 +108,9 @@ export type Batch = {
   finalBy?: FinalBy;
   /** Scores the evaluator typed over the automatic ones (current test), so the row can say "changed". */
   edited?: string[];
+  /** Issue 42 (api): the evaluator's roll call of the shown test, and each trainee's place in the test. */
+  present?: Record<string, boolean>;
+  testState?: Record<string, TestState>;
   createdAt: string;
 };
 /** The batch's tests: its own, or one test of the whole course on the last day. */
@@ -334,11 +340,11 @@ export const scoreOf = (b: Batch, empId: string, pre = false): Score | null => {
   if (!t) return null;
   const { paper } = batchPaper(b);
   const a0 = (pre ? b.preAttempts : b.attempts)?.[empId];
-  // Demo batches keep results without answers: the same rule applies to them.
-  if (a0?.status === "Submitted" && a0.seeded) { const fails = pre ? [] : subFails(t, a0.seeded.subs); return { pct: a0.seeded.pct, pass: meetsMark(a0.seeded.pct, passMark(t)) && !fails.length, pending: 0, groups: [], subs: a0.seeded.subs, subFails: fails }; }
+  const typed = pre ? b.manualPre : b.manual;
+  // Server scores (api) and demo batches keep results without answers; a score the evaluator typed wins over them.
+  if (typed?.[empId] === undefined && a0?.status === "Submitted" && a0.seeded) { const pending = a0.seeded.pending ?? 0; const fails = pre ? [] : subFails(t, a0.seeded.subs); return { pct: a0.seeded.pct, pass: pre || pending ? null : meetsMark(a0.seeded.pct, passMark(t)) && !fails.length, pending, groups: [], subs: a0.seeded.subs, subFails: fails }; }
   if (isOjt(t)) return ojtScore(b, empId, pre);
   if (usesOkNg(t)) return okngScore(b, empId, pre);
-  const typed = pre ? b.manualPre : b.manual;
   if (typed?.[empId] !== undefined) {
     const pct = typed[empId];
     if (pct < 0) return null;
@@ -376,7 +382,8 @@ export const testRowOf = (b: Batch, empId: string): TakenTest["scores"][string] 
   if (s) return { pct: s.pct, subs: s.subs, edited: b.edited?.includes(empId) || undefined };
   const t = trainingById(b.trainingId);
   const topics = t ? judgedTopicsOf(b, t, empId) : [];
-  return { pct: 0, subs: Object.fromEntries(topics.map((x) => [x, 0])), absent: true };
+  // Marked present but nothing submitted: 0, "Not submitted", never absent (issue 42).
+  return { pct: 0, subs: Object.fromEntries(topics.map((x) => [x, 0])), absent: b.present?.[empId] ? undefined : true };
 };
 /** The batch result of one trainee: the saved tests combined (average, or the final test). Null = absent in every
     test (no result at all). Pass stays open (null) until every planned test is saved. */
@@ -406,9 +413,10 @@ export const attendanceOf = (b: Batch) => {
   const taken = b.taken ?? [];
   const cols: { name: string; at: string; present: (e: string) => boolean }[] = [];
   if (preCount(b) > 0) cols.push({ name: "Pre-test", at: [...b.history].reverse().find((h) => /^Pre-test (closed|entered)/.test(h.what))?.at ?? b.date, present: (e) => !!scoreOf(b, e, true) });
-  cols.push(...taken.map((x) => ({ name: x.name, at: x.at, present: (e: string) => !!x.scores[e] && !x.scores[e].absent })));
+  // Issue 22: present = the evaluator's roll call when the test had one, or anyone who sat it.
+  cols.push(...taken.map((x) => ({ name: x.name, at: x.at, present: (e: string) => (!!x.scores[e] && !x.scores[e].absent) || !!x.presentIds?.includes(e) })));
   const cur = currentTest(b);
-  if (cur && ["Scoring", "Approval", "Done"].includes(b.status)) cols.push({ name: cur.name, at: new Date().toISOString(), present: (e: string) => !!scoreOf(b, e) });
+  if (cur && ["Scoring", "Approval", "Done"].includes(b.status)) cols.push({ name: cur.name, at: new Date().toISOString(), present: (e: string) => !!scoreOf(b, e) || !!b.present?.[e] });
   return cols;
 };
 
@@ -432,6 +440,10 @@ type State = {
   create: (b: NewBatch) => string;
   addPeople: (id: string, empIds: string[]) => void;
   removePerson: (id: string, empId: string) => void;
+  /** Gap 7: any status before Done; the reason goes to the history. */
+  cancel: (id: string, reason: string) => void;
+  /** Gap 7: only a batch that has not started. */
+  remove: (id: string) => void;
   /** Moves everyone with no result after the test to a new batch of the same training. Returns the new batch id. */
   moveAbsentees: (id: string, date: string) => string;
   update: (id: string, fn: (b: Batch) => Batch, what?: string) => void;
@@ -598,7 +610,7 @@ export const attemptsOf = (b: Batch, empId: string) => {
   return { max, used, left: max - used, escalate: st?.onFail === "Escalate" ? { roleId: st.escalateTo ?? "", choices: st.decisions } : undefined };
 };
 /** Who may teach, test and score a batch: its evaluator, anyone with the conducting role, the shop admin and the central team. */
-export const canRun = (b: Batch, me: { id: string; roleIds: string[] }) => !b.hold && (me.id === b.evaluatorId || rolesIn(me.id, b.shopId).some((r) => r === conductRole(b) || r === "sadmin" || r === "central"));
+export const canRun = (b: Batch, me: { id: string; roleIds: string[] }) => !b.hold && (me.id === b.evaluatorId || rolesIn(me.id, b.shopId).some((r) => r === conductRole(b) || r === "central" || !!(useMasters.getState().perms[r] as string[] | undefined)?.includes("fn:evaluator.scores")));
 const catsOf = (empIds: string[]) => { const ps = usePeople.getState().people; return [...new Set(empIds.map((e) => ps.find((p) => p.id === e)?.categoryId).filter((c): c is string => !!c))]; };
 
 /** The person's latest result on a training (any kind), or undefined. */
@@ -731,6 +743,8 @@ export const useEvaluation = create<State>((set, get) => ({
   },
   addPeople: (id, empIds) => get().update(id, (b) => { const all = [...new Set([...b.employeeIds, ...empIds])]; return { ...b, employeeIds: all, categoryIds: [...new Set([...b.categoryIds, ...catsOf(empIds)])] }; }, `Added ${empIds.length === 1 ? "1 person" : `${empIds.length} people`}`),
   removePerson: (id, empId) => get().update(id, (b) => ({ ...b, employeeIds: b.employeeIds.filter((e) => e !== empId) }), "Removed a person"),
+  cancel: (id, reason) => get().update(id, (b) => ({ ...b, status: "Cancelled" }), `Cancelled: ${reason}`),
+  remove: (id) => set((s) => ({ batches: s.batches.filter((b) => b.id !== id) })),
   moveAbsentees: (id, date) => {
     const b = get().batches.find((x) => x.id === id)!;
     const abs = absenteesOf(b);
@@ -944,6 +958,8 @@ if (isApi()) {
     create: (p) => run(() => local.create(p), (id) => { const b = batchOf(id); if (b) R.create(id, b, p); }),
     addPeople: (id, empIds) => act(id, () => local.addPeople(id, empIds), () => R.addPeople(id, empIds)),
     removePerson: (id, empId) => act(id, () => local.removePerson(id, empId), () => R.removePerson(id, empId)),
+    cancel: (id, reason) => act(id, () => local.cancel(id, reason), () => R.cancel(id, reason)),
+    remove: (id) => run(() => local.remove(id), () => R.remove(id)),
     moveAbsentees: (id, date) => run(() => local.moveAbsentees(id, date), (nid) => { if (nid) R.moveAbsentees(id, nid, date); }),
     update: (id, fn, what) => { const before = batchOf(id); local.update(id, fn, what); const after = batchOf(id); if (!busy() && before && after && after !== before) R.update(before, after); },
     setPlan: (id, days, plan, offsets) => act(id, () => local.setPlan(id, days, plan, offsets), () => R.setPlan(id, Math.max(1, days), plan, offsets)),

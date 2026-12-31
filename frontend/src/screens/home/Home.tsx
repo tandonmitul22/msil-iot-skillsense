@@ -195,7 +195,7 @@ export default function Home() {
     canPathway && { id: "pw", icon: <Route />, bg: "var(--lane-c-soft)", fg: "var(--lane-c-ink)", title: "Set up a pathway", hint: "Which trainings each employee category does, and when", to: "/pathways" },
     (canTrainings || myPapers.length > 0) && { id: "paper", icon: <FileText />, bg: "var(--bad-soft)", fg: "var(--bad-ink)", title: "Write question papers", hint: "Questions and checklists for each training", to: "/papers?todo=1", badge: myPapers.length },
     canTrainings && sugs.length > 0 && { id: "ideas", icon: <Sparkles />, bg: "var(--ai-soft)", fg: "var(--ai-ink)", title: "Ideas from other shops", hint: "Trainings other shops run that you don't", to: "/trainings?ideas=1", badge: sugs.length },
-    canMasters && { id: "cat", icon: <Users />, bg: "var(--accent-soft)", fg: "var(--accent-ink)", title: "Employee categories", hint: "Add a category like FTE or Supervisor", to: "/masters/categories" },
+    canMasters && { id: "cat", icon: <Users />, bg: "var(--accent-soft)", fg: "var(--accent-ink)", title: "Employee categories", hint: "A new category comes with its pathway", to: "/pathways?new=1" },
     canWorkflows && { id: "wf", icon: <GitBranch />, bg: "var(--lane-d-soft)", fg: "var(--lane-d-ink)", title: "Approval chains", hint: "Who checks and approves changes and results", to: "/workflows" },
     { id: "appr", icon: <Inbox />, bg: "var(--subtle)", fg: "var(--fg-2)", title: "Notifications", hint: "Everything waiting for you, and its history", to: "/notifications" },
   ].filter(Boolean) as Action[];

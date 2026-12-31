@@ -1,4 +1,5 @@
 import { Fragment, useState, type ReactNode } from "react";
+import { isApi } from "@/api/mode";
 import { ArrowRight, Check, CircleCheck, ClipboardList, Clock, Eye, Monitor, Play, Printer, UserCheck, UserX } from "lucide-react";
 import { Page } from "@/app/Page";
 import { cn } from "@/lib/cn";
@@ -145,8 +146,9 @@ export default function AssessmentGrid({ id }: { id: string }) {
                 <p className="text-fg-2">{shareLabel(sit.share)} · {sit.limitMin ? `${sit.limitMin} min each` : "no time limit"} · {given} of {rows.length} submitted</p>
                 {(sit.share === "devices" || sit.share === "desk") ? (
                   <div className="flex flex-wrap gap-2">
-                    <Button variant="primary" size="lg" onClick={() => navigate(monitorPath(run.id))}><Eye /> Open test monitor</Button>
-                    <Button size="lg" onClick={() => setDesk({ test: cur, emps: run.employeeIds })}><Monitor /> Take it on this desktop</Button>
+                    {/* api: one live test page (attendance, start, live list, this desktop); local: monitor and desk. */}
+                    <Button variant="primary" size="lg" onClick={() => navigate(monitorPath(run.id))}><Eye /> {isApi() ? "Open the test: attendance and live list" : "Open test monitor"}</Button>
+                    {!isApi() && <Button size="lg" onClick={() => setDesk({ test: cur, emps: run.employeeIds })}><Monitor /> Take it on this desktop</Button>}
                   </div>
                 ) : (
                   <ol className="flex flex-col gap-2">

@@ -136,8 +136,6 @@ def training_issues(t: dict[str, Any], head_ids: set[str], own_names: list[str],
     """Problems that block sending one training (trainings.ts trainingIssues)."""
     out: list[str] = []
     if t.get("closed"):
-        if t.get("locked"):
-            out.append("Enterprise trainings cannot be closed")
         return out
     if t.get("source") != "Enterprise":
         out += name_problems(str(t.get("name") or ""), own_names, group)[0]
@@ -148,8 +146,7 @@ def training_issues(t: dict[str, Any], head_ids: set[str], own_names: list[str],
     rules = t.get("rules") or {}
     if rules.get("method") == "API" and not str((rules.get("api") or {}).get("endpoint") or "").strip():
         out.append("Add the API address")
-    if not t.get("evaluator_role_code"):
-        out.append("Choose who evaluates")
+    # Who runs and evaluates comes from the training's Evaluator workflow, not the training form.
     out += ["A sub-topic has no name" for s in t.get("subtopics") or [] if not str(s.get("title") or "").strip()]
     return out
 

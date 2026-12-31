@@ -3,9 +3,10 @@ import { LogOut } from "lucide-react";
 import * as A from "@/api/admin";
 import { errorText, isApiError } from "@/api/client";
 import { Badge, Button, Input, Label, Select } from "@/ui";
-import { Tabs } from "@/ui/overlay";
+import { Confirm, Tabs } from "@/ui/overlay";
 import { Logo } from "@/ui/Logo";
 import { CrudList, fromValues, opts, type Field, type Values } from "./Crud";
+import { RolesTab } from "./Roles";
 import { EmployeesTab, StationsTab } from "./Uploads";
 
 /* Developer admin page (#/admin, api mode only). Its own sign-in (platform admin, not a staff account) and not linked
@@ -13,9 +14,9 @@ import { EmployeesTab, StationsTab } from "./Uploads";
    stations from the area master, and the training catalogue. */
 
 type Status = "checking" | "signed-out" | "signed-in";
-type Tab = "plants" | "shops" | "users" | "employees" | "stations" | "catalogue";
+type Tab = "plants" | "shops" | "roles" | "rewards" | "users" | "employees" | "stations" | "catalogue";
 const TABS: { value: Tab; label: string }[] = [
-  { value: "plants", label: "Plants" }, { value: "shops", label: "Shops" }, { value: "users", label: "Users" },
+  { value: "plants", label: "Plants" }, { value: "shops", label: "Shops" }, { value: "roles", label: "Roles" }, { value: "rewards", label: "Rewards" }, { value: "users", label: "Users" },
   { value: "employees", label: "Employees" }, { value: "stations", label: "Stations" }, { value: "catalogue", label: "Catalogue" },
 ];
 const PLANT_KEY = "skillsense.admin.plant";
@@ -68,12 +69,12 @@ function AdminLogin({ onIn }: { onIn: (me: A.AdminMe) => void }) {
 function AdminFrame({ me, onOut }: { me: A.AdminMe; onOut: () => void }) {
   const [tab, setTab] = useState<Tab>("plants");
   const [plants, setPlants] = useState<A.AdminPlant[] | null>(null);
-  const [plantId, setPlantId] = useState<string>(() => { try { return sessionStorage.getItem(PLANT_KEY) ?? ""; } catch { return ""; } });
+  const [plantId, setPlantId] = useState<string>(""); // no plant until the user picks one
   useEffect(() => { A.listPlants().then(setPlants).catch(() => setPlants([])); }, []);
   // Keep the chosen plant while it exists; otherwise the first one.
   useEffect(() => {
     if (!plants) return;
-    if (!plants.some((p) => p.id === plantId)) setPlantId(plants[0]?.id ?? "");
+    if (plantId && !plants.some((p) => p.id === plantId)) setPlantId("");
   }, [plants, plantId]);
   useEffect(() => { try { if (plantId) sessionStorage.setItem(PLANT_KEY, plantId); } catch { /* storage blocked */ } }, [plantId]);
   const out = async () => { await A.adminLogout(); onOut(); };
@@ -90,6 +91,7 @@ function AdminFrame({ me, onOut }: { me: A.AdminMe; onOut: () => void }) {
           <label className="flex h-10 items-center gap-1.5 rounded-full bg-white/75 pl-3 shadow-[inset_0_0_0_1px_var(--line)]">
             <span className="text-[max(12px,0.75em)] font-bold text-fg-3">Plant</span>
             <Select bare aria-label="Plant" className="w-auto pr-2" value={plantId} onChange={(e) => setPlantId(e.target.value)}>
+              <option value="">Pick a plant</option>
               {plants.map((p) => <option key={p.id} value={p.id}>{p.code} · {p.name}</option>)}
             </Select>
           </label>
@@ -100,8 +102,11 @@ function AdminFrame({ me, onOut }: { me: A.AdminMe; onOut: () => void }) {
       <main id="main" className="mx-auto flex w-full max-w-[1300px] flex-col gap-4 p-5">
         {tab === "plants" ? <PlantsTab onList={setPlants} />
           : !plants ? <p className="t-meta py-6 text-center">Loading</p>
-          : !plantId ? <section className="card-b p-5 text-fg-3">Add a plant first.</section>
+          : !plants.length ? <section className="card-b p-5 text-fg-3">Add a plant first.</section>
+          : !plantId ? <section className="card-b p-5 text-fg-3">Pick a plant at the top to see its {TABS.find((x) => x.value === tab)?.label.toLowerCase()}.</section>
           : tab === "shops" ? <ShopsTab plantId={plantId} />
+          : tab === "roles" ? <RolesTab plantId={plantId} />
+          : tab === "rewards" ? <RewardsTab plantId={plantId} />
           : tab === "users" ? <UsersTab plantId={plantId} />
           : tab === "employees" ? <EmployeesTab plantId={plantId} />
           : tab === "stations" ? <><StationCodes plantId={plantId} /><StationsTab plantId={plantId} /></>
@@ -117,6 +122,7 @@ const PLANT_FIELDS: Field[] = [
   { key: "code", label: "Code", required: true },
   { key: "name", label: "Name", required: true },
   { key: "location", label: "Location", required: true },
+  { key: "hr_id", label: "HR number", kind: "number", placeholder: "plant_id in the HR table" },
 ];
 
 function PlantsTab({ onList }: { onList: (l: A.AdminPlant[]) => void }) {
@@ -124,7 +130,7 @@ function PlantsTab({ onList }: { onList: (l: A.AdminPlant[]) => void }) {
     <CrudList<A.AdminPlant>
       noun="plant"
       load={async () => { const l = await A.listPlants(); onList(l); return l; }}
-      columns={[{ label: "Code", cell: (p) => <b>{p.code}</b> }, { label: "Name", cell: (p) => p.name }, { label: "Location", cell: (p) => p.location }]}
+      columns={[{ label: "Code", cell: (p) => <b>{p.code}</b> }, { label: "Name", cell: (p) => p.name }, { label: "Location", cell: (p) => p.location }, { label: "HR number", cell: (p) => p.hr_id ?? "" }]}
       fields={PLANT_FIELDS}
       create={(b) => A.createPlant(b as A.AdminPlantInput)}
       update={(p, b) => A.updatePlant(p.id, b as A.AdminPlantInput)}
@@ -137,11 +143,12 @@ function PlantsTab({ onList }: { onList: (l: A.AdminPlant[]) => void }) {
 /* ---------- Shops ---------- */
 
 const SHOP_FIELDS: Field[] = [
-  { key: "code", label: "Code", required: true, placeholder: "e.g. PA-AS1" },
+  { key: "code", label: "Code", required: true, placeholder: "e.g. AS1" },
   { key: "name", label: "Name", required: true },
   { key: "short_name", label: "Short name", placeholder: "e.g. AS1" },
   { key: "group_name", label: "Group", required: true },
   { key: "vertical", label: "Vertical", kind: "select", options: opts(A.VERTICALS), required: true },
+  { key: "hr_id", label: "HR number", kind: "number", placeholder: "shop_id in the HR table" },
 ];
 
 function ShopsTab({ plantId }: { plantId: string }) {
@@ -152,7 +159,7 @@ function ShopsTab({ plantId }: { plantId: string }) {
       load={() => A.listShops(plantId)}
       columns={[
         { label: "Code", cell: (s) => <b>{s.code}</b> }, { label: "Name", cell: (s) => s.name }, { label: "Short", cell: (s) => s.short_name },
-        { label: "Group", cell: (s) => s.group_name }, { label: "Vertical", cell: (s) => s.vertical },
+        { label: "Group", cell: (s) => s.group_name }, { label: "Vertical", cell: (s) => s.vertical }, { label: "HR number", cell: (s) => s.hr_id ?? "" },
       ]}
       fields={SHOP_FIELDS}
       fromForm={(v) => ({ ...fromValues(SHOP_FIELDS, v), short_name: String(v.short_name ?? "").trim() })}
@@ -160,6 +167,30 @@ function ShopsTab({ plantId }: { plantId: string }) {
       update={(s, b) => A.updateShop(plantId, s.id, b as A.AdminShopInput)}
       remove={(s) => A.deleteShop(plantId, s.id)}
       rowLabel={(s) => s.code}
+    />
+  );
+}
+
+/* ---------- Rewards (levels, badges, certificates; moved here from the Configurator) ---------- */
+
+const REWARD_FIELDS: Field[] = [
+  { key: "name", label: "Name", required: true },
+  { key: "kind", label: "Kind", kind: "select", required: true, options: opts(["Badge", "Certificate"]) },
+];
+
+function RewardsTab({ plantId }: { plantId: string }) {
+  return (
+    <CrudList<A.AdminReward>
+      noun="reward"
+      reloadKey={plantId}
+      load={() => A.listRewards(plantId)}
+      columns={[{ label: "Name", cell: (r) => <b>{r.name}</b> }, { label: "Kind", cell: (r) => r.kind }]}
+      fields={REWARD_FIELDS}
+      fromForm={(v) => fromValues(REWARD_FIELDS, v)}
+      create={(b) => A.createReward(plantId, b as Partial<A.AdminReward>)}
+      update={(r, b) => A.updateReward(plantId, r.id, b as Partial<A.AdminReward>)}
+      remove={(r) => A.deleteReward(plantId, r.id)}
+      rowLabel={(r) => r.name}
     />
   );
 }
@@ -173,6 +204,15 @@ function UsersTab({ plantId }: { plantId: string }) {
     A.listRoles(plantId).then(setRoles).catch(() => setRoles([]));
     A.listShops(plantId).then(setShops).catch(() => setShops([]));
   }, [plantId]);
+  const [gone, setGone] = useState<string[]>([]);
+  const [roleErr, setRoleErr] = useState("");
+  const [asking, setAsking] = useState<{ u: A.AdminUser; r: A.AdminUserRole } | null>(null);
+  const dropRole = (u: A.AdminUser, r: A.AdminUserRole) => { if (r.id) setAsking({ u, r }); };
+  const doDrop = (u: A.AdminUser, r: A.AdminUserRole) => {
+    if (!r.id) return;
+    setRoleErr("");
+    A.removeUserRole(plantId, u.id, r.id).then(() => setGone((g) => [...g, r.id!])).catch((err) => setRoleErr(errorText(err)));
+  };
   const roleName = (r: A.AdminUserRole) => r.role_name ?? roles.find((x) => x.id === r.role_id)?.name ?? r.role_code ?? "Role";
   const shopCode = (r: A.AdminUserRole) => (r.shop_id ? r.shop_code ?? shops.find((s) => s.id === r.shop_id)?.code ?? "" : "");
   const create: Field[] = [
@@ -192,6 +232,10 @@ function UsersTab({ plantId }: { plantId: string }) {
   ];
   const s = (v: Values, k: string) => String(v[k] ?? "").trim();
   return (
+    <>
+    {roleErr && <div role="alert" className="rounded-[14px] bg-bad-soft px-4 py-3 text-bad-ink">{roleErr}</div>}
+    <Confirm open={!!asking} onClose={() => setAsking(null)} onConfirm={() => asking && doDrop(asking.u, asking.r)} danger confirm="Remove"
+      title={asking ? `Remove ${roleName(asking.r)} from ${asking.u.login}?` : ""} body="They lose what this role lets them do." />
     <CrudList<A.AdminUser>
       noun="user"
       reloadKey={plantId}
@@ -200,7 +244,7 @@ function UsersTab({ plantId }: { plantId: string }) {
         { label: "Login", cell: (u) => <b>{u.login}</b> },
         { label: "Name", cell: (u) => <span className="flex flex-col leading-tight"><span>{u.name}</span>{u.title && <span className="t-meta">{u.title}</span>}</span> },
         { label: "Employee", cell: (u) => u.employee_no ?? "" },
-        { label: "Roles", cell: (u) => <span className="flex flex-wrap gap-1">{(u.roles ?? []).map((r, i) => <Badge key={i}>{roleName(r)}{shopCode(r) ? ` · ${shopCode(r)}` : ""}</Badge>)}</span> },
+        { label: "Roles", cell: (u) => <span className="flex flex-wrap gap-1">{(u.roles ?? []).filter((r) => !r.id || !gone.includes(r.id)).map((r, i) => <Badge key={i}>{roleName(r)}{shopCode(r) ? ` · ${shopCode(r)}` : ""}{r.id && <button type="button" aria-label="Remove role" title="Remove role" className="ml-1 font-bold" onClick={(ev) => { ev.stopPropagation(); dropRole(u, r); }}>×</button>}</Badge>)}</span> },
         { label: "Status", cell: (u) => (u.is_active ? <Badge tone="ok">Active</Badge> : <Badge>Off</Badge>) },
       ]}
       fields={create}
@@ -215,8 +259,10 @@ function UsersTab({ plantId }: { plantId: string }) {
         }}
       create={(b) => A.createUser(plantId, b as A.AdminUserInput)}
       update={(u, b) => A.updateUser(plantId, u.id, b as A.AdminUserPatch)}
+      remove={(u) => A.deleteUser(plantId, u.id)}
       rowLabel={(u) => u.login}
     />
+    </>
   );
 }
 

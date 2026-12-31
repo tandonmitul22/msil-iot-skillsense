@@ -51,24 +51,24 @@ def _hr_rows(w: World) -> list[dict[str, Any]]:
     return [
         {
             **base,
-            "emp_no": "emp-4303",
+            "emp_no": "104303",
             "name": "Harish Joshi",
             "dept_code": "AS3",
             "blood_group": "O+",
             "attendance_pct": 92.3,
         },
-        {**base, "emp_no": "EMP-4304", "name": "Nisha Gupta", "dept_code": "PA-WE1"},
-        {**base, "emp_no": "EMP-4305", "name": "No Shop", "dept_code": "ZZ9"},
-        {**base, "emp_no": "EMP-4306", "name": "Bad Shift", "dept_code": "AS3", "shift": "Q"},
-        {**base, "emp_no": "EMP-4307", "name": "General Shift", "dept_code": "AS3", "shift": "G"},
-        {**base, "emp_no": "EMP-4308", "name": "No Shift", "dept_code": "AS3", "shift": None},
+        {**base, "emp_no": "104304", "name": "Nisha Gupta", "dept_code": "PA-WE1"},
+        {**base, "emp_no": "104305", "name": "No Shop", "dept_code": "ZZ9"},
+        {**base, "emp_no": "104306", "name": "Bad Shift", "dept_code": "AS3", "shift": "Q"},
+        {**base, "emp_no": "104307", "name": "General Shift", "dept_code": "AS3", "shift": "G"},
+        {**base, "emp_no": "104308", "name": "No Shift", "dept_code": "AS3", "shift": None},
     ]
 
 
 def test_upserts_and_is_idempotent(db: Session, w: World) -> None:
     out = hr_sync.apply_rows(db, w.plant.id, _hr_rows(w), SHOP_MAP)
     assert out.summary == "2 new, 0 updated, 0 left, 0 skipped, 4 not mapped" and out.pending == 4
-    harish = _emp(db, w.plant.id, "EMP-4303")
+    harish = _emp(db, w.plant.id, "104303")
     assert harish.shop_id == w.shop.id and harish.source == "HR" and harish.joined_at.date() == date(2026, 12, 20)
     hist = db.scalars(select(EmployeeHistory).where(EmployeeHistory.employee_id == harish.id)).one()
     assert hist.kind == "join"
@@ -85,7 +85,7 @@ def test_upserts_and_is_idempotent(db: Session, w: World) -> None:
 
 def test_people_removed_in_the_app_are_not_brought_back(db: Session, w: World) -> None:
     hr_sync.apply_rows(db, w.plant.id, _hr_rows(w)[:1], SHOP_MAP)
-    harish = _emp(db, w.plant.id, "EMP-4303")
+    harish = _emp(db, w.plant.id, "104303")
     harish.deleted_at = datetime.now(UTC)
     db.flush()
     rows = _hr_rows(w)[:1]
@@ -101,7 +101,7 @@ def test_people_removed_in_the_app_are_not_brought_back(db: Session, w: World) -
         id=uuid.uuid4(),
         plant_id=w.plant.id,
         shop_id=w.shop.id,
-        emp_no="EMP-4303",
+        emp_no="104303",
         name="Harish Joshi",
         category_id=w.fte,
         shift="B",
@@ -120,11 +120,11 @@ def test_leavers_are_soft_removed_and_inactive_is_skipped(db: Session, w: World)
     rows = _hr_rows(w)[:2]
     rows[0].update(status="left", left_on="2026-12-27")
     rows[1].update(status="inactive", name="Changed While Inactive")
-    rows.append({**rows[1], "emp_no": "EMP-4399", "status": "left"})  # never in the app
-    rows.append({**rows[1], "emp_no": "EMP-4398", "status": "unknown"})
+    rows.append({**rows[1], "emp_no": "104399", "status": "left"})  # never in the app
+    rows.append({**rows[1], "emp_no": "104398", "status": "unknown"})
     out = hr_sync.apply_rows(db, w.plant.id, rows, SHOP_MAP)
     assert out.summary == "0 new, 0 updated, 1 left, 2 skipped, 1 not mapped"
-    harish, nisha = _emp(db, w.plant.id, "EMP-4303"), _emp(db, w.plant.id, "EMP-4304")
+    harish, nisha = _emp(db, w.plant.id, "104303"), _emp(db, w.plant.id, "104304")
     assert harish.deleted_at is not None and harish.deleted_by is None  # soft delete, row kept
     hist = db.scalars(select(EmployeeHistory).where(EmployeeHistory.employee_id == harish.id)).all()
     assert sorted((h.kind, h.happened_on) for h in hist) == [
@@ -139,7 +139,7 @@ def test_leavers_are_soft_removed_and_inactive_is_skipped(db: Session, w: World)
     )
     db.refresh(nisha)
     assert nisha.deleted_at is not None
-    assert not db.scalars(select(Employee).where(Employee.emp_no.in_(["EMP-4398", "EMP-4399"]))).all()
+    assert not db.scalars(select(Employee).where(Employee.emp_no.in_(["104398", "104399"]))).all()
 
 
 # ---------------------------------------------------------------- runs: mode and watermark
@@ -187,7 +187,7 @@ def test_csv_sample_full_then_delta(db: Session, pa: Plant, tmp_path: Path, monk
     assert first.summary == "182 new, 0 updated, 0 left, 10 skipped, 8 not mapped" and first.pending == 8
     live = db.scalars(select(Employee).where(Employee.plant_id == pa.id, Employee.deleted_at.is_(None))).all()
     assert len(live) == 182 and {e.source for e in live} == {"HR"}
-    assert _emp(db, pa.id, "HR-0003").shop_id != _emp(db, pa.id, "HR-0001").shop_id  # PA-AS2 vs AS3 -> PA-AS1
+    assert _emp(db, pa.id, "200003").shop_id != _emp(db, pa.id, "200001").shop_id  # PA-AS2 vs AS3 -> PA-AS1
 
     delta = _run(db, pa)  # API default: delta, 60 min overlap -> the 7 rows of 08:30..09:30 IST
     assert (delta.status, delta.mode, delta.watermark) == ("done", "delta", wm)
@@ -196,20 +196,20 @@ def test_csv_sample_full_then_delta(db: Session, pa: Plant, tmp_path: Path, monk
 
     later = "2026-12-28T12:00:00+05:30"
     edits = {
-        "HR-0003": {"name": "Test Person 003 Renamed", "updated_at": later},
-        "HR-0004": {"status": "left", "left_on": "2026-12-28", "updated_at": later},
+        "200003": {"name": "Test Person 003 Renamed", "updated_at": later},
+        "200004": {"status": "left", "left_on": "2026-12-28", "updated_at": later},
     }
     _write_sample(src, pa.code, edits)
     changed = _run(db, pa, "delta")
     assert changed.summary == "0 new, 1 updated, 1 left, 3 skipped, 0 not mapped"
     assert changed.watermark == datetime(2026, 12, 28, 12, 0, tzinfo=IST)
-    assert _emp(db, pa.id, "HR-0003").name == "Test Person 003 Renamed"
-    assert _emp(db, pa.id, "HR-0004").deleted_at is not None
-    edits["HR-0004"]["status"] = "active"  # back to active in HR: removed people are not brought back
-    edits["HR-0004"]["left_on"] = ""
+    assert _emp(db, pa.id, "200003").name == "Test Person 003 Renamed"
+    assert _emp(db, pa.id, "200004").deleted_at is not None
+    edits["200004"]["status"] = "active"  # back to active in HR: removed people are not brought back
+    edits["200004"]["left_on"] = ""
     _write_sample(src, pa.code, edits)
     assert _run(db, pa).summary == "0 new, 0 updated, 0 left, 1 skipped, 0 not mapped"  # only the 12:00 rows
-    assert _emp(db, pa.id, "HR-0004").deleted_at is not None
+    assert _emp(db, pa.id, "200004").deleted_at is not None
 
 
 def test_first_delta_is_full_and_no_rows_keep_the_watermark(
@@ -276,18 +276,18 @@ def test_db_source_filters_plant_and_delta_in_sql(engine: Engine) -> None:
             conn.execute(
                 text(f'INSERT INTO "{schema}".feed VALUES (:p, :n, :e, :s, :t)'),  # noqa: S608 - test schema name
                 [
-                    {"p": "PA", "n": "HR-1", "e": "Old", "s": "active", "t": "2026-12-27T10:00:00+05:30"},
-                    {"p": "PA", "n": "HR-2", "e": "New", "s": "left", "t": "2026-12-28T10:00:00+05:30"},
-                    {"p": "PB", "n": "HR-3", "e": "Other", "s": "active", "t": "2026-12-28T10:00:00+05:30"},
+                    {"p": "PA", "n": "200001", "e": "Old", "s": "active", "t": "2026-12-27T10:00:00+05:30"},
+                    {"p": "PA", "n": "200002", "e": "New", "s": "left", "t": "2026-12-28T10:00:00+05:30"},
+                    {"p": "PB", "n": "200003", "e": "Other", "s": "active", "t": "2026-12-28T10:00:00+05:30"},
                 ],
             )
         cmap = hr_sync.column_map({"plant_code": "WERKS", "emp_no": "PERNR", "name": "ename", "updated_at": "AEDTM"})
         view = f"{schema}.feed"
-        assert [r["emp_no"] for r in hr_sync.fetch_rows(url, view, "PA", cmap)] == ["HR-1", "HR-2"]
+        assert [r["emp_no"] for r in hr_sync.fetch_rows(url, view, "PA", cmap)] == ["200001", "200002"]
         since = datetime(2026, 12, 28, 4, 0, tzinfo=UTC)  # 09:30 IST
         rows = hr_sync.fetch_rows(url, view, "PA", cmap, since)
         assert rows == [
-            {"plant_code": "PA", "emp_no": "HR-2", "name": "New", "status": "left", "updated_at": rows[0]["updated_at"]}
+            {"plant_code": "PA", "emp_no": "200002", "name": "New", "status": "left", "updated_at": rows[0]["updated_at"]}
         ]
         assert hr_sync.next_watermark(rows, None) == datetime(2026, 12, 28, 10, 0, tzinfo=IST)
         assert hr_sync.fetch_rows(url, view, "PA' OR '1'='1", cmap) == []  # a parameter, not SQL
@@ -304,17 +304,17 @@ def test_reads_a_sql_view(tmp_path: Path, db: Session, w: World, monkeypatch: py
         "CREATE TABLE hr (plant_code, emp_no, name, dept_code, category_code, shift, joined_on, status, mobile)"
     )
     con.execute(
-        "INSERT INTO hr VALUES (?, 'EMP-7001', 'Asha Rani', 'AS3', 'FTE', 'B', '2026-12-01', 'active', '+91 90000')",
+        "INSERT INTO hr VALUES (?, '107001', 'Asha Rani', 'AS3', 'FTE', 'B', '2026-12-01', 'active', '+91 90000')",
         (w.plant.code,),
     )
     con.execute(
-        "INSERT INTO hr VALUES ('OTHER', 'EMP-7002', 'Other Plant', 'AS3', 'FTE', 'B', '2026-12-01', 'active', NULL)"
+        "INSERT INTO hr VALUES ('OTHER', '107002', 'Other Plant', 'AS3', 'FTE', 'B', '2026-12-01', 'active', NULL)"
     )
     con.execute("CREATE VIEW skillsense_employees AS SELECT * FROM hr")
     con.commit()
     con.close()
     rows = hr_sync.fetch_rows(f"sqlite:///{src.as_posix()}", "skillsense_employees", w.plant.code)
-    assert [r["emp_no"] for r in rows] == ["EMP-7001"]
+    assert [r["emp_no"] for r in rows] == ["107001"]
     with pytest.raises(ValueError):
         hr_sync.fetch_rows(f"sqlite:///{src.as_posix()}", "x; DROP TABLE hr", w.plant.code)
     _use(monkeypatch, HR_SOURCE_URL=f"sqlite:///{src.as_posix()}", SKILLSENSE_HR_SHOP_MAP=SHOP_MAP_ENV)
@@ -324,7 +324,7 @@ def test_reads_a_sql_view(tmp_path: Path, db: Session, w: World, monkeypatch: py
     prof = db.scalars(
         select(EmployeeProfile)
         .join(Employee, Employee.id == EmployeeProfile.employee_id)
-        .where(Employee.emp_no == "EMP-7001")
+        .where(Employee.emp_no == "107001")
     ).one()
     assert prof.mobile == "+91 90000"
 
@@ -346,10 +346,10 @@ def test_csv_sync_fills_every_profile_field_and_blank_or_bad_is_null(
     src = tmp_path / "hr.csv"
     src.write_text(
         PROFILE_HEADER
-        + f"{w.plant.code},EMP-7101,Full Person,AS3,FTE,A,2026-12-01,active,2026-12-02T10:00:00Z,"
+        + f"{w.plant.code},107101,Full Person,AS3,FTE,A,2026-12-01,active,2026-12-02T10:00:00Z,"
         + '1999-04-05,F,B+,+91 90000 00001,Father +91 80000,Rohtak,"Hindi, English",Operator,Suresh Pal,'
-        + f"EMP-7001,Line 1 Trim,24R hose fitment,Permanent,L2,92.5,3,140,{edu}\n"
-        + f"{w.plant.code},EMP-7102,Blank Person,AS3,FTE,B,2026-12-01,active,2026-12-02T10:00:00Z,"
+        + f"107001,Line 1 Trim,24R hose fitment,Permanent,L2,92.5,3,140,{edu}\n"
+        + f"{w.plant.code},107102,Blank Person,AS3,FTE,B,2026-12-01,active,2026-12-02T10:00:00Z,"
         + "not-a-date,X,,,,,,,,,,,,,abc,many,,\n",
         encoding="utf-8",
     )
@@ -363,7 +363,7 @@ def test_csv_sync_fills_every_profile_field_and_blank_or_bad_is_null(
     run = _run(db, w.plant, "full")
     assert run.summary == "2 new, 0 updated, 0 left, 0 skipped, 0 not mapped", run.summary
     full = db.scalars(
-        select(EmployeeProfile).where(EmployeeProfile.employee_id == _emp(db, w.plant.id, "EMP-7101").id)
+        select(EmployeeProfile).where(EmployeeProfile.employee_id == _emp(db, w.plant.id, "107101").id)
     ).one()
     assert (full.dob, full.gender, full.blood_group, full.mobile) == (
         date(1999, 4, 5),
@@ -376,7 +376,7 @@ def test_csv_sync_fills_every_profile_field_and_blank_or_bad_is_null(
         "Rohtak",
         ["Hindi", "English"],
     )
-    assert (full.designation, full.supervisor_name, full.supervisor_emp_no) == ("Operator", "Suresh Pal", "EMP-7001")
+    assert (full.designation, full.supervisor_name, full.supervisor_emp_no) == ("Operator", "Suresh Pal", "107001")
     assert (full.line, full.station_text, full.contract, full.skill_level_text) == (
         "Line 1 Trim",
         "24R hose fitment",
@@ -386,7 +386,7 @@ def test_csv_sync_fills_every_profile_field_and_blank_or_bad_is_null(
     assert (float(full.attendance_pct or 0), full.kaizens, full.safety_days) == (92.5, 3, 140)
     assert full.education == [{"level": "ITI", "subject": "Fitter", "place": "Govt ITI", "year": 2021, "score": "81%"}]
     blank = db.scalars(
-        select(EmployeeProfile).where(EmployeeProfile.employee_id == _emp(db, w.plant.id, "EMP-7102").id)
+        select(EmployeeProfile).where(EmployeeProfile.employee_id == _emp(db, w.plant.id, "107102").id)
     ).one()
     assert all(getattr(blank, f) is None for f in hr_sync.PROFILE_FIELDS), {
         f: getattr(blank, f) for f in hr_sync.PROFILE_FIELDS
@@ -399,8 +399,8 @@ def test_delta_sync_updates_profile_fields_and_the_column_map_renames_them(
 ) -> None:
     src = tmp_path / "hr.csv"
     head = "plant_code,emp_no,name,dept_code,category_code,shift,joined_on,status,updated_at,DOB,DESIG,SUP_NO\n"
-    row = f"{w.plant.code},EMP-7201,Map Person,AS3,FTE,A,2026-12-01,active,"
-    src.write_text(head + row + "2026-12-02T10:00:00Z,2000-01-02,Operator,EMP-7001\n", encoding="utf-8")
+    row = f"{w.plant.code},107201,Map Person,AS3,FTE,A,2026-12-01,active,"
+    src.write_text(head + row + "2026-12-02T10:00:00Z,2000-01-02,Operator,107001\n", encoding="utf-8")
     cmap = json.dumps({"dob": "DOB", "designation": "DESIG", "supervisor_emp_no": "SUP_NO"})
     _use(
         monkeypatch,
@@ -414,6 +414,6 @@ def test_delta_sync_updates_profile_fields_and_the_column_map_renames_them(
     src.write_text(head + row + "2026-12-03T10:00:00Z,2000-01-02,Team leader,\n", encoding="utf-8")
     assert _run(db, w.plant, "delta").summary == "0 new, 1 updated, 0 left, 0 skipped, 0 not mapped"
     p = db.scalars(
-        select(EmployeeProfile).where(EmployeeProfile.employee_id == _emp(db, w.plant.id, "EMP-7201").id)
+        select(EmployeeProfile).where(EmployeeProfile.employee_id == _emp(db, w.plant.id, "107201").id)
     ).one()
     assert (p.dob, p.designation, p.supervisor_emp_no) == (date(2000, 1, 2), "Team leader", None)

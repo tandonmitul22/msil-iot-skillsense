@@ -24,6 +24,15 @@ export const keepSession = (key: string, sessionId: string | null | undefined): 
   else sessions.delete(key);
 };
 export const sessionOf = (key: string): string | undefined => sessions.get(key);
+/** 4-digit test code of a server exam session (the backend's auth.service.test_code uses the same rule). */
+export const testCode = (sessionId: string): string => String(parseInt(sessionId.replace(/-/g, "").slice(-8), 16) % 10000).padStart(4, "0");
+/** Test code of a batch's open test: from its server session, else the old local rule (browser-only data). */
+const codeAt = (key: string, id: string, members: number): string => {
+  const sid = sessions.get(key);
+  return sid ? testCode(sid) : `${id.slice(-2)}${String(members).padStart(2, "0")}`;
+};
+export const batchTestCode = (batchId: string, members: number): string => codeAt(batchSessionKey(batchId), batchId, members);
+export const runTestCode = (runId: string, test: number, members: number): string => codeAt(runSessionKey(runId, test), runId, members);
 /** An attempt the server already reported (batch member attempt_id), so answers go to it without a start call. */
 export const keepAttempt = (key: string, employeeId: string, attemptId: string | null | undefined): void => {
   const session = sessions.get(key);
@@ -93,4 +102,34 @@ export async function closeSession(key: string): Promise<S.ExamSession> {
   const session = sessions.get(key);
   if (!session) throw noSession();
   return api.closeExamSession(plantId(), session);
+}
+
+/* ---------- Issue 42: check-in, roll call, start (the server decides who may answer) ---------- */
+
+/** The phone: the trainee (signed in by the test code) checks in; returns waiting / ready / answering / submitted / closed. */
+export const checkInByCode = (code: string): Promise<S.CheckIn> => api.checkIn(plantId(), { code });
+/** The evaluator's desktop: a trainee typed their employee ID. */
+export const checkInAtDesk = (sessionId: string, empNo: string): Promise<S.CheckIn> => api.checkIn(plantId(), { session_id: sessionId, emp_no: empNo });
+export const checkInStatus = (sessionId: string, employeeId: string): Promise<S.CheckIn> => api.getCheckIn(plantId(), sessionId, employeeId);
+export const roster = (sessionId: string): Promise<S.Roster> => api.getRoster(plantId(), sessionId);
+export const setAttendance = (sessionId: string, present: string[]): Promise<S.Roster> => api.setAttendance(plantId(), sessionId, { present });
+export const startSession = (sessionId: string): Promise<S.ExamSession> => api.startExamSession(plantId(), sessionId);
+
+/** One attempt driven straight by the server (phone and desk): start or resume, save each answer, submit. */
+export async function startServerAttempt(sessionId: string, employeeId?: string): Promise<S.Attempt> {
+  const a = await api.startAttempt(plantId(), sessionId, employeeId ? { employee_id: employeeId } : {});
+  // A resumed attempt: carry on from the server's last client_seq per question, so new saves are not "older".
+  a.answers.forEach((x) => seq.set(`${a.id}|${x.question_key}`, Math.max(seq.get(`${a.id}|${x.question_key}`) ?? 0, x.client_seq ?? 0)));
+  return a;
+}
+export async function saveServerAnswer(sessionId: string, attemptId: string, questionKey: string, a: Answer): Promise<S.SavedAnswer> {
+  const sk = `${attemptId}|${questionKey}`;
+  const n = (seq.get(sk) ?? 0) + 1;
+  seq.set(sk, n);
+  const body: S.AnswerInput = { choice: a.choice, okng: a.okng, text: a.text, client_seq: n, client_time: new Date().toISOString() };
+  return retrying(() => withIdempotency(`answer:${attemptId}:${questionKey}:${n}`, body, (idempotencyKey) => api.saveAnswer(plantId(), sessionId, attemptId, questionKey, body, { idempotencyKey })));
+}
+export async function submitServerAttempt(sessionId: string, attemptId: string, reason: "user" | "time_up" = "user"): Promise<S.AttemptReceipt> {
+  const body: S.AttemptSubmitInput = { reason };
+  return retrying(() => withIdempotency(`submit:${attemptId}`, body, (idempotencyKey) => api.submitAttempt(plantId(), sessionId, attemptId, body, { idempotencyKey })));
 }

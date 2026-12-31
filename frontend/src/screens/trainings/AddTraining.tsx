@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, FilePlus2, Lightbulb, Plus, Send, Trash2, TriangleAlert, X } from "lucide-react";
 import { shopById } from "@/data/org";
 import { uid } from "@/lib/util";
-import { toast, useMe } from "@/store/core";
+import { toast } from "@/store/core";
 import { defaultCriterion, defaultRules, formatForHead, groupNames, headNote, makeRefresherTraining, makeTraining, nameProblems, shopOf, useHeads, useTrainings, type Material, type PaperType, type Rules, type SubTopic } from "@/store/trainings";
 import { working } from "@/store/versioned";
 import { Button, Checkbox, Input, Segmented, StepPane, Stepper, Textarea, WhyOff } from "@/ui";
@@ -10,13 +10,14 @@ import { StepBubble, Tile } from "@/ui/b";
 import { Dialog } from "@/ui/overlay";
 import { Field, focusFirstError } from "../shared/bits";
 import { ExtraSettings, PassRuleLine, RulesForm, SubCrit } from "../shared/Rules";
-import { navigate } from "@/lib/router";
 import { approvalLine } from "@/store/approvals";
 import { flowSteps } from "@/store/workflows";
 import { CategoryPicker } from "./CategoryPicker";
 import { MaterialCard } from "./Material";
+import { useEnterpriseHolder } from "./enterprise";
+import { ENTERPRISE_ON } from "@/features";
 
-const STEPS = ["What", "Topics & slides", "Rules", "More settings"];
+const STEPS = ["What", "Evaluation", "Topics & slides", "More settings"];
 const LAST = STEPS.length - 1;
 
 /** Four-step wizard that adds a training (an Add request). Also used from a pathway. */
@@ -38,13 +39,13 @@ export function AddTraining({ shopId, onClose, onCreated, preset, note }: { shop
   const [station, setStation] = useState(preset?.headId === "station");
   const format = station ? ("On the floor" as const) : formatForHead(head);
   const [rules, setRules] = useState<Rules>(() => defaultRules(format));
-  const [evaluator, setEvaluator] = useState(station ? "sup" : "ct");
-  const [approvers, setApprovers] = useState<string[]>(station ? ["mgr"] : ["sup"]);
+  const [evaluator, setEvaluator] = useState("");
+  const [approvers, setApprovers] = useState<string[]>([]);
   const [paperType, setPaperType] = useState<PaperType>(station ? "ojt" : "classroom");
   const [reason, setReason] = useState(note ?? "");
-  const central = useMe().roleIds.includes("central");
-  const [corporate, setCorporate] = useState(false);
-  const [enterprise, setEnterprise] = useState(false); // "Enterprise training (required for everyone)": every shop must have it
+  const [enterprise, setEnterprise] = useState(false); // "Enterprise training (required for everyone)": every shop gets a copy
+  // 30 Dec: only Enterprise trainings switch holders may tick it; hidden for now (features.ts ENTERPRISE_ON).
+  const entHolder = useEnterpriseHolder() && ENTERPRISE_ON;
   // Errors show under their fields only after the person tried to go on (Next / Send), not while typing.
   const [tried, setTried] = useState<number[]>([]);
   const shown = (k: number) => tried.includes(k);
@@ -57,18 +58,31 @@ export function AddTraining({ shopId, onClose, onCreated, preset, note }: { shop
     setHeadId(id);
     const f = formatForHead(h);
     setRules(defaultRules(f));
-    setEvaluator(h?.stationBased ? "sup" : "ct");
-    setApprovers(h?.stationBased ? ["mgr"] : ["sup"]);
+    setEvaluator("");
+    setApprovers([]);
     setPaperType(h?.stationBased ? "ojt" : "classroom");
   };
+  // A list section can be added right here (30 Dec: the separate "List sections" button was hard to find).
+  const [newHead, setNewHead] = useState("");
+  const addHead = () => {
+    const n = newHead.trim();
+    if (!n) return;
+    const same = heads.find((h) => h.name.toLowerCase() === n.toLowerCase());
+    if (same) { pickHead(same.id); setNewHead(""); return; }
+    const id = uid("head");
+    useTrainings.getState().setHeads(shopId, (h) => [...h, { id, name: n, stationBased: false, system: false }], true);
+    setHeadId(id);
+    setNewHead("");
+    toast(`List section "${n}" added`);
+  };
   const blocks = [
-    [...names.blocking, ...(!categories.length && !forAll ? ["Pick categories, or For all"] : [])],
-    [...subs.filter((s) => !s.title.trim()).map(() => "A sub-topic has no name")],
+    [...names.blocking, ...(!categories.length && !forAll ? ["Pick categories, or For all"] : []), ...(!headId ? ["Pick a list section, or add one"] : [])],
     [],
+    [...subs.filter((s) => !s.title.trim()).map(() => "A sub-topic has no name")],
     [],
   ];
   const create = (send: boolean) => {
-    const id = useTrainings.getState().create(shopId, { name: name.trim(), headId, format, hours, subtopics: subs, stations: [], stationSpecific: station, rules, evaluatorRole: evaluator, approverRoles: approvers, paperType, categories: forAll ? [] : categories, forAll: forAll || undefined, enterprise: enterprise || undefined, material, ...(central && corporate ? { locked: true, sourceDetail: "Corporate L&D" } : {}) }, reason.trim() || undefined);
+    const id = useTrainings.getState().create(shopId, { name: name.trim(), headId, format, hours, subtopics: subs, stations: [], stationSpecific: station, rules, evaluatorRole: evaluator, approverRoles: approvers, paperType, categories: forAll ? [] : categories, forAll: forAll || undefined, enterprise: (entHolder && enterprise) || undefined, material }, reason.trim() || undefined);
     // A refresher is made with its standard training (when the refresher option is on) and both go together.
     const ref = rules.refresher ? makeRefresherTraining(id) : null;
     if (send) useTrainings.getState().submit(ref ? [id, ref] : [id], reason.trim());
@@ -112,22 +126,24 @@ export function AddTraining({ shopId, onClose, onCreated, preset, note }: { shop
           <Field label="Applies to" required error={shown(0) && !categories.length && !forAll ? "Pick categories, or For all" : null} aside={<span className="t-meta">the same rules for every category you pick</span>}>
             <CategoryPicker value={categories} onChange={setCategories} all={forAll} onAll={setForAll} />
           </Field>
-          <Field label="List section" aside={<span className="t-meta">where it sits in the Trainings list</span>}>
+          <Field label="List section" required error={shown(0) && !headId ? "Pick a list section, or add one" : null} aside={<span className="t-meta">where it sits in the Trainings list</span>}>
             <div role="radiogroup" className="grid grid-cols-3 gap-2">{heads.map((h) => <Tile key={h.id} compact on={headId === h.id} onClick={() => pickHead(h.id)} label={h.name} note={headNote(h)} />)}</div>
+            <span className="mt-2 flex gap-2">
+              <Input value={newHead} onChange={(e) => setNewHead(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addHead(); } }} placeholder={heads.length ? "New list section" : "e.g. Safety"} />
+              <Button disabled={!newHead.trim()} onClick={addHead}><Plus /> Add section</Button>
+            </span>
           </Field>
           <Field label="Station specific">
-            <Segmented value={station ? "yes" : "no"} onChange={(v) => { const s = v === "yes"; setStation(s); setRules(defaultRules(s ? "On the floor" : formatForHead(head))); setEvaluator(s ? "sup" : "ct"); setApprovers(s ? ["mgr"] : ["sup"]); setPaperType(s ? "ojt" : "classroom"); }}
+            <Segmented value={station ? "yes" : "no"} onChange={(v) => { const s = v === "yes"; setStation(s); setRules(defaultRules(s ? "On the floor" : formatForHead(head))); setEvaluator(""); setApprovers([]); setPaperType(s ? "ojt" : "classroom"); }}
               options={[{ value: "no", label: "No" }, { value: "yes", label: "Yes" }]} />
           </Field>
           <Field label="Duration"><Stepper value={hours} min={0} max={200} step={0.25} suffix="h" onChange={setHours} label="Hours" /></Field>
-          <Checkbox checked={enterprise} onChange={setEnterprise}>Enterprise training (required for everyone)</Checkbox>
-          {/* Only the central team can create corporate-locked trainings. */}
-          {central && <Checkbox checked={corporate} onChange={setCorporate}>Corporate lock (only the central team can change it)</Checkbox>}
+          {entHolder && <Checkbox checked={enterprise} onChange={setEnterprise}>Enterprise training (required for everyone)</Checkbox>}
         </div>
       )}
-      {step === 1 && (
+      {step === 2 && (
         <div className="flex flex-col gap-5">
-          <Field label="Sub-topics · each with its own pass rule" error={shown(1) && subs.some((s) => !s.title.trim()) ? "Give every sub-topic a name, or remove it" : null}>
+          <Field label="Sub-topics · each with its own pass rule" error={shown(2) && subs.some((s) => !s.title.trim()) ? "Give every sub-topic a name, or remove it" : null}>
             <ol className="flex flex-col gap-1.5">
               {subs.map((s, i) => (
                 <li key={s.id} className="flex flex-wrap items-center gap-2 rounded-[14px] bg-subtle px-3 py-2">
@@ -151,17 +167,17 @@ export function AddTraining({ shopId, onClose, onCreated, preset, note }: { shop
           </Field>
         </div>
       )}
-      {step === 2 && (
+      {step === 1 && (
         <div className="flex flex-col gap-5">
           <RulesForm value={rules} onChange={(p) => setRules((r) => ({ ...r, ...p }))} sections={["method", "pass"]} />
-          <p className="flex flex-wrap items-center gap-3 rounded-[14px] bg-subtle px-3 py-2 text-fg-2"><span className="flex-1">Who evaluates, approves and writes the questions comes from Workflows.</span><Button size="sm" onClick={() => { onClose(); navigate("/workflows?tab=results"); }}>Open workflow</Button></p>
+          
         </div>
       )}
       {step === 3 && (
         <div className="flex flex-col gap-5">
           <ExtraSettings value={rules} onChange={(p) => setRules((r) => ({ ...r, ...p }))} />
           <Field label="Reason (optional)"><Textarea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why this training is needed" /></Field>
-          <p className="rounded-[14px] bg-subtle px-3 py-2 text-fg-2">{approvalLine(flowSteps("configuration", shopId))}</p>
+          <p className="rounded-[14px] bg-subtle px-3 py-2 text-fg-2">{approvalLine(entHolder && enterprise ? null : flowSteps("configuration", shopId))}</p>
         </div>
       )}
       </StepPane>

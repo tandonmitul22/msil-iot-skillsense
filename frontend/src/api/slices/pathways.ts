@@ -59,7 +59,8 @@ const toItem = (i: S.PathwayItem): PathwayItem => ({
 type Attempts = { max?: number; count?: number; on_fail?: Stage["onFail"]; escalate_to?: string };
 const toStage = (s: S.PathwayStage): Stage => {
   const a = (s.attempts ?? {}) as Attempts;
-  const evaluators = (s.evaluators ?? []) as unknown as Stage["evaluators"];
+  // role_code on the wire; rows saved before 30 Dec have the store's roleId.
+  const evaluators: Stage["evaluators"] = (s.evaluators ?? []).map((x) => ({ id: String(x.id ?? ""), roleId: String(x.role_code ?? x.roleId ?? ""), mode: x.mode as Stage["evaluators"][number]["mode"] }));
   return {
     id: s.stage_key,
     name: s.name,
@@ -67,7 +68,7 @@ const toStage = (s: S.PathwayStage): Stage => {
     conductedBy: s.conducted_by ?? "",
     decidedBy: s.decided_by ?? undefined,
     paperBy: s.paper_by ?? undefined,
-    sections: (s.sections ?? []) as unknown as Stage["sections"],
+    sections: (s.sections ?? []).map((x) => ({ id: String(x.id ?? ""), name: String(x.name ?? ""), roleId: String(x.role_code ?? x.roleId ?? "") })),
     evaluators: evaluators.length || !s.eval_mode || !s.conducted_by ? evaluators : [{ id: `ev-${s.stage_key}`, roleId: s.conducted_by, mode: s.eval_mode }],
     trainingIds: (s.training_ids ?? []).map((x) => trainingKeys.fromApi(x)),
     minDays: s.min_days ?? 0,
@@ -149,8 +150,8 @@ const stageBody = (s: Stage): S.PathwayStage => ({
   eval_mode: s.evaluators[0]?.mode,
   attempts: { max: s.attempts } satisfies Attempts,
   paper_by: s.paperBy ?? null,
-  sections: s.sections as unknown as Record<string, unknown>[],
-  evaluators: s.evaluators as unknown as Record<string, unknown>[],
+  sections: s.sections.map((x) => ({ id: x.id, name: x.name, role_code: x.roleId })),
+  evaluators: s.evaluators.map((x) => ({ id: x.id, role_code: x.roleId, mode: x.mode })),
   min_days: s.minDays,
   on_fail: s.onFail,
   escalate_to: s.escalateTo ?? null,

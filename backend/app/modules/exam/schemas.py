@@ -71,6 +71,10 @@ class ExamSession(Out):
     paper: PaperRef | None = None
     join_url: str | None = None
     server_time: datetime
+    # Issue 42: when the evaluator pressed Start test, the 4-digit code, and who the trainees wait for.
+    started_at: datetime | None = None
+    code: str | None = None
+    evaluator_name: str | None = None
 
 
 class JoinCode(Out):
@@ -87,6 +91,9 @@ class AttemptQuestion(Out):
     marks: float | None = None
     subtopic: str | None = None
     image_url: str | None = None
+    audio_url: str | None = None
+    option_images: list[str | None] = Field(default_factory=list)
+    option_audio: list[str | None] = Field(default_factory=list)
 
 
 class AttemptAnswer(Out):
@@ -143,6 +150,7 @@ class AttemptReceipt(Out):
     submit_reason: Literal["user", "time_up", "session_closed"] | None = None
     answered: int = 0
     total: int = 0
+    session_closed: bool = False  # issue 42: this submit was the last one, so the test closed by itself
 
 
 class Group(Out):
@@ -159,6 +167,8 @@ class AttemptResult(Out):
     subs: dict[str, float] = Field(default_factory=dict)
     groups: list[Group] = Field(default_factory=list)
     sub_fails: list[str] = Field(default_factory=list)
+    marks_got: float | None = None
+    marks_total: float | None = None
 
 
 class SignInCodesRequest(In):
@@ -176,3 +186,61 @@ class SignInCode(Out):
 class SignInCodes(Out):
     data: list[SignInCode]
     server_time: datetime
+
+
+# ---------------------------------------------------------------- issue 42: check-in, roll call, start
+class CheckInInput(In):
+    """Trainee phone: `code` (or `session_id`). The evaluator's desktop: `session_id` and `emp_no`."""
+
+    code: str | None = Field(default=None, max_length=8)
+    session_id: uuid.UUID | None = None
+    emp_no: str | None = Field(default=None, max_length=16)
+
+
+class CheckIn(Out):
+    session_id: uuid.UUID
+    employee_id: uuid.UUID
+    emp_no: str
+    name: str
+    title: str
+    evaluator_name: str | None = None
+    joined_at: datetime | None = None
+    present: bool = False
+    state: Literal["waiting", "ready", "answering", "submitted", "closed"]
+    attempt_id: uuid.UUID | None = None
+    limit_min: int | None = None
+    share_mode: ShareMode
+    server_time: datetime
+
+
+class RosterCounts(Out):
+    members: int = 0
+    joined: int = 0
+    present: int = 0
+    answering: int = 0
+    submitted: int = 0
+
+
+class RosterRow(Out):
+    employee_id: uuid.UUID
+    emp_no: str
+    name: str
+    state: Literal["not_joined", "waiting", "present", "answering", "submitted"]
+    joined_at: datetime | None = None
+    present: bool = False
+    attempt_id: uuid.UUID | None = None
+    answered: int = 0
+    total: int = 0
+    started_at: datetime | None = None
+    deadline_at: datetime | None = None
+    submitted_at: datetime | None = None
+
+
+class Roster(Out):
+    session: ExamSession
+    counts: RosterCounts
+    rows: list[RosterRow]
+
+
+class AttendanceInput(In):
+    present: list[uuid.UUID] = Field(default_factory=list, max_length=500)

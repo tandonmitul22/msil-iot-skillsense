@@ -52,8 +52,33 @@ export async function loadMasters(): Promise<Loaded> {
     outcomes: outcomes.map(toOutcome),
     triggers: triggers.map(toTrigger),
     stations: stations.filter((s) => !s.retired_at).map(toStation),
-    perms: Object.fromEntries(roles.map((r) => [r.code, r.caps])),
+    perms: Object.fromEntries(roles.map((r) => [r.code, withSwitchCaps(r.caps) as typeof r.caps])),
   };
+}
+
+/* A role set up on the admin Roles screen holds switches ("scr:<screen>", "fn:<function>", mark "fn:_set").
+   The screens still ask for the older caps, so give each switch the old cap it stands for. */
+const OLD_CAPS: [string, string[]][] = [
+  ["fn:trainings.", ["trainings"]],
+  ["fn:trainings.edit", ["sections"]],
+  ["fn:pathways.", ["pathway"]],
+  ["fn:pathways.assign", ["scope"]],
+  ["fn:workflows.", ["workflows"]],
+  ["fn:masters.", ["masters"]],
+  ["fn:stations.files", ["masters"]],
+  ["fn:employees.", ["people"]],
+  ["fn:papers.write", ["paper.classroom", "paper.ojt", "paper.l4", "paper.wis", "paper.refresher", "paper.msta"]],
+];
+export function withSwitchCaps(caps: string[]): string[] {
+  if (!caps.includes("fn:_set")) return caps;
+  const out = new Set<string>();
+  const on = (c: string) => { const screen = c.split(".")[0].slice(3); return screen === "other" || caps.includes(`scr:${screen}`); };
+  for (const c of caps) {
+    out.add(c);
+    if (!c.startsWith("fn:") || c === "fn:_set" || !on(c)) continue;
+    for (const [prefix, old] of OLD_CAPS) if (prefix.endsWith(".") ? c.startsWith(prefix) : c === prefix) old.forEach((x) => out.add(x));
+  }
+  return [...out];
 }
 
 const reload = { reload: ["masters" as const] };
@@ -64,17 +89,12 @@ const keepId = (keys: typeof roleKeys) => (r: { code: string; id: string }) => k
 function sendList<K extends keyof Lists>(key: K, before: Lists[K], after: Lists[K]): void {
   const p = plantId();
   switch (key) {
-    case "roles": {
-      const d = listDiff(before as Role[], after as Role[], (r) => r.id);
-      d.added.forEach((r) => sendWrite("Adding the role", () => api.createRole(p, { code: r.id, name: r.name, scope: r.scope }), { ...reload, onDone: keepId(roleKeys) }));
-      d.changed.forEach(({ after: r }) => sendWrite("Saving the role", () => api.updateRole(p, roleKeys.toApi(r.id), { name: r.name, scope: r.scope }), reload));
-      d.removed.forEach((r) => sendWrite("Retiring the role", () => api.deleteRole(p, roleKeys.toApi(r.id)), reload));
-      return;
-    }
+    case "roles":
+      return; // roles are made and changed in the Admin portal (#/admin, Roles), not here
     case "categories": {
       const d = listDiff(before as Category[], after as Category[], (c) => c.id);
       d.added.forEach((c) => sendWrite("Adding the category", () => api.createCategory(p, { code: c.id, name: c.name, note: c.note }), { ...reload, onDone: keepId(categoryKeys) }));
-      d.changed.forEach(({ after: c }) => sendWrite("Saving the category", () => api.updateCategory(p, categoryKeys.toApi(c.id), { name: c.name, note: c.note }), reload));
+      d.changed.forEach(({ after: c }) => sendWrite("Saving the category", () => api.updateCategory(p, categoryKeys.toApi(c.id), { name: c.name, note: c.note }), { ...reload, coalesce: `category:${c.id}` }));
       d.removed.forEach((c) => sendWrite("Deleting the category", () => api.deleteCategory(p, categoryKeys.toApi(c.id)), reload));
       return;
     }
@@ -82,14 +102,14 @@ function sendList<K extends keyof Lists>(key: K, before: Lists[K], after: Lists[
       const d = listDiff(before as Outcome[], after as Outcome[], (o) => o.id);
       const body = (o: Outcome) => ({ name: o.name, kind: o.kind, order: o.order, validity_months: o.validityMonths });
       d.added.forEach((o) => sendWrite("Adding the outcome", () => api.createOutcome(p, { code: o.id, ...body(o) }), { ...reload, onDone: keepId(outcomeKeys) }));
-      d.changed.forEach(({ after: o }) => sendWrite("Saving the outcome", () => api.updateOutcome(p, outcomeKeys.toApi(o.id), body(o)), reload));
+      d.changed.forEach(({ after: o }) => sendWrite("Saving the outcome", () => api.updateOutcome(p, outcomeKeys.toApi(o.id), body(o)), { ...reload, coalesce: `outcome:${o.id}` }));
       d.removed.forEach((o) => sendWrite("Deleting the outcome", () => api.deleteOutcome(p, outcomeKeys.toApi(o.id)), reload));
       return;
     }
     case "triggers": {
       const d = listDiff(before as Trigger[], after as Trigger[], (t) => t.id);
       d.added.forEach((t) => sendWrite("Adding the trigger", () => api.createTriggerEvent(p, { code: t.id, name: t.name, source: t.source }), { ...reload, onDone: keepId(triggerKeys) }));
-      d.changed.forEach(({ after: t }) => sendWrite("Saving the trigger", () => api.updateTriggerEvent(p, triggerKeys.toApi(t.id), { name: t.name, source: t.source }), reload));
+      d.changed.forEach(({ after: t }) => sendWrite("Saving the trigger", () => api.updateTriggerEvent(p, triggerKeys.toApi(t.id), { name: t.name, source: t.source }), { ...reload, coalesce: `trigger:${t.id}` }));
       d.removed.forEach((t) => sendWrite("Deleting the trigger", () => api.deleteTriggerEvent(p, triggerKeys.toApi(t.id)), reload));
       return;
     }

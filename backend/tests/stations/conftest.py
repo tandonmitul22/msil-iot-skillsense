@@ -17,13 +17,13 @@ from tests.stations.dbkit import client, db, engine, world  # noqa: F401 - share
 TEMPLATES = Path(__file__).resolve().parents[3] / "db" / "seed" / "templates"
 
 # Bench people (not on a seat) and their demo levels, as the prototype seed.
-BENCH = {"EMP-2011": ["24R", "24L"], "EMP-1057": ["24C", "25R"], "EMP-1063": ["24RA"], "EMP-2019": ["24RB", "25RB"]}
-OTHERS = {"EMP-4301": ("Vivek Negi", "FTE"), "EMP-2034": ("Kavita Joshi", "FTE")}
+BENCH = {"102011": ["24R", "24L"], "101057": ["24C", "25R"], "101063": ["24RA"], "102019": ["24RB", "25RB"]}
+OTHERS = {"104301": ("Vivek Negi", "FTE"), "102034": ("Kavita Joshi", "FTE")}
 BENCH_NAMES = {
-    "EMP-2011": "Neha Gupta",
-    "EMP-1057": "Sunita Devi",
-    "EMP-1063": "Mohit Yadav",
-    "EMP-2019": "Arjun Mehta",
+    "102011": "Neha Gupta",
+    "101057": "Sunita Devi",
+    "101063": "Mohit Yadav",
+    "102019": "Arjun Mehta",
 }
 
 
@@ -59,7 +59,7 @@ def demo_ctx(p: parse.Parsed) -> rules.Ctx:
         rules.Person(emp(s.staff_id), s.staff_id, parse.name_for(s.staff_id), "RA") for s in p.seats if s.staff_id
     ]
     for no, codes_ in BENCH.items():
-        people.append(rules.Person(no, no, BENCH_NAMES[no], "RA" if no.startswith("EMP-10") else "FTE"))
+        people.append(rules.Person(no, no, BENCH_NAMES[no], "RA" if no.startswith("100010") else "FTE"))
         skills[no] = dict.fromkeys(codes_, 3)
     for no, (name, cat) in OTHERS.items():
         people.append(rules.Person(no, no, name, cat))
@@ -68,10 +68,10 @@ def demo_ctx(p: parse.Parsed) -> rules.Ctx:
         seats=seats,
         stations={s.code: s.maru for s in p.stations},
         skills=skills,
-        maru_passed={pp.id for pp in people if pp.id != "EMP-4301"},
+        maru_passed={pp.id for pp in people if pp.id != "104301"},
     )
     # Demo trainees: one person learning a station, guided by an L4 of that station.
-    for no, code, g in (("EMP-4301", "24RA", "B"), ("EMP-2019", "25R", "A")):
+    for no, code, g in (("104301", "24RA", "B"), ("102019", "25R", "A")):
         mentor = next(
             s.employee_id
             for s in seats

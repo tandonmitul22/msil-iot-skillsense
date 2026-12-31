@@ -24,6 +24,9 @@ export type Question = {
   image?: string;
   audio?: string;
   options: string[];
+  /** Picture / sound clip per option, same order as options (null = none). Issues 26, 27 */
+  optionImages?: (string | null)[];
+  optionAudio?: (string | null)[];
   correct: number[];
   okng: "OK" | "NG";
   key: string; // answer key / model answer
@@ -51,7 +54,19 @@ export type Checklist = { station: string; wisRev: number; steps: ChecklistStep[
 /** Question bank: the paper holds many questions, and each test picks some at random per sub-topic
     (e.g. 100 in the bank, 20 per test: Torquing 8, Clamping 6, …). Key "" = questions with no sub-topic.
     Must-answer questions are always asked. Each trainee gets their own random set. */
-export type Draw = { on: boolean; perTopic: Record<string, number> };
+/** Issue 41: totalMarks = the marks each trainee's paper adds up to (0 or unset = no fixed total). */
+export type Draw = { on: boolean; perTopic: Record<string, number>; totalMarks?: number };
+/** Marks one trainee's paper can come to: [lowest, highest]. Fixed paper: every question. Bank: n per topic. */
+export const marksRange = (p: PaperDoc): [number, number] => {
+  if (!p.draw?.on) { const m = p.questions.reduce((s, q) => s + q.marks, 0); return [m, m]; }
+  let lo = 0, hi = 0;
+  for (const [topic, n] of Object.entries(p.draw.perTopic)) {
+    const ms = p.questions.filter((q) => (q.subtopic ?? "") === topic).map((q) => q.marks).sort((a, b) => a - b);
+    lo += ms.slice(0, n).reduce((a, b) => a + b, 0);
+    hi += ms.slice(-n || ms.length).slice(0, n).reduce((a, b) => a + b, 0);
+  }
+  return [lo, hi];
+};
 export type PaperDoc = { questions: Question[]; groups: QGroup[]; overallPass: number; settings: Settings; checklist: Checklist | null; copiedFrom?: string; draw?: Draw };
 export const GENERAL = "";
 export const topicOf = (q: Question) => q.subtopic ?? GENERAL;
@@ -148,11 +163,17 @@ export const paperIssues = (p: PaperDoc, subtopics: string[], kind: PaperKind = 
   const okng = kind === "okng";
   const what = okng ? "check point" : "question";
   if (!p.questions.length) out.push({ check: "content", msg: `Add at least one ${what}`, block: true });
+  const total = p.draw?.totalMarks ?? 0;
+  if (!okng && total > 0 && p.questions.length) {
+    const [lo, hi] = marksRange(p);
+    if (lo !== total || hi !== total) out.push({ check: "content", msg: lo === hi ? `Questions add up to ${lo} marks, not the total of ${total}` : `Each trainee's paper can be ${lo} to ${hi} marks, not always ${total}. Give a topic's questions the same marks, or change the counts`, block: true });
+  }
   p.questions.forEach((q, i) => {
     const n = `${okng ? "P" : "Q"}${i + 1}`;
     if (!q.text.trim() && q.input === "Text") out.push({ check: "content", qId: q.id, msg: `${n}: write the ${what}`, block: true });
     if (!okng && (q.type === "single" || q.type === "multi")) {
-      const filled = q.options.map((o) => o.trim().toLowerCase()).filter(Boolean);
+      // An option is its text, its picture or both (issue 26; same rule as the server).
+      const filled = q.options.map((o, k) => (o.trim() || q.optionImages?.[k] ? `${o.trim().toLowerCase()}|${q.optionImages?.[k] ?? ""}` : "")).filter(Boolean);
       if (filled.length < 2) out.push({ check: "answers", qId: q.id, msg: `${n}: add 2 options`, block: true });
       else if (new Set(filled).size < filled.length) out.push({ check: "answers", qId: q.id, msg: `${n}: two options are the same`, block: true });
       if (!q.correct.length) out.push({ check: "answers", qId: q.id, msg: `${n}: tick the right answer`, block: true });

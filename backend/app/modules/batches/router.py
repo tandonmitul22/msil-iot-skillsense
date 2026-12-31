@@ -144,6 +144,19 @@ def change_status(
     return service.change_status(session, user, plant_id, batch_id, body.status, body.note)
 
 
+@router.post(B + "/cancellation", response_model=sch.Batch)
+def cancel_batch(
+    plant_id: uuid.UUID, batch_id: uuid.UUID, body: sch.CancelInput, session: DB, user: User
+) -> dict[str, Any]:
+    return service.cancel_batch(session, user, plant_id, batch_id, body.reason)
+
+
+@router.delete(B, status_code=status.HTTP_204_NO_CONTENT)
+def delete_batch(plant_id: uuid.UUID, batch_id: uuid.UUID, session: DB, user: User) -> Response:
+    service.delete_batch(session, user, plant_id, batch_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post(B + "/start-requests", response_model=sch.ChangeResult, status_code=status.HTTP_201_CREATED)
 def request_start(plant_id: uuid.UUID, batch_id: uuid.UUID, session: DB, user: User) -> dict[str, Any]:
     return service.request_start(session, user, plant_id, batch_id)

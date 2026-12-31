@@ -13,7 +13,8 @@ import { flowSteps } from "./workflows";
    completed or skipped, and people can be moved between batches. */
 
 export type Override = { status: "done" | "skip"; reason: string; by: string; at: string };
-export type Employee = { id: string; empId: string; name: string; shopId: string; categoryId: string; shift: "A" | "B" | "C"; batchId?: string; source: "HR" | "Upload" | "Manual"; joined: string; overrides: Record<string, Override>;
+/** shift "": not set yet (HR has no shift; the shop sets it). */
+export type Employee = { id: string; empId: string; name: string; shopId: string; categoryId: string; shift: "A" | "B" | "C" | ""; batchId?: string; source: "HR" | "Upload" | "Manual"; joined: string; overrides: Record<string, Override>;
   /** Re-train triggers (new station, line change, back after leave, WIS change...): training id -> why and when.
       The person must pass the training again after `at`; until then it counts as not done. */
   retrain?: Record<string, { reason: string; at: string; by: string }>;
@@ -88,7 +89,8 @@ export const usePeople = create<State>((set, get) => ({
     // api mode: the server pulls the joiners (hr-sync job); the reload shows them.
     if (isApi()) { remotePeople.sync(getShopId()); toast("Syncing new joiners from HR", { tone: "info" }); return; }
     const n = get().pendingHr;
-    const add: Employee[] = [["EMP-4303", "Harish Joshi"], ["EMP-4304", "Nisha Gupta"]].slice(0, n).map(([empId, name]) => ({ ...E(empId, name, "FTE", "A", undefined, "HR", 0) }));
+    const demo: [string, string][] = __LOCAL_DATA__ ? [["EMP-4303", "Harish Joshi"], ["EMP-4304", "Nisha Gupta"]] : [];
+    const add: Employee[] = demo.slice(0, n).map(([empId, name]) => ({ ...E(empId, name, "FTE", "A", undefined, "HR", 0) }));
     set((s) => ({ people: [...s.people, ...add], lastSync: now(), pendingHr: 0 }));
     toast(n ? `${n} new joiners synced from HR` : "Already up to date with HR");
   },

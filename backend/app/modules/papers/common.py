@@ -32,10 +32,11 @@ class Actor:
     plant_id: uuid.UUID
     user_id: uuid.UUID | None
     roles: frozenset[str]
+    key_by_switch: bool = False  # a role made on the admin Roles screen with Papers or Evaluator switched on
 
     @property
     def sees_key(self) -> bool:
-        return bool(self.roles & KEY_ROLES)
+        return self.key_by_switch or bool(self.roles & KEY_ROLES)
 
 
 def now() -> datetime:

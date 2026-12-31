@@ -21,8 +21,9 @@ export type SliceName =
 
 export type SliceStatus = { state: "idle" | "loading" | "ready" | "error"; error?: string; at?: number };
 
-type RemoteState = { slices: Partial<Record<SliceName, SliceStatus>>; writes: number };
-export const useRemote = create<RemoteState>(() => ({ slices: {}, writes: 0 }));
+/** `failed`: the last write that did not land (the editors' "Not saved" line), cleared when a write lands. */
+type RemoteState = { slices: Partial<Record<SliceName, SliceStatus>>; writes: number; failed: { label: string; text: string } | null };
+export const useRemote = create<RemoteState>(() => ({ slices: {}, writes: 0, failed: null }));
 
 const setSlice = (name: SliceName, s: SliceStatus) => useRemote.setState((r) => ({ slices: { ...r.slices, [name]: s } }));
 
@@ -62,7 +63,7 @@ export function loadSlice(name: SliceName): Promise<void> {
 
 /* Load order: org fills the shop and role keys; masters, trainings and assessments fill the keys of categories,
    stations, trainings and assessments; pathways and papers point at trainings; the rest point at all of those. */
-const PHASES: SliceName[][] = [["org"], ["masters", "trainings", "assessments", "workflows"], ["pathways", "papers"]];
+const PHASES: SliceName[][] = [["org"], ["masters", "trainings", "assessments"], ["workflows", "pathways", "papers"]]; // workflows after trainings: head uuids -> codes
 
 /** Loads every registered slice, phase by phase; slices inside a phase load side by side. */
 export async function loadAll(): Promise<void> {
@@ -91,9 +92,12 @@ export const setNotifier = (fn: typeof notify): void => {
 };
 
 type WriteOpts<T> = {
-  /** Slices to reload after the write fails (always) or, with `reloadOnDone`, after it lands. */
+  /** Slices to reload after the write fails (always) and after it lands (issue 5: no manual refresh). A coalesced
+      editor save keeps its local copy after it lands (no reload while typing) unless `reloadOnDone` is true. */
   reload?: SliceName[];
   reloadOnDone?: boolean;
+  /** Short message after the write landed (issue 40), e.g. "Category added". */
+  done?: string;
   /** Same key inside `delayMs`: only the last write is sent. */
   coalesce?: string;
   delayMs?: number;
@@ -125,6 +129,9 @@ export const busy = (): boolean => depth > 0;
 
 const pending = new Map<string, ReturnType<typeof setTimeout>>();
 let chain: Promise<unknown> = Promise.resolve();
+let lastFailed: (() => void) | null = null;
+/** Sends the last failed write again (the "Retry" of the editors' save line). */
+export const retryLastWrite = (): void => { const r = lastFailed; lastFailed = null; useRemote.setState({ failed: null }); r?.(); };
 
 /**
  * Sends one write in the background. Writes go out in the order the actions ran (one queue), so a create lands
@@ -138,8 +145,12 @@ export function sendWrite<T>(label: string, send: () => Promise<T>, opts: WriteO
       try {
         const out = await send();
         opts.onDone?.(out);
-        if (opts.reloadOnDone && opts.reload) reloadSoon(opts.reload);
+        if (opts.reload && (opts.reloadOnDone ?? !opts.coalesce)) reloadSoon(opts.reload);
+        if (opts.done) notify(opts.done, "ok");
+        if (useRemote.getState().failed) { lastFailed = null; useRemote.setState({ failed: null }); }
       } catch (e) {
+        lastFailed = run;
+        useRemote.setState({ failed: { label, text: errorText(e) } });
         if (!(isApiError(e) && opts.quiet?.includes(e.code))) notify(`${label} failed: ${errorText(e)}`, "bad");
         opts.onError?.(e);
         if (opts.reload) reloadSoon(opts.reload, 0);
@@ -151,6 +162,18 @@ export function sendWrite<T>(label: string, send: () => Promise<T>, opts: WriteO
   if (!opts.coalesce) return run();
   clearTimeout(pending.get(opts.coalesce));
   pending.set(opts.coalesce, setTimeout(() => { pending.delete(opts.coalesce!); run(); }, opts.delayMs ?? 700));
+}
+
+/** Reloads slices now and then while the tab is visible, and when the tab comes back (issue 5: what other people
+    change shows without a manual refresh). One timer for the app; returns the stop function. */
+export function startLivePoll(names: SliceName[], ms: number): () => void {
+  if (!isApi()) return () => undefined;
+  const tick = () => { if (document.visibilityState === "visible") names.forEach((n) => loadSlice(n).catch(() => undefined)); };
+  const t = setInterval(tick, ms);
+  const back = () => { if (document.visibilityState === "visible") tick(); };
+  document.addEventListener("visibilitychange", back);
+  window.addEventListener("focus", back);
+  return () => { clearInterval(t); document.removeEventListener("visibilitychange", back); window.removeEventListener("focus", back); };
 }
 
 /** Waits until every queued write has been sent (sign out, tests). */

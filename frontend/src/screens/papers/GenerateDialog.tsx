@@ -34,7 +34,7 @@ export function GenerateDialog({ training, paper, onClose, onGoMaterial, onAccep
   const subtopics = training.subtopics.map((s) => s.title);
   const existing = useMemo(() => paper.questions.flatMap((q) => [q.text, q.opText]), [paper]);
   const missing = useMemo(() => missingSubtopics(slides.filter((s) => picked.includes(s.n)), training).filter((m) => !addedSubs.includes(m)), [slides, picked, training, addedSubs]);
-  const canEditTraining = can("trainings") && !training.locked;
+  const canEditTraining = can("trainings");
   useEffect(() => { const h = (e: KeyboardEvent) => e.key === "Escape" && onClose(); window.addEventListener("keydown", h); return () => window.removeEventListener("keydown", h); }, [onClose]);
   const run = () => {
     setPhase("working"); setStage(0);

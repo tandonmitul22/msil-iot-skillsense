@@ -17,7 +17,7 @@ export const toEmployee = (e: S.Employee): Employee => ({
   name: e.name,
   shopId: shopKeys.fromApi(e.shop_id),
   categoryId: categoryKeys.fromApi(e.category_id),
-  shift: e.shift,
+  shift: e.shift ?? "",
   batchId: e.intake_batch_id ?? undefined,
   source: e.source,
   joined: e.joined_at ?? "",
@@ -55,7 +55,7 @@ const employeeBody = (e: NewEmployee): S.EmployeeInput => ({
   name: e.name,
   shop_id: shopKeys.toApi(e.shopId),
   category_id: categoryKeys.toApi(e.categoryId),
-  shift: e.shift,
+  shift: e.shift as S.EmployeeInput["shift"], // a new person always has a shift picked
   intake_batch_id: apiIdOpt("intake batch", e.batchId),
   source: e.source === "HR" ? undefined : e.source,
 });
@@ -79,6 +79,7 @@ export const remotePeople = {
     sendWrite(`Adding ${e.name}`, () => api.createEmployee(plantId(), employeeBody(e)), {
       reload: AFTER_ADD,
       reloadOnDone: true,
+      done: `${e.name} added`,
       onDone: (res) => followId(localId, res.id),
     });
   },
@@ -90,7 +91,7 @@ export const remotePeople = {
       const body: S.EmployeePatch = {};
       if (p.name !== undefined) body.name = p.name;
       if (p.categoryId !== undefined) body.category_id = categoryKeys.toApi(p.categoryId);
-      if (p.shift !== undefined) body.shift = p.shift;
+      if (p.shift) body.shift = p.shift;
       if ("batchId" in p) body.intake_batch_id = apiIdOpt("intake batch", p.batchId);
       return api.updateEmployee(plantId(), apiId("person", id), body);
     }, { ...reload, coalesce: `emp:${id}` });

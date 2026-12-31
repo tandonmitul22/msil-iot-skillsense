@@ -390,7 +390,7 @@ export const sendAssessmentResults = (plantId: string, runId: string, opts?: Cal
 export const approveAssessmentResults = (plantId: string, runId: string, body: S.ApproveInput, opts?: CallOptions): Promise<S.AssessmentRun> =>
   call<S.AssessmentRun>("POST", `/plants/${e(plantId)}/assessment-runs/${e(runId)}/result-approvals/approve`, { body, ...opts });
 /** GET /plants/{plant_id}/batches: Training batches. Roles: @any. */
-export const listBatches = (plantId: string, query?: { shop_id?: string; training_id?: string; employee_id?: string; status?: "planned" | "pre_test_open" | "training" | "test_open" | "scoring" | "approval" | "done"; from?: string; to?: string; evaluator_id?: string; cursor?: string; limit?: number; }, opts?: CallOptions): Promise<S.Page<S.Batch>> =>
+export const listBatches = (plantId: string, query?: { shop_id?: string; training_id?: string; employee_id?: string; status?: "planned" | "pre_test_open" | "training" | "test_open" | "scoring" | "approval" | "done" | "cancelled"; from?: string; to?: string; evaluator_id?: string; cursor?: string; limit?: number; }, opts?: CallOptions): Promise<S.Page<S.Batch>> =>
   call<S.Page<S.Batch>>("GET", `/plants/${e(plantId)}/batches`, { query, ...opts });
 /** POST /plants/{plant_id}/batches: Form a batch. Roles: central, sadmin, cc, ct, sup, lic, sic, @evaluator. */
 export const createBatch = (plantId: string, body: S.BatchCreate, opts?: CallOptions): Promise<S.Batch> =>
@@ -425,6 +425,12 @@ export const setDeliveredTopics = (plantId: string, batchId: string, body: S.Del
 /** POST /plants/{plant_id}/batches/{batch_id}/status-changes: Move the batch on: pre-test entered, station checks started, marks entered. Roles: central, ct, cc, sup, lic, @evaluator. */
 export const changeBatchStatus = (plantId: string, batchId: string, body: S.StatusChangeInput, opts?: CallOptions): Promise<S.Batch> =>
   call<S.Batch>("POST", `/plants/${e(plantId)}/batches/${e(batchId)}/status-changes`, { body, ...opts });
+/** POST /plants/{plant_id}/batches/{batch_id}/cancellation: Cancel a batch before it is done (reason required). */
+export const cancelBatch = (plantId: string, batchId: string, body: { reason: string }, opts?: CallOptions): Promise<S.Batch> =>
+  call<S.Batch>("POST", `/plants/${e(plantId)}/batches/${e(batchId)}/cancellation`, { body, ...opts });
+/** DELETE /plants/{plant_id}/batches/{batch_id}: Delete a batch that has not started (no marks, tests or results). */
+export const deleteBatch = (plantId: string, batchId: string, opts?: CallOptions): Promise<void> =>
+  call<void>("DELETE", `/plants/${e(plantId)}/batches/${e(batchId)}`, { ...opts });
 /** POST /plants/{plant_id}/batches/{batch_id}/start-requests: Send a returned batch again for the Forming a batch approval. Roles: central, sadmin, cc, ct, sup, lic, sic, @evaluator. */
 export const requestBatchStart = (plantId: string, batchId: string, opts?: CallOptions): Promise<S.ChangeResult> =>
   call<S.ChangeResult>("POST", `/plants/${e(plantId)}/batches/${e(batchId)}/start-requests`, { ...opts });
@@ -645,3 +651,29 @@ export const runJob = (plantId: string, jobName: string, body: S.JobRunInput, op
 /** GET /plants/{plant_id}/shops: Shops of a plant. Roles: @any. */
 export const listShops = (plantId: string, query?: { cursor?: string; limit?: number; }, opts?: CallOptions): Promise<S.Page<S.Shop>> =>
   call<S.Page<S.Shop>>("GET", `/plants/${e(plantId)}/shops`, { query, ...opts });
+
+// A: exam check-in (issue 42)
+/** POST /plants/{plant_id}/exam-check-ins: the trainee typed their employee ID (phone: code; desktop: session + emp_no). Roles: self, @evaluator. */
+export const checkIn = (plantId: string, body: S.CheckInInput, opts?: CallOptions): Promise<S.CheckIn> =>
+  call<S.CheckIn>("POST", `/plants/${e(plantId)}/exam-check-ins`, { body, ...opts });
+/** GET /plants/{plant_id}/exam-sessions/{session_id}/check-ins/{employee_id}: waiting / ready / answering / submitted / closed. Roles: self, @evaluator. */
+export const getCheckIn = (plantId: string, sessionId: string, employeeId: string, opts?: CallOptions): Promise<S.CheckIn> =>
+  call<S.CheckIn>("GET", `/plants/${e(plantId)}/exam-sessions/${e(sessionId)}/check-ins/${e(employeeId)}`, { ...opts });
+/** GET /plants/{plant_id}/exam-sessions/{session_id}/roster: the evaluator's live list. Roles: @evaluator. */
+export const getRoster = (plantId: string, sessionId: string, opts?: CallOptions): Promise<S.Roster> =>
+  call<S.Roster>("GET", `/plants/${e(plantId)}/exam-sessions/${e(sessionId)}/roster`, { ...opts });
+/** PUT /plants/{plant_id}/exam-sessions/{session_id}/attendance: the roll call (whole present set). Roles: @evaluator. */
+export const setAttendance = (plantId: string, sessionId: string, body: S.AttendanceInput, opts?: CallOptions): Promise<S.Roster> =>
+  call<S.Roster>("PUT", `/plants/${e(plantId)}/exam-sessions/${e(sessionId)}/attendance`, { body, ...opts });
+/** POST /plants/{plant_id}/exam-sessions/{session_id}/start: the test opens for the people marked present. Roles: @evaluator. */
+export const startExamSession = (plantId: string, sessionId: string, opts?: CallOptions): Promise<S.ExamSession> =>
+  call<S.ExamSession>("POST", `/plants/${e(plantId)}/exam-sessions/${e(sessionId)}/start`, { ...opts });
+// end A: exam check-in
+
+// C: HR check list (issues 31, 32)
+/** GET /plants/{plant_id}/hr-reviews: rows the HR sync could not decide. Switch: employees.edit. */
+export const listHrReviews = (plantId: string, query?: { status?: "open" | "resolved" | "ignored"; shop_id?: string }, opts?: CallOptions): Promise<{ data: S.HrReview[] }> =>
+  call<{ data: S.HrReview[] }>("GET", `/plants/${e(plantId)}/hr-reviews`, { query, ...opts });
+/** POST /plants/{plant_id}/hr-reviews/{review_id}/resolve: same person, add as new, or ignore. Switch: employees.edit. */
+export const resolveHrReview = (plantId: string, reviewId: string, body: S.HrReviewResolve, opts?: CallOptions): Promise<S.HrReview> =>
+  call<S.HrReview>("POST", `/plants/${e(plantId)}/hr-reviews/${e(reviewId)}/resolve`, { body, ...opts });

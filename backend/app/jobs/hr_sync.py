@@ -57,6 +57,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.config import Settings, get_settings
 from app.core.db import get_engine
 from app.core.errors import ProblemError
+from app.jobs import hr_iot
 from app.modules.org.jobs import JobOutcome, run_job
 from app.modules.org.models import JobRun, Plant, Shop
 from app.modules.people.models import PROFILE_FIELDS, Employee, EmployeeHistory, EmployeeProfile
@@ -80,18 +81,22 @@ FEED_COLUMNS = (
     "mobile_last4",
     "updated_at",
 )
-LOGICAL_COLUMNS = FEED_COLUMNS + tuple(f for f in PROFILE_FIELDS if f not in FEED_COLUMNS)
+LOGICAL_COLUMNS = (
+    FEED_COLUMNS + tuple(f for f in PROFILE_FIELDS if f not in FEED_COLUMNS) + hr_iot.IOT_COLUMNS
+)
 STATUSES = ("active", "inactive", "left")
 SHIFTS = ("A", "B", "C")  # employee.shift CHECK (0001_initial)
-VIEW_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$")
+# Hyphens are allowed inside a name (the HR table iot-smm-staff-details-temp); names are always quoted.
+VIEW_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)?$")
 IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-EMP_NO_RE = re.compile(r"^[A-Za-z0-9-]{3,20}$")
+EMP_NO_RE = re.compile(r"^\d{5,8}$")  # MSIL employee IDs: 5 to 8 digits
 
 
 # ---------------------------------------------------------------- column map, dates, delta window
-def column_map(raw: Mapping[str, str] | None = None) -> dict[str, str]:
-    """Full logical -> source column map from SKILLSENSE_HR_COLUMN_MAP (identity for unset names)."""
-    raw = raw or {}
+def column_map(raw: Mapping[str, str] | None = None, preset: str = "") -> dict[str, str]:
+    """Full logical -> source column map from SKILLSENSE_HR_COLUMN_MAP (identity for unset names). With preset
+    iot_smm the preset's names come first (raw still wins) and plant_code / updated_at are not in the feed."""
+    raw = {**(hr_iot.PRESET_IOT if preset == "iot_smm" else {}), **(raw or {})}
     unknown = sorted(set(raw) - set(LOGICAL_COLUMNS))
     if unknown:
         raise ValueError(f"SKILLSENSE_HR_COLUMN_MAP has unknown names: {', '.join(unknown)}")
@@ -99,6 +104,10 @@ def column_map(raw: Mapping[str, str] | None = None) -> dict[str, str]:
     if bad:
         raise ValueError(f"SKILLSENSE_HR_COLUMN_MAP values must be plain column names: {', '.join(bad)}")
     cmap = {name: raw.get(name, name) for name in LOGICAL_COLUMNS}
+    if preset == "iot_smm":
+        for name in ("plant_code", "updated_at", "dept_code", "mobile_last4"):
+            if name not in raw:
+                cmap.pop(name, None)
     sources = [v.lower() for v in cmap.values()]
     shared = sorted({v for v in sources if sources.count(v) > 1})
     if shared:
@@ -187,17 +196,18 @@ def _view_sql(view: str, dialect_quote: Any) -> str:
 def fetch_rows(
     source_url: str,
     view: str,
-    plant_code: str,
+    plant_code: str | int,
     cmap: Mapping[str, str] | None = None,
     since: datetime | None = None,
 ) -> list[dict[str, Any]]:
-    """Rows of the HR view for one plant, renamed to logical names (read only, parameterised)."""
+    """Rows of the HR view for one plant, renamed to logical names (read only, parameterised). The plant is its
+    code, or its HR number when the map has no plant_code (iot_smm)."""
     cmap = cmap or column_map()
     engine = create_engine(source_url, pool_pre_ping=True)
     try:
         quote = engine.dialect.identifier_preparer.quote
         name = _view_sql(view, quote)
-        where = f"{quote(cmap['plant_code'])} = :plant_code"
+        where = f"{quote(cmap.get('plant_code') or cmap['plant_hr_id'])} = :plant_code"
         params: dict[str, Any] = {"plant_code": plant_code}
         if since is not None:
             where += f" AND {quote(cmap['updated_at'])} > :since"
@@ -212,7 +222,7 @@ def fetch_rows(
 
 
 def read_csv(
-    path: Path, plant_code: str, cmap: Mapping[str, str] | None = None, since: datetime | None = None
+    path: Path, plant_code: str | int, cmap: Mapping[str, str] | None = None, since: datetime | None = None
 ) -> list[dict[str, Any]]:
     """Dev source: the CSV sample, same column map and filters as the DB source. Blank cells are None."""
     cmap = cmap or column_map()
@@ -220,7 +230,8 @@ def read_csv(
     with path.open(encoding="utf-8-sig", newline="") as f:
         for raw in csv.DictReader(f):
             r = to_logical({k: (v.strip() or None) if isinstance(v, str) else v for k, v in raw.items()}, cmap)
-            if str(r.get("plant_code") or "") != plant_code:
+            key = "plant_code" if "plant_code" in cmap else "plant_hr_id"
+            if str(r.get(key) or "") != str(plant_code):
                 continue
             if since is not None:
                 updated = as_datetime(r.get("updated_at"))
@@ -230,7 +241,7 @@ def read_csv(
     return out
 
 
-def load_rows(s: Settings, plant_code: str, cmap: Mapping[str, str], since: datetime | None) -> list[dict[str, Any]]:
+def load_rows(s: Settings, plant_code: str | int, cmap: Mapping[str, str], since: datetime | None) -> list[dict[str, Any]]:
     if s.hr_source == "csv":
         if s.environment != "dev":
             raise ProblemError(503, "not-ready", "the csv HR source holds fake people and is for dev only")
@@ -311,6 +322,7 @@ class ApplyResult:
     removed: int = 0
     skipped: int = 0
     errors: list[tuple[int, str]] = field(default_factory=list)
+    reviews: int = 0  # new rows on the HR check list (iot_smm feed)
 
     @property
     def rejected(self) -> int:
@@ -318,10 +330,11 @@ class ApplyResult:
 
     @property
     def summary(self) -> str:
-        return (
+        out = (
             f"{self.added} new, {self.updated} updated, {self.removed} left, {self.skipped} skipped, "
             f"{self.rejected} not mapped"
         )
+        return out + (f", {self.reviews} to check" if self.reviews else "")
 
 
 def apply_rows(
@@ -371,7 +384,7 @@ def apply_rows_detailed(
         emp_no = normalise_emp_no(str(r.get("emp_no") or ""))
         state = row_state(r)
         if not EMP_NO_RE.match(emp_no):
-            res.errors.append((i, f"emp_no {emp_no or '(blank)'} is not 3-20 letters, digits or -"))
+            res.errors.append((i, f"emp_no {emp_no or '(blank)'} must be 5 to 8 digits"))
             continue
         if emp_no in seen:
             res.errors.append((i, f"emp_no {emp_no} is repeated"))
@@ -464,6 +477,12 @@ def apply_rows_detailed(
     return res
 
 
+def open_reviews(session: Session, plant_id: uuid.UUID) -> int:
+    from app.modules.people.models import HrReview
+
+    return len(session.scalars(select(HrReview.id).where(HrReview.plant_id == plant_id, HrReview.status == "open")).all())
+
+
 def sync_plant(session: Session, plant_id: uuid.UUID, mode: Mode = "delta") -> JobOutcome:
     """Job runner for 'hr-sync' (registered in app.modules.org.jobs; the API runs it as delta)."""
     s = get_settings()
@@ -471,10 +490,17 @@ def sync_plant(session: Session, plant_id: uuid.UUID, mode: Mode = "delta") -> J
     if plant is None:
         raise ProblemError(404, "not-found", "plant not found")
     try:
-        cmap = column_map(s.hr_column_map)
+        cmap = column_map(s.hr_column_map, s.hr_preset)
     except ValueError as exc:
         raise ProblemError(503, "not-ready", str(exc)) from exc
     previous = previous_watermark(session, plant_id)
+    if s.hr_preset == "iot_smm":
+        # No updated_at in this feed: every run is a full read of the plant (by its HR number).
+        if plant.hr_id is None:
+            raise ProblemError(503, "not-ready", f"Set the HR number of plant {plant.code} in Admin > Plants")
+        rows = load_rows(s, plant.hr_id, cmap, None)
+        res = hr_iot.apply_iot_rows(session, plant_id, rows)
+        return JobOutcome(summary=res.summary, pending=open_reviews(session, plant_id), mode="full", watermark=None)
     since = delta_since(mode, previous, s.hr_overlap_min)
     rows = load_rows(s, plant.code, cmap, since)
     out = apply_rows(session, plant_id, rows, s.hr_shop_map)

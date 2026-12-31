@@ -57,6 +57,8 @@ export type Request = {
   comments: Comment[];
   /** "Notify someone" steps of its workflow: these roles are notified once it is live. */
   inform?: string[];
+  /** api mode: the server says whether the signed-in person may act on the open step now. */
+  canAct?: boolean;
 };
 
 /** Chains used by seed (demo) requests only. A real request with no workflow is approved at once. */
@@ -111,6 +113,8 @@ export const currentStep = (r: Request) => r.steps.find((s) => s.status === "pen
 export const canAct = (r: Request, p: Person) => {
   const s = currentStep(r);
   if (r.status !== "pending" || !s) return false;
+  // api mode: the server decides for the signed-in person (role switches, people, all-sign, own change).
+  if (isApi() && r.canAct !== undefined && p.id === getMe().id) return r.canAct;
   // Nobody approves their own change, unless nobody else could act on this step
   // (e.g. the central team sent it and the step is the central team's): then the request would be stuck.
   if (p.id === r.submittedBy) {

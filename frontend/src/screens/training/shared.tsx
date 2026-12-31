@@ -41,14 +41,14 @@ export function batchFacts(b: Batch) {
     case "Approval": next = "Results waiting for approval"; action = "See approval"; break;
     case "Done": next = `${passed} of ${b.employeeIds.length} passed`; action = "View results"; break;
   }
-  const step = { Planned: 0, "Pre-test open": 1, Training: 1, "Test open": 2, Scoring: 3, Approval: 4, Done: 5 }[b.status];
+  const step = { Planned: 0, "Pre-test open": 1, Training: 1, "Test open": 2, Scoring: 3, Approval: 4, Done: 5, Cancelled: 0 }[b.status];
   return { t, paper, questions: qs, submitted, next, action, step, progress: b.status === "Test open" || b.status === "Pre-test open" ? submitted / Math.max(1, b.employeeIds.length) : step / 5, toScore, passed, delivered: batchQuestions(paper, b.delivered).length };
 }
 
 
 /** Where a batch is in its four steps. */
 export const STEPS = ["Teach", "Test", "Evaluate", "Approve"] as const;
-export const stepOf = (b: Batch) => ({ Planned: 0, Training: 0, "Pre-test open": 0, "Test open": 1, Scoring: 2, Approval: 3, Done: 4 }[b.status]);
+export const stepOf = (b: Batch) => ({ Planned: 0, Training: 0, "Pre-test open": 0, "Test open": 1, Scoring: 2, Approval: 3, Done: 4, Cancelled: 0 }[b.status]);
 export function StepDots({ b }: { b: Batch }) {
   const n = stepOf(b);
   return (

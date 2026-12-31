@@ -241,7 +241,7 @@ export function ScheduleEditor({ t, start, value, onChange, lockedSub, taken = [
               const locked = !!lockedSub?.(s);
               const [bg, fg] = tone(s);
               return (
-                <span key={s} draggable={!locked} onDragStart={(e) => { e.dataTransfer.setData("text/plain", JSON.stringify({ sub: s })); e.dataTransfer.effectAllowed = "copy"; }} data-sub={s}
+                <span key={s} draggable={!locked} onDragStart={(e) => { e.dataTransfer.setData("text/plain", JSON.stringify({ sub: s })); e.dataTransfer.effectAllowed = "copyMove"; }} /* the day cells ask for "move": "copy" alone was refused, so a removed sub-topic could not be dragged back (issue 21) */ data-sub={s}
                   className={cn("inline-flex h-9 items-center gap-1.5 rounded-full pr-1.5 pl-2 font-semibold", !locked && "cursor-grab active:cursor-grabbing")} style={{ background: `var(--${bg})`, color: `var(--${fg})` }}>
                   {locked ? <Check className="size-4" strokeWidth={3} /> : <GripVertical className="size-4 opacity-60" />}{s}
                   <span className={cn("rounded-full px-2 text-[0.8em] leading-[1.7] font-bold", n ? "bg-surface" : "bg-warn text-white")}>{n ? plural(n, "day") : "Not planned"}</span>

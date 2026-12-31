@@ -68,6 +68,7 @@ export const errorText = (e: unknown): string => {
 const etags = new Map<string, string>();
 // /plants/{p}/trainings/{id}/draft and /plants/{p}/trainings/{id} share one tag: the document's.
 const docKey = (path: string) => /^\/plants\/[^/]+\/(trainings|pathways|papers|assessments)\/[^/]+/.exec(path)?.[0] ?? path;
+const isDocPath = (path: string) => { const p = path.split("?")[0]; const k = docKey(p); return p === k || p === `${k}/draft`; };
 /** Last ETag seen for the document at this path (any sub-path of it works). */
 export const etagOf = (path: string): string | undefined => etags.get(docKey(path));
 export const forgetEtag = (path: string): void => void etags.delete(docKey(path));
@@ -191,8 +192,10 @@ export async function call<T>(method: string, path: string, spec: CallSpec = {})
   }
   if (!res.ok) throw await toError(res);
 
+  // Only the document itself (or its /draft) carries the document's tag. A file under it (paper media,
+  // slides) has its own ETag; keeping that one broke the next draft save with a 412 (30 Dec).
   const tag = res.headers.get("ETag");
-  if (tag) etags.set(docKey(path), tag);
+  if (tag && isDocPath(path)) etags.set(docKey(path), tag);
   if (res.status === 204) return undefined as T;
   if (blob) return (await res.blob()) as T;
   const text = await res.text();

@@ -18,7 +18,7 @@ export const useRoster = create<State>((set) => ({
     ASSIGNMENTS.push({ personId, roleId, shopId });
     syncPerson(personId);
     set((s) => ({ v: s.v + 1 })); bumpRoster();
-    logActivity({ verb: "added", what: `a person to ${roleName(roleId)}`, shopId, to: "/masters/roles" });
+    logActivity({ verb: "added", what: `a person to ${roleName(roleId)}`, shopId, to: "/masters" });
     if (isApi()) remoteRoster.add(personId, roleId, shopId);
   },
   remove: (personId, roleId, shopId) => {
@@ -27,7 +27,7 @@ export const useRoster = create<State>((set) => ({
     ASSIGNMENTS.splice(i, 1);
     syncPerson(personId);
     set((s) => ({ v: s.v + 1 })); bumpRoster();
-    logActivity({ verb: "removed", what: `a person from ${roleName(roleId)}`, shopId, to: "/masters/roles" });
+    logActivity({ verb: "removed", what: `a person from ${roleName(roleId)}`, shopId, to: "/masters" });
     if (isApi()) remoteRoster.remove(personId, roleId, shopId);
   },
 }));

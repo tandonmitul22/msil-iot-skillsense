@@ -166,9 +166,9 @@ def test_no_draw_asks_taught_topics_and_general() -> None:
 
 def test_draw_picks_per_topic_and_is_stable() -> None:
     draw = Draw(on=True, per_topic={"Torque": 2, "Clamp": 1, "": 1})
-    a = s.draw_questions(BANK, draw, None, "emp-1")
+    a = s.draw_questions(BANK, draw, None, "100001")
     assert [x.subtopic for x in a] == ["Torque", "Torque", "Clamp", None]
-    assert a == s.draw_questions(BANK, draw, None, "emp-1")
+    assert a == s.draw_questions(BANK, draw, None, "100001")
     assert s.draw_total(BANK, draw) == 4
     assert s.draw_total(BANK, None) == 11
 
@@ -298,3 +298,27 @@ def test_checklist_issues() -> None:
 def test_answer_key_is_stripped() -> None:
     out = s.strip_answer_key(mk(okng="NG", answer_key="because"))
     assert "correct" not in out and "okng" not in out and "answer_key" not in out and out["text"] == "Torque?"
+
+
+# ---------------------------------------------------------------- issue 41: total marks (B2), picture options (B3)
+def test_total_marks_fixed_paper() -> None:
+    qs = [mk(question_key=f"q{i}", text=f"T{i}", marks=2) for i in range(3)]
+    assert blocks({"questions": qs, "draw": {"on": False, "per_topic": {}, "total_marks": 10}}, ["Torque"]) == [
+        "Questions add up to 6 marks, not the total of 10"
+    ]
+    assert blocks({"questions": qs, "draw": {"on": False, "per_topic": {}, "total_marks": 6}}, ["Torque"]) == []
+    assert blocks({"questions": qs, "draw": {"on": False, "per_topic": {}, "total_marks": 0}}, ["Torque"]) == []
+
+
+def test_total_marks_bank_range() -> None:
+    qs = [mk(question_key="a", text="A", marks=2), mk(question_key="b", text="B", marks=3)]
+    content = {"questions": qs, "draw": {"on": True, "per_topic": {"Torque": 1}, "total_marks": 2}}
+    assert s.marks_range(content) == (2, 3)
+    assert any("2 to 3 marks" in m for m in blocks(content, ["Torque"]))
+
+
+def test_picture_only_option_counts() -> None:
+    q1 = mk(options=["", "b"], option_images=["/x/a.png", None], correct=[0])
+    assert blocks({"questions": [q1]}, ["Torque"]) == []
+    q2 = mk(options=["", ""], option_images=["/x/a.png", "/x/a.png"], correct=[0])
+    assert "Q1: two options are the same" in blocks({"questions": [q2]}, ["Torque"])

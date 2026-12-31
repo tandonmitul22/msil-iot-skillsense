@@ -48,8 +48,9 @@ export async function loadOrg(): Promise<OrgSession> {
 
   // A plant or enterprise role (shop_id null) counts in every shop of the plant.
   const allShops = SHOPS.map((s) => s.id);
+  const wide = new Set(roles.filter((x) => x.scope === "Plant" || x.scope === "Enterprise").map((x) => x.id)); // held in the first shop, counts in all
   const assignments: Assignment[] = userRoles.flatMap((r) =>
-    (r.shop_id ? [shopKeys.fromApi(r.shop_id)] : allShops).map((shopId) => ({ personId: r.user_id, roleId: roleKeys.fromApi(r.role_id), shopId })));
+    (r.shop_id && !wide.has(r.role_id) ? [shopKeys.fromApi(r.shop_id)] : allShops).map((shopId) => ({ personId: r.user_id, roleId: roleKeys.fromApi(r.role_id), shopId })));
   rosterIds.clear();
   userRoles.forEach((r) => rosterIds.set(rosterKey(r.user_id, roleKeys.fromApi(r.role_id), r.shop_id ? shopKeys.fromApi(r.shop_id) : null), r.id));
   replace(ASSIGNMENTS, assignments);

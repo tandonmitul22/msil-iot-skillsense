@@ -11,7 +11,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import Date, ForeignKey, Integer, Numeric, Text
+from sqlalchemy import Date, ForeignKey, Integer, Numeric, Text, func
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -37,7 +37,7 @@ class Employee(PlantScoped, SoftDelete, Base):
     emp_no: Mapped[str] = mapped_column(Text)
     name: Mapped[str] = mapped_column(Text)
     category_id: Mapped[uuid.UUID] = mapped_column(UUIDT)
-    shift: Mapped[str] = mapped_column(Text)
+    shift: Mapped[str | None] = mapped_column(Text)  # NULL = not set yet (HR has no shift, 0016)
     intake_batch_id: Mapped[uuid.UUID | None] = mapped_column(UUIDT, ForeignKey("intake_batch.id"))
     source: Mapped[str] = mapped_column(Text)
     joined_at: Mapped[datetime] = mapped_column(TSTZ)
@@ -45,6 +45,7 @@ class Employee(PlantScoped, SoftDelete, Base):
     pathway_hold_at: Mapped[datetime | None] = mapped_column(TSTZ)
     pending_request_id: Mapped[uuid.UUID | None] = mapped_column(UUIDT)
     photo_path: Mapped[str | None] = mapped_column(Text)
+    hr_temp_id: Mapped[str | None] = mapped_column(Text)  # temporary HR ID (T-...) the person came in with
 
 
 class EmployeeOverride(PlantScoped, SoftDelete, Base):
@@ -118,3 +119,25 @@ class EmployeeHistory(PlantScoped, Base):
     kind: Mapped[str] = mapped_column(Text)
     title: Mapped[str] = mapped_column(Text)
     place: Mapped[str | None] = mapped_column(Text)
+
+
+class HrReview(Base):
+    """A row the HR sync could not decide (0016): unknown status, shop or category, an unsure match, an ID clash."""
+
+    __tablename__ = "hr_review"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUIDT, primary_key=True, default=uuid.uuid4)
+    plant_id: Mapped[uuid.UUID] = mapped_column(UUIDT)
+    shop_id: Mapped[uuid.UUID | None] = mapped_column(UUIDT)
+    kind: Mapped[str] = mapped_column(Text)  # status | shop | category | match | id_change
+    emp_no: Mapped[str] = mapped_column(Text)
+    employee_id: Mapped[uuid.UUID | None] = mapped_column(UUIDT)
+    candidate_ids: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    row: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    reason: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, default="open")  # open | resolved | ignored
+    resolved_by: Mapped[uuid.UUID | None] = mapped_column(UUIDT)
+    resolved_at: Mapped[datetime | None] = mapped_column(TSTZ)
+    created_at: Mapped[datetime] = mapped_column(TSTZ, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(TSTZ, server_default=func.now(), onupdate=func.now())
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUIDT)

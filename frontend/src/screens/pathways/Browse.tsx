@@ -39,7 +39,8 @@ function BrowseList({ forCat }: { forCat: string }) {
   const groups = PLANTS.flatMap((p) => SHOPS.filter((s) => s.plantId === p.id).map((s) => ({ p, s, rows: shown.filter((l) => l.shop.id === s.id) }))).filter((g) => g.rows.length);
   const open = (key: string) => navigate(`/pathways/browse?view=${encodeURIComponent(key)}${forCat ? `&for=${encodeURIComponent(forCat)}` : ""}`);
   return (
-    <Page crumbs={[{ label: "Pathways", to: "/pathways" }, { label: "Browse pathways" }]} title="Browse pathways" icon={<Route />}>
+    <Page crumbs={[{ label: "Pathways", to: "/pathways" }, { label: "Browse pathways" }]} title="Browse pathways" icon={<Route />}
+      actions={<Button variant="ghost" onClick={() => navigate(forCat ? `/pathways?new=1&cat=${encodeURIComponent(forCat)}` : "/pathways")}><ArrowLeft /> Back</Button>}>
       <div className="flex w-full flex-col gap-4">
         <div className="grid grid-cols-[1fr_180px_180px_200px_auto] gap-2">
           <label className="relative"><Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-fg-3" /><Input value={f.q} onChange={(e) => set({ q: e.target.value })} onKeyDown={onEnter(F.apply)} placeholder="Shop or category" className="rounded-full pl-9" /></label>

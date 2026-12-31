@@ -483,7 +483,7 @@ def start_ojt(
             kind="new",
             start_on=today(),
             days=1,
-            shift=emp.shift,
+            shift=emp.shift or "",
             venue=f"Station {station_code}",
             evaluator_id=_line_incharge_user(session, plant_id, seat.shop_id, seat.group_code),
             status="Planned",

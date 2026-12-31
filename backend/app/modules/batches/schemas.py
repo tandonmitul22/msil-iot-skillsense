@@ -9,7 +9,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 ShareMode = Literal["devices", "desk", "paper", "screen"]
-BatchStatus = Literal["planned", "pre_test_open", "training", "test_open", "scoring", "approval", "done"]
+BatchStatus = Literal["planned", "pre_test_open", "training", "test_open", "scoring", "approval", "done", "cancelled"]
 RoleCode = str
 
 
@@ -125,6 +125,10 @@ class ApproveInput(In):
     note: str | None = Field(default=None, max_length=2000)
 
 
+class CancelInput(In):
+    reason: str = Field(min_length=1, max_length=500)
+
+
 class NoteInput(In):
     note: str = Field(min_length=1, max_length=2000)
 
@@ -155,6 +159,20 @@ class Decision(Out):
     at: datetime | None = None
 
 
+TestState = Literal[
+    "not_joined", "waiting", "present", "answering", "submitted", "scored", "to_mark", "not_submitted", "absent"
+]
+
+
+class AutoScore(Out):
+    pct: float
+    passed: bool | None = Field(default=None, serialization_alias="pass", validation_alias="pass")
+    pending: int = 0
+    subs: dict[str, float] = Field(default_factory=dict)
+    marks_got: float | None = None
+    marks_total: float | None = None
+
+
 class BatchMember(Out):
     employee_id: uuid.UUID
     station_code: str | None = None
@@ -169,6 +187,10 @@ class BatchMember(Out):
     edited: bool = False
     attempt_id: uuid.UUID | None = None
     attempt_status: Literal["answering", "submitted"] | None = None
+    # Issue 42/38: roll call of the shown test (None = no roll call), the status chain, the server's score.
+    present: bool | None = None
+    test_state: TestState | None = None
+    auto_score: AutoScore | None = None
 
 
 class TakenScore(Out):
@@ -186,6 +208,7 @@ class TakenTest(Out):
     at: datetime
     share_mode: ShareMode | None = None
     limit_min: int | None = None
+    present_ids: list[uuid.UUID] | None = None  # the evaluator's roll call (None: no roll call)
     scores: list[TakenScore]
 
 

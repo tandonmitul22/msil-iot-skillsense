@@ -51,6 +51,7 @@ export const toRequest = (r: S.ApprovalRequest): Request => ({
   status: r.status,
   comments: (r.comments ?? []).map(toComment),
   inform: r.inform_role_codes,
+  canAct: r.can_act,
 });
 
 export async function loadApprovals(): Promise<{ list: Request[] }> {

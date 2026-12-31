@@ -6,6 +6,7 @@ No FastAPI here. The server clock is the only clock: every response carries serv
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -28,7 +29,7 @@ from app.modules.batches import rules as rl
 from app.modules.batches import service as bsvc
 from app.modules.batches.models import Batch, BatchMember
 from app.modules.exam import attempts as adb
-from app.modules.exam.models import Attempt, AttemptAnswer, ExamSession
+from app.modules.exam.models import Attempt, AttemptAnswer, ExamCheckin, ExamSession
 from app.modules.org.access import forbidden, is_trainee, plant_of
 from app.modules.org.paging import paginate
 from app.modules.papers.common import Actor
@@ -78,10 +79,31 @@ def session_view(session: Session, es: ExamSession, now: datetime) -> dict[str, 
         "paper": paper,
         "join_url": join_url(es),
         "server_time": now.isoformat(),
+        "started_at": _iso(es.started_at),
+        "code": session_code(es.id),
+        "evaluator_name": evaluator_name(session, es),
     }
 
 
-def _question_view(q: rl.Question, image: str | None) -> dict[str, Any]:
+def session_code(session_id: uuid.UUID) -> str:
+    """The 4-digit test code under the QR (same rule as auth.service.test_code and the app's testCode())."""
+    return f"{int(session_id.hex[-8:], 16) % 10000:04d}"
+
+
+def evaluator_name(session: Session, es: ExamSession) -> str | None:
+    """Who the trainee waits for: the batch's (or run's) named evaluator, else whoever opened the test."""
+    who: uuid.UUID | None = None
+    if es.batch_id is not None:
+        b = session.get(Batch, es.batch_id)
+        who = b.evaluator_id if b is not None else None
+    elif es.run_id is not None:
+        r = session.get(AssessmentRun, es.run_id)
+        who = r.evaluator_id if r is not None else None
+    who = who or es.created_by
+    return reads.user_names(session, [who]).get(who) if who else None
+
+
+def _question_view(q: rl.Question, image: str | None, paper: reads.PaperInfo | None = None) -> dict[str, Any]:
     """A drawn question WITHOUT its answer key (no `correct`, no OK/NG key, no model answer)."""
     return {
         "question_key": q.key,
@@ -91,6 +113,9 @@ def _question_view(q: rl.Question, image: str | None) -> dict[str, Any]:
         "marks": q.marks,
         "subtopic": q.subtopic,
         "image_url": image,
+        "audio_url": paper.audio.get(q.key) if paper else None,
+        "option_images": list(paper.option_images.get(q.key, [])) if paper else [],
+        "option_audio": list(paper.option_audio.get(q.key, [])) if paper else [],
     }
 
 
@@ -122,7 +147,7 @@ def attempt_view(
         "submit_reason": at.submit_reason,
         "server_time": now.isoformat(),
         "remaining_seconds": rl.remaining_seconds(at.deadline_at, now) if at.status == "Answering" else 0,
-        "questions": [_question_view(q, images.get(q.key)) for q in adb.questions_of(paper, at)],
+        "questions": [_question_view(q, images.get(q.key), paper) for q in adb.questions_of(paper, at)],
         "answers": [_answer_view(a) for a in answers.values()],
     }
 
@@ -335,6 +360,8 @@ def open_batch_session(
     if b.status not in ("Planned", "Training", "Test open"):
         raise ProblemError(409, "conflict", f"No test can open while the batch is {rl.STATUS_TO_API[b.status]}")
     ld = bsvc.load(session, b)
+    if ld.t.no_eval:  # issue 24: no evaluation, no test (only Teach and attendance)
+        raise ProblemError(409, "no-evaluation", "This training has no evaluation, so it has no test")
     pre = rl.pre_pending(ld.state, ld.t)
     if ld.t.needs_paper and ld.paper is None:
         raise ProblemError(409, "paper-missing", f"No live paper for {ld.t.name} yet: the test waits for it")
@@ -566,6 +593,7 @@ def start_attempt(
         return Started(attempt_view(paper, mine, adb.answers_of(session, [mine.id])[mine.id], now), False)
     if es.status != "open":
         raise ProblemError(409, "session-closed", "The session is closed")
+    _gate(session, es, emp)
     if es.run_id is not None:
         return _start_run_attempt(session, user, es, emp, paper, now)
     b = _batch_of(session, es)
@@ -793,6 +821,7 @@ def submit_attempt(
         session.flush()
         _store_run_score(session, es, at, bsvc._by(user))
     out = receipt(at, adb.answers_of(session, [at.id])[at.id])
+    out["session_closed"] = _auto_close(session, es, now) or es.status == "closed"
     idem.finish(session, plant_id=plant_id, user_id=user.user_id, key=key, status_code=200, body=out)
     return 200, out, False
 
@@ -827,12 +856,22 @@ def sweep_deadlines(session: Session, *, now: datetime | None = None, plant_id: 
 
 
 # ---------------------------------------------------------------- marks and results
+def _marks_sum(session: Session, es: ExamSession, at: Attempt) -> dict[str, Any]:
+    """B2.6: marks got and the paper's total (the total set on the paper, else the sum of the questions asked)."""
+    paper = _paper(session, es)
+    rows = _question_marks(paper, at, adb.answers_of(session, [at.id])[at.id])
+    asked = sum(t for _, _, t in rows)
+    total = paper.draw.total_marks if paper is not None and paper.draw is not None else None
+    return {"marks_got": round(sum(g for _, g, _ in rows), 2), "marks_total": float(total) if total else asked}
+
+
 def _result(session: Session, es: ExamSession, at: Attempt) -> dict[str, Any]:
     if es.run_id is not None:
         # Assessment run: pass / not yet is decided over all tests of the run (assessments.math final_of).
         raw = adb.raw_score(_paper(session, es), at, adb.answers_of(session, [at.id])[at.id])
         done = at.status == "Submitted"
         return {
+            **_marks_sum(session, es, at),
             "attempt_id": str(at.id),
             "pct": raw.pct if done else None,
             "pass": None,
@@ -846,6 +885,7 @@ def _result(session: Session, es: ExamSession, at: Attempt) -> dict[str, Any]:
     raw = adb.raw_score(_paper(session, es), at, adb.answers_of(session, [at.id])[at.id])
     s = rl.judge(tr.rules, raw, pre=at.phase == "pre")
     return {
+        **_marks_sum(session, es, at),
         "attempt_id": str(at.id),
         "pct": s.pct if at.status == "Submitted" else None,
         "pass": s.passed if at.status == "Submitted" else None,
@@ -936,3 +976,331 @@ def set_marks(
         m.score_edited = bool(changed) or m.manual_pct is not None
     session.flush()
     return _result(session, es, at)
+
+
+# ---------------------------------------------------------------- check-in, roll call, start (issue 42)
+EMP_NO_RE = re.compile(r"^\d{5,8}$")
+
+
+def _members_es(session: Session, es: ExamSession) -> list[uuid.UUID]:
+    """The people of the session's batch (moved-out people excluded) or assessment run."""
+    if es.batch_id is not None:
+        return list(
+            session.scalars(
+                sa.select(BatchMember.employee_id).where(
+                    BatchMember.batch_id == es.batch_id,
+                    BatchMember.deleted_at.is_(None),
+                    BatchMember.moved_to_batch_id.is_(None),
+                )
+            )
+        )
+    return asvc.members(session, _run_of(session, es))
+
+
+def _checkins(session: Session, es: ExamSession) -> dict[str, ExamCheckin]:
+    rows = session.scalars(sa.select(ExamCheckin).where(ExamCheckin.session_id == es.id))
+    return {str(c.employee_id): c for c in rows}
+
+
+def _checkin_of(session: Session, es: ExamSession, emp: uuid.UUID, *, lock: bool = False) -> ExamCheckin | None:
+    stmt = sa.select(ExamCheckin).where(ExamCheckin.session_id == es.id, ExamCheckin.employee_id == emp)
+    if lock:
+        stmt = stmt.with_for_update()
+    return session.scalars(stmt).first()
+
+
+def _ensure_checkin(session: Session, es: ExamSession, emp: uuid.UUID, user: CurrentUser | None) -> ExamCheckin:
+    ci = _checkin_of(session, es, emp, lock=True)
+    if ci is not None:
+        return ci
+    ci = ExamCheckin(
+        id=uuid.uuid4(), plant_id=es.plant_id, session_id=es.id, employee_id=emp, present=False, created_by=bsvc._by(user)
+    )
+    try:
+        with session.begin_nested():
+            session.add(ci)
+            session.flush()
+    except IntegrityError:  # a second check-in raced this one
+        won = _checkin_of(session, es, emp, lock=True)
+        if won is None:
+            raise
+        return won
+    return ci
+
+
+def _gate(session: Session, es: ExamSession, emp: uuid.UUID) -> None:
+    """A NEW attempt of a test in the app needs the evaluator's roll call (present) and Start test."""
+    if es.share_mode in rl.MANUAL_MODES:
+        return
+    ci = _checkin_of(session, es, emp)
+    who = evaluator_name(session, es) or "the evaluator"
+    if ci is None or not ci.present:
+        raise ProblemError(409, "not-present", f"{who} has not marked you present yet")
+    if es.started_at is None:
+        raise ProblemError(409, "not-started", f"Waiting for {who} to start")
+
+
+def _auto_close(session: Session, es: ExamSession, now: datetime) -> bool:
+    """Issue 42 step 11: when everyone marked present has submitted, the test closes by itself."""
+    if es.status != "open" or es.started_at is None:
+        return False
+    present = {k for k, c in _checkins(session, es).items() if c.present}
+    if not present:
+        return False
+    atts = adb.open_attempts(session, es.id)
+    if any(e not in atts or atts[e].status != "Submitted" for e in present):
+        return False
+    close_session(session, None, es.plant_id, es.id, now=now)
+    return True
+
+
+def _title(session: Session, es: ExamSession) -> str:
+    if es.batch_id is not None:
+        b = session.get(Batch, es.batch_id)
+        name = b.name if b is not None else "Test"
+        return f"{name} · Pre-test" if es.phase == "pre" else name
+    run = session.get(AssessmentRun, es.run_id) if es.run_id else None
+    return f"{run.name} · Test {(es.test_index or 0) + 1}" if run is not None else "Test"
+
+
+def checkin_view(session: Session, es: ExamSession, emp: uuid.UUID, ci: ExamCheckin | None, now: datetime) -> dict[str, Any]:
+    from app.modules.people.models import Employee
+
+    e = session.get(Employee, emp)
+    att = adb.open_attempts(session, es.id).get(str(emp))
+    if att is not None:
+        state = "answering" if att.status == "Answering" and es.status == "open" else "submitted"
+    elif es.status != "open":
+        state = "closed"
+    elif ci is not None and ci.present and es.started_at is not None:
+        state = "ready"
+    else:
+        state = "waiting"
+    return {
+        "session_id": str(es.id),
+        "employee_id": str(emp),
+        "emp_no": e.emp_no if e is not None else "",
+        "name": e.name if e is not None else "",
+        "title": _title(session, es),
+        "evaluator_name": evaluator_name(session, es),
+        "joined_at": _iso(ci.joined_at) if ci is not None else None,
+        "present": bool(ci and ci.present),
+        "state": state,
+        "attempt_id": str(att.id) if att is not None else None,
+        "limit_min": es.limit_min,
+        "share_mode": es.share_mode,
+        "server_time": now.isoformat(),
+    }
+
+
+def _not_member(emp_no: str, es: ExamSession) -> ProblemError:
+    return forbidden(f"Employee {emp_no} is not in this {'batch' if es.batch_id else 'test'}. Ask the evaluator.")
+
+
+def _by_code(session: Session, plant_id: uuid.UUID, code: str, emp: uuid.UUID) -> ExamSession:
+    rows = session.scalars(
+        sa.select(ExamSession).where(
+            ExamSession.plant_id == plant_id, ExamSession.status == "open", ExamSession.share_mode == "devices"
+        )
+    ).all()
+    hits = [es for es in rows if session_code(es.id) == code]
+    for es in hits:
+        if _member_es(session, es, emp):
+            return es
+    if hits:
+        return hits[0]
+    raise ProblemError(404, "not-found", f"No test is open with code {code}")
+
+
+def check_in(
+    session: Session,
+    user: CurrentUser,
+    plant_id: uuid.UUID,
+    code: str | None,
+    session_id: uuid.UUID | None,
+    emp_no: str | None,
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """POST /exam-check-ins. A trainee (phone): the test code (or session id). The evaluator's desktop: the session
+    and the employee ID typed by the trainee. Sets joined_at once; never marks present (the evaluator does)."""
+    from app.modules.people.models import Employee
+
+    now = now or utcnow()
+    plant_of(user, plant_id)
+    if is_trainee(user):
+        emp = uuid.UUID(user.user_id)
+        if session_id is not None:
+            es = get_session_row(session, plant_id, session_id)
+        elif code:
+            es = _by_code(session, plant_id, code.strip(), emp)
+        else:
+            raise ProblemError(422, "validation-failed", "The test code is required")
+        if not _member_es(session, es, emp):
+            e = session.get(Employee, emp)
+            raise _not_member(e.emp_no if e is not None else "", es)
+    else:
+        if session_id is None or not emp_no:
+            raise ProblemError(422, "validation-failed", "session_id and emp_no are required")
+        no = emp_no.strip()
+        if not EMP_NO_RE.match(no):
+            raise ProblemError(422, "validation-failed", "The employee ID is 5 to 8 digits")
+        es = get_session_row(session, plant_id, session_id)
+        _staff_es(session, user, es)
+        e = session.scalars(
+            sa.select(Employee).where(Employee.plant_id == plant_id, Employee.emp_no == no, Employee.deleted_at.is_(None))
+        ).first()
+        if e is None or not _member_es(session, es, e.id):
+            raise _not_member(no, es)
+        emp = e.id
+    if es.status != "open":
+        raise ProblemError(409, "session-closed", "This test is closed.")
+    if es.share_mode in rl.MANUAL_MODES:
+        raise ProblemError(409, "conflict", "This test is on paper or on the screen")
+    ci = _ensure_checkin(session, es, emp, user)
+    if ci.joined_at is None:
+        ci.joined_at = now
+    session.flush()
+    return checkin_view(session, es, emp, ci, now)
+
+
+def check_in_status(
+    session: Session, user: CurrentUser, plant_id: uuid.UUID, session_id: uuid.UUID, employee_id: uuid.UUID
+) -> dict[str, Any]:
+    """GET .../check-ins/{employee_id}: the phone polls it while waiting for Start."""
+    now = utcnow()
+    plant_of(user, plant_id)
+    es = get_session_row(session, plant_id, session_id)
+    if is_trainee(user):
+        if user.user_id != str(employee_id):
+            raise forbidden("not your check-in")
+        if not _member_es(session, es, employee_id):
+            raise forbidden("not in this batch" if es.batch_id else "not in this test")
+    else:
+        _staff_es(session, user, es)
+    return checkin_view(session, es, employee_id, _checkin_of(session, es, employee_id), now)
+
+
+def roster_view(session: Session, es: ExamSession, now: datetime) -> dict[str, Any]:
+    from app.modules.people.models import Employee
+
+    ids = _members_es(session, es)
+    emps = {e.id: e for e in session.scalars(sa.select(Employee).where(Employee.id.in_(ids)))} if ids else {}
+    cis = _checkins(session, es)
+    atts = adb.open_attempts(session, es.id)
+    answers = adb.answers_of(session, [a.id for a in atts.values()])
+    rows = []
+    for eid in sorted(ids, key=lambda x: emps[x].emp_no if x in emps else ""):
+        k = str(eid)
+        ci, at = cis.get(k), atts.get(k)
+        if at is not None:
+            state = "answering" if at.status == "Answering" else "submitted"
+        elif ci is not None and ci.present:
+            state = "present"
+        elif ci is not None and ci.joined_at is not None:
+            state = "waiting"
+        else:
+            state = "not_joined"
+        e = emps.get(eid)
+        rows.append(
+            {
+                "employee_id": k,
+                "emp_no": e.emp_no if e is not None else "",
+                "name": e.name if e is not None else "",
+                "state": state,
+                "joined_at": _iso(ci.joined_at) if ci is not None else None,
+                "present": bool(ci and ci.present),
+                "attempt_id": str(at.id) if at is not None else None,
+                "answered": sum(1 for x in answers[at.id].values() if _answered(x)) if at is not None else 0,
+                "total": len(at.question_keys or []) if at is not None else 0,
+                "started_at": _iso(at.started_at) if at is not None else None,
+                "deadline_at": _iso(at.deadline_at) if at is not None else None,
+                "submitted_at": _iso(at.submitted_at) if at is not None else None,
+            }
+        )
+    states = [r["state"] for r in rows]
+    counts = {
+        "members": len(rows),
+        "joined": sum(1 for r in rows if r["joined_at"] is not None or r["attempt_id"] is not None),
+        "present": sum(1 for r in rows if r["present"]),
+        "answering": states.count("answering"),
+        "submitted": states.count("submitted"),
+    }
+    return {"session": session_view(session, es, now), "counts": counts, "rows": rows}
+
+
+def roster(session: Session, user: CurrentUser, plant_id: uuid.UUID, session_id: uuid.UUID) -> dict[str, Any]:
+    """GET .../roster: the evaluator's live list (joined, waiting, present, answering, submitted)."""
+    plant_of(user, plant_id)
+    es = get_session_row(session, plant_id, session_id)
+    if is_trainee(user):
+        raise forbidden("staff only")
+    _staff_es(session, user, es)
+    return roster_view(session, es, utcnow())
+
+
+def set_attendance(
+    session: Session,
+    user: CurrentUser,
+    plant_id: uuid.UUID,
+    session_id: uuid.UUID,
+    present: Sequence[uuid.UUID],
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """PUT .../attendance: the evaluator's roll call, the whole present set. No auto attendance (issue 22)."""
+    now = now or utcnow()
+    plant_of(user, plant_id)
+    es = get_session_row(session, plant_id, session_id, lock=True)
+    if is_trainee(user):
+        raise forbidden("staff only")
+    _staff_es(session, user, es)
+    if es.status != "open":
+        raise ProblemError(409, "session-closed", "This test is closed.")
+    members = set(_members_es(session, es))
+    want = set(present)
+    if want - members:
+        raise ProblemError(422, "validation-failed", "Some people are not in this test")
+    cis = _checkins(session, es)
+    atts = adb.open_attempts(session, es.id)
+    for eid in members - want:
+        ci = cis.get(str(eid))
+        if ci is not None and ci.present and str(eid) in atts:
+            from app.modules.people.models import Employee
+
+            e = session.get(Employee, eid)
+            raise ProblemError(409, "has-started", f"{e.name if e else 'This person'} has started the test")
+    by = bsvc._by(user)
+    for eid in members:
+        ci = cis.get(str(eid))
+        if eid in want:
+            ci = ci or _ensure_checkin(session, es, eid, user)
+            if not ci.present:
+                ci.present, ci.marked_at, ci.marked_by = True, now, by
+        elif ci is not None and ci.present:
+            ci.present, ci.marked_at, ci.marked_by = False, now, by
+    session.flush()
+    return roster_view(session, es, now)
+
+
+def start_session(
+    session: Session, user: CurrentUser, plant_id: uuid.UUID, session_id: uuid.UUID, *, now: datetime | None = None
+) -> dict[str, Any]:
+    """POST .../start: the test opens for the people marked present. Again: same started_at (200)."""
+    now = now or utcnow()
+    plant_of(user, plant_id)
+    es = get_session_row(session, plant_id, session_id, lock=True)
+    if is_trainee(user):
+        raise forbidden("staff only")
+    _staff_es(session, user, es)
+    if es.status != "open":
+        raise ProblemError(409, "session-closed", "This test is closed.")
+    if es.started_at is None:
+        n = sum(1 for c in _checkins(session, es).values() if c.present)
+        if not n:
+            raise ProblemError(409, "nobody-present", "Mark who is present first")
+        es.started_at = now
+        if es.batch_id is not None:
+            bsvc._event(session, _batch_of(session, es), user, f"Test started for {n} present")
+        session.flush()
+    return session_view(session, es, now)

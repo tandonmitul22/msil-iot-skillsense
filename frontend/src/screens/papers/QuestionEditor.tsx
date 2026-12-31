@@ -6,8 +6,9 @@ import { uid } from "@/lib/util";
 import { toast } from "@/store/core";
 import { translate, type QType } from "@/store/ai";
 import { blankQuestion, type PaperDoc, type PaperIssue, type PaperKind, type Question } from "@/store/content";
-import { Badge, Button, Checkbox, EmptyState, Segmented, Select, Stepper, Textarea, buttonClass } from "@/ui";
+import { Badge, Button, Checkbox, EmptyState, Segmented, Select, Stepper, Textarea } from "@/ui";
 import { Dialog, HoldButton, Menu } from "@/ui/overlay";
+import { MediaAudio, MediaImage, OptionMedia, PicturePicker, SoundPicker } from "./Media";
 
 export const TYPE_META: Record<QType, { label: string; icon: typeof CircleDot }> = {
   single: { label: "One answer", icon: CircleDot },
@@ -17,7 +18,7 @@ export const TYPE_META: Record<QType, { label: string; icon: typeof CircleDot }>
 };
 
 /** `sel` = the question open in the edit pop-up (null = none). `toolbar` = paper-level controls on the bar. */
-type Props = { paper: PaperDoc; subtopics: string[]; issues: PaperIssue[]; locked: boolean; onChange: (p: PaperDoc) => void; emptyActions?: ReactNode; sel: string | null; setSel: (id: string | null) => void; kind?: PaperKind; toolbar?: ReactNode };
+type Props = { paper: PaperDoc; subtopics: string[]; issues: PaperIssue[]; locked: boolean; onChange: (p: PaperDoc) => void; emptyActions?: ReactNode; sel: string | null; setSel: (id: string | null) => void; kind?: PaperKind; toolbar?: ReactNode; mediaKey?: string };
 
 /** Translations of a question, with a legacy "operator text" shown as its Hinglish translation. */
 const translationsOf = (q: Question): Partial<Record<Lang, string>> => ({ ...(q.opText.trim() && q.lang !== "Hinglish" && q.opText !== q.text ? { Hinglish: q.opText } : {}), ...q.tr });
@@ -25,7 +26,7 @@ const translationsOf = (q: Question): Partial<Record<Lang, string>> => ({ ...(q.
 /** The paper as one simple list, like the printed paper: each question a card that shows what the trainee sees,
     its right answer, sub-topic and marks. Edit opens the question in a pop-up. `kind = "okng"`: an OK/NG paper of
     check points (no answers, no marks; the evaluator marks each point OK or NG). */
-export function QuestionEditor({ paper, subtopics, issues, locked, onChange, emptyActions, sel, setSel, kind = "test", toolbar }: Props) {
+export function QuestionEditor({ paper, subtopics, issues, locked, onChange, emptyActions, sel, setSel, kind = "test", toolbar, mediaKey }: Props) {
   const all = paper.questions;
   const okng = kind === "okng";
   const qi = all.findIndex((x) => x.id === sel);
@@ -67,7 +68,7 @@ export function QuestionEditor({ paper, subtopics, issues, locked, onChange, emp
         </ol>
       )}
       {q && !locked && (
-        <EditDialog q={q} n={qi + 1} okng={okng} subtopics={subtopics} problems={issues.filter((is) => is.qId === q.id)}
+        <EditDialog q={q} n={qi + 1} okng={okng} mediaKey={mediaKey} subtopics={subtopics} problems={issues.filter((is) => is.qId === q.id)}
           onChange={(p) => setQ(q.id, p)} onClose={() => setSel(null)} onDuplicate={() => dup(q.id)} onDelete={() => remove(q.id)} />
       )}
     </div>
@@ -98,15 +99,17 @@ function QuestionCard({ q, n, okng, problems, locked, first, last, onEdit, onMov
           <Button size="sm" onClick={onEdit}><Pencil /> Edit</Button>
         </>}
       </div>
-      {q.input === "Image" && q.image && <img src={q.image} alt="" className="h-28 self-start rounded-[12px] bg-subtle object-contain" />}
-      {q.input === "Audio" && <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-subtle px-3 py-1 font-semibold text-fg-2"><Mic className="size-4" /> Sound clip</span>}
+      {q.input === "Image" && q.image && <MediaImage url={q.image} className="h-28 min-w-28 self-start" />}
+      {q.input === "Audio" && (q.audio ? <MediaAudio url={q.audio} className="w-72" /> : <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-subtle px-3 py-1 font-semibold text-fg-2"><Mic className="size-4" /> No sound clip yet</span>)}
       <p className="text-[1.125em] leading-snug font-semibold">{q.text || <span className="text-fg-3">No text yet</span>}</p>
       {!okng && choice && (
         <ul className="grid grid-cols-2 gap-1.5">
           {q.options.map((o, i) => { const ok = q.correct.includes(i); return (
             <li key={i} className={cn("flex items-center gap-2 rounded-[12px] px-3 py-2", ok ? "bg-ok-soft font-semibold text-ok-ink" : "bg-subtle text-fg-2")}>
               <span className={cn("grid size-6 shrink-0 place-items-center rounded-full text-[12px] font-extrabold", ok ? "bg-ok text-white" : "bg-surface text-fg-3")}>{ok ? <Check className="size-3.5" strokeWidth={3} /> : String.fromCharCode(65 + i)}</span>
-              {o || <span className="text-fg-3">Empty</span>}
+              {q.optionImages?.[i] && <MediaImage url={q.optionImages[i]} className="h-10 w-14" />}
+              {o || (!q.optionImages?.[i] && <span className="text-fg-3">Empty</span>)}
+              {q.optionAudio?.[i] && <Mic className="ml-auto size-4 shrink-0" aria-label="Has a sound clip" />}
             </li>
           ); })}
         </ul>
@@ -123,7 +126,7 @@ function QuestionCard({ q, n, okng, problems, locked, first, last, onEdit, onMov
 }
 
 /** Edit one question in a pop-up: its sub-topic and marks on top, then the question, translation and answer. */
-function EditDialog({ q, n, okng, subtopics, problems, onChange, onClose, onDuplicate, onDelete }: { q: Question; n: number; okng: boolean; subtopics: string[]; problems: PaperIssue[]; onChange: (p: Partial<Question>) => void; onClose: () => void; onDuplicate: () => void; onDelete: () => void }) {
+function EditDialog({ q, n, okng, mediaKey, subtopics, problems, onChange, onClose, onDuplicate, onDelete }: { q: Question; n: number; okng: boolean; mediaKey?: string; subtopics: string[]; problems: PaperIssue[]; onChange: (p: Partial<Question>) => void; onClose: () => void; onDuplicate: () => void; onDelete: () => void }) {
   return (
     <Dialog open onClose={onClose} width={880} title={`${okng ? "Check point" : "Question"} ${n}`}
       footer={<>
@@ -138,27 +141,28 @@ function EditDialog({ q, n, okng, subtopics, problems, onChange, onClose, onDupl
           <Select aria-label="Sub-topic" value={q.subtopic ?? ""} onChange={(e) => onChange({ subtopic: e.target.value || undefined })}><option value="">{okng ? "No sub-topic" : "Pick a sub-topic"}</option>{subtopics.map((s) => <option key={s}>{s}</option>)}</Select></div>
         {!okng && <div><div className="t-label mb-1.5">Marks</div><Stepper value={q.marks} min={0} max={20} onChange={(marks) => onChange({ marks })} label="Marks" /></div>}
       </div>
-      <Editor q={q} okng={okng} problems={problems} onChange={onChange} />
+      <Editor q={q} okng={okng} mediaKey={mediaKey} problems={problems} onChange={onChange} />
     </Dialog>
   );
 }
 
-function Editor({ q, okng, problems, onChange }: { q: Question; okng: boolean; problems: PaperIssue[]; onChange: (p: Partial<Question>) => void }) {
+function Editor({ q, okng, mediaKey, problems, onChange }: { q: Question; okng: boolean; mediaKey?: string; problems: PaperIssue[]; onChange: (p: Partial<Question>) => void }) {
   const choice = q.type === "single" || q.type === "multi";
   const toggleCorrect = (i: number) => onChange({ correct: q.type === "single" ? [i] : q.correct.includes(i) ? q.correct.filter((x) => x !== i) : [...q.correct, i].sort() });
-  const readFile = (f: File, key: "image" | "audio") => { const r = new FileReader(); r.onload = () => onChange({ [key]: String(r.result) }); r.readAsDataURL(f); };
+  // Option media follow their option when one is removed.
+  const setOptMedia = (i: number, p: { image?: string | null; audio?: string | null }) => onChange({
+    ...("image" in p ? { optionImages: q.options.map((_, k) => (k === i ? p.image ?? null : q.optionImages?.[k] ?? null)) } : {}),
+    ...("audio" in p ? { optionAudio: q.options.map((_, k) => (k === i ? p.audio ?? null : q.optionAudio?.[k] ?? null)) } : {}),
+  });
+  const dropAt = <T,>(list: T[] | undefined, i: number) => list?.filter((_, k) => k !== i);
   const tr = translationsOf(q);
   const others = LANGS.filter((l) => l !== q.lang);
   const have = others.filter((l) => tr[l] !== undefined);
   const missing = others.filter((l) => tr[l] === undefined);
   // Writing a translation also moves an old "operator text" into the translations.
   const setTr = (next: Partial<Record<Lang, string>>) => onChange({ tr: next, opText: "" });
-  // Local mode simulates a translation; the api build has no translation service, so the button adds an empty
-  // box for the writer to type the other language.
-  const auto = (l: Lang) => {
-    if (!__LOCAL_DATA__) return setTr({ ...tr, [l]: tr[l] ?? "" });
-    setTr({ ...tr, [l]: __LOCAL_DATA__ ? translate(q.text, l, q.lang) : "" }); toast(`Translated to ${l}. Check it.`, { tone: "info" });
-  };
+  // Local mode simulates a translation; the api build has no translation service (issue 29: a placeholder button).
+  const auto = (l: Lang) => { setTr({ ...tr, [l]: translate(q.text, l, q.lang) }); toast(`Translated to ${l}. Check it.`, { tone: "info" }); };
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -183,32 +187,18 @@ function Editor({ q, okng, problems, onChange }: { q: Question; okng: boolean; p
           <span className="ml-auto flex items-center gap-2"><span className="t-label">Written in</span><Select className="w-36" value={q.lang} onChange={(e) => onChange({ lang: e.target.value as Lang })} aria-label="Written in">{LANGS.map((l) => <option key={l}>{l}</option>)}</Select></span>
         </div>
         <div className="flex flex-col gap-3">
-          {q.input === "Image" && (q.image ? (
-            <div className="flex items-start gap-3">
-              <img src={q.image} alt="" className="h-36 rounded-[14px] bg-subtle object-contain" />
-              <div className="flex flex-col gap-2">
-                <label className={cn(buttonClass("secondary", "sm"), "cursor-pointer")}><ImagePlus /> Replace<input type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && readFile(e.target.files[0], "image")} /></label>
-                <Button size="sm" variant="ghost" onClick={() => onChange({ image: undefined })}><X /> Remove</Button>
-              </div>
-            </div>
-          ) : (
-            <label className="flex h-28 cursor-pointer flex-col items-center justify-center gap-1 rounded-[16px] bg-subtle font-semibold text-fg-3 shadow-[inset_0_0_0_1.5px_var(--line-strong)] [border-style:dashed] hover:bg-hover">
-              <ImagePlus className="size-6" /><span>Photo of the part or station</span>
-              <input type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && readFile(e.target.files[0], "image")} />
-            </label>
-          ))}
-          {q.input === "Audio" && (
-            <div className="flex items-center gap-3 rounded-[16px] bg-subtle p-3">
-              {q.audio ? <audio controls src={q.audio} className="h-9 flex-1" /> : <span className="flex-1 font-semibold text-fg-3">No sound clip yet</span>}
-              <label className={cn(buttonClass("secondary", "sm"), "cursor-pointer")}><Mic /> {q.audio ? "Replace" : "Upload"}<input type="file" accept="audio/*" className="hidden" onChange={(e) => e.target.files?.[0] && readFile(e.target.files[0], "audio")} /></label>
-            </div>
-          )}
+          {/* Issues 25, 27: the file goes to the server at once and the draft keeps its URL. */}
+          {q.input === "Image" && <PicturePicker url={q.image} paperKey={mediaKey} onChange={(image) => onChange({ image })} />}
+          {q.input === "Audio" && <SoundPicker url={q.audio} paperKey={mediaKey} onChange={(audio) => onChange({ audio })} />}
           <Textarea value={q.text} onChange={(e) => onChange({ text: e.target.value })} placeholder={okng ? "e.g. Is the trainee aware of all safety rules?" : "Type the question"} className="min-h-[70px] text-[1.125em] font-medium" />
           {/* Translation: one click fills another language; the writer checks and corrects it. */}
           <div className="rounded-[16px] bg-primary-soft/60 p-3">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="flex items-center gap-1.5 font-bold text-primary-text"><Languages className="size-4" />{__LOCAL_DATA__ ? "Translate" : "Other languages"}</span>
-              <span className="ml-auto flex flex-wrap gap-1.5">{missing.map((l) => <Button key={l} size="sm" variant="secondary" disabled={__LOCAL_DATA__ && !q.text.trim()} onClick={() => auto(l)}>{__LOCAL_DATA__ ? `${q.lang} → ${l}` : `+ ${l}`}</Button>)}</span>
+              <span className="flex items-center gap-1.5 font-bold text-primary-text"><Languages className="size-4" />Other languages</span>
+              {/* Issue 29 (user decision): a Translate button only, no translation service yet. The text stays as written. */}
+              <span className="ml-auto flex flex-wrap gap-1.5">{__LOCAL_DATA__
+                ? missing.map((l) => <Button key={l} size="sm" variant="secondary" disabled={!q.text.trim()} onClick={() => auto(l)}>{`${q.lang} → ${l}`}</Button>)
+                : <Button size="sm" variant="secondary" onClick={() => toast("Translation is not set up yet", { tone: "info" })}><Languages /> Translate</Button>}</span>
             </div>
             {have.map((l) => (
               <div key={l} className="mt-3">
@@ -236,7 +226,8 @@ function Editor({ q, okng, problems, onChange }: { q: Question; okng: boolean; p
                       {ok ? <Check className="size-4" strokeWidth={3} /> : String.fromCharCode(65 + i)}
                     </button>
                     <input value={o} onChange={(e) => onChange({ options: q.options.map((x, k) => (k === i ? e.target.value : x)) })} placeholder={`Option ${String.fromCharCode(65 + i)}`} className="h-11 min-w-0 flex-1 bg-transparent font-medium outline-none" />
-                    <Button size="icon-sm" variant="ghost" aria-label="Remove option" disabled={q.options.length <= 2} onClick={() => onChange({ options: q.options.filter((_, k) => k !== i), correct: q.correct.filter((c) => c !== i).map((c) => (c > i ? c - 1 : c)) })}><X /></Button>
+                    <OptionMedia image={q.optionImages?.[i]} audio={q.optionAudio?.[i]} paperKey={mediaKey} onChange={(p) => setOptMedia(i, p)} />
+                    <Button size="icon-sm" variant="ghost" aria-label="Remove option" disabled={q.options.length <= 2} onClick={() => onChange({ options: q.options.filter((_, k) => k !== i), optionImages: dropAt(q.optionImages, i), optionAudio: dropAt(q.optionAudio, i), correct: q.correct.filter((c) => c !== i).map((c) => (c > i ? c - 1 : c)) })}><X /></Button>
                   </div>
                 );
               })}

@@ -21,7 +21,7 @@ from app.modules.approvals import org
 from app.modules.approvals import service as approvals
 from app.modules.approvals.models import ApprovalRequest
 from app.modules.approvals.service import Actor, PartIn, StepDef, merge_chains
-from app.modules.approvals.shared import conflict, invalid, locked, not_found, page_list, page_query, utcnow
+from app.modules.approvals.shared import conflict, forbidden, invalid, locked, not_found, page_list, page_query, utcnow
 from app.modules.approvals.versioning import (
     apply_edit,
     check_if_match,
@@ -83,7 +83,6 @@ __all__ = [
     "training_issues",
 ]
 
-ENTERPRISE_LOCK = "Enterprise training; shops cannot edit"
 RULE_KEYS = (
     "method",
     "test_plan",
@@ -158,7 +157,7 @@ def normalize(c: dict[str, Any]) -> dict[str, Any]:
         "material_version": int(c["material_version"]) if c.get("material_version") is not None else None,
         "source": str(c.get("source") or "Shop"),
         "source_detail": c.get("source_detail"),
-        "locked": bool(c.get("locked")),
+        "locked": False,  # the corporate lock was removed (30 Dec); the column stays, always False
         "closed": bool(c.get("closed")),
         "refresher_of_id": str(c["refresher_of_id"]) if c.get("refresher_of_id") else None,
     }
@@ -258,7 +257,7 @@ def _load_versions(session: Session, ids: Iterable[uuid.UUID | None]) -> dict[uu
                 "material_version": mats.get(v.material_id) if v.material_id else None,
                 "source": v.source,
                 "source_detail": v.source_detail,
-                "locked": v.locked,
+                "locked": False,  # never read (corporate lock removed 30 Dec)
                 "closed": v.closed,
                 "refresher_of_id": v.refresher_for_id,
             }
@@ -411,6 +410,7 @@ def document_out(
         "created_at": t.created_at,
         "updated_at": t.updated_at,
         "created_by": t.created_by,
+        "source_training_id": t.source_training_id,
     }
 
 
@@ -622,6 +622,7 @@ def _adopt(
             "material_version": None,
             "locked": False,
             "closed": False,
+            "enterprise": bool(given.get("enterprise")),  # a plain copy is the shop's own training
             "refresher_of_id": None,
             "category_ids": given.get("category_ids") or src["category_ids"],
             "source": given.get("source") if given.get("source") not in (None, "Shop") else "Similar shop",
@@ -669,6 +670,7 @@ def create_training(session: Session, plant_id: uuid.UUID, actor: Actor, body: d
     if body.get("copy_from_training_id"):
         given = _adopt(session, plant_id, shop_id, uuid.UUID(str(body["copy_from_training_id"])), normalize(given))
     c = normalize(given)
+    _need_ent(session, plant_id, actor, shop_id, c)
     validate_content(session, plant_id, shop_id, c)
     head = session.get(MainHead, uuid.UUID(c["main_head_id"]))
     code = str(body["content"].get("code") or "") or next_code(
@@ -696,11 +698,42 @@ def create_training(session: Session, plant_id: uuid.UUID, actor: Actor, body: d
     return t
 
 
-def _editable(t: Training, working: dict[str, Any] | None) -> None:
+def _editable(t: Training) -> None:
+    """In review: nobody edits."""
     if t.request_id is not None:
         raise locked()
-    if working and working.get("locked"):
-        raise locked(ENTERPRISE_LOCK)
+
+
+LOCK_SCREEN = "scr:trainings"
+
+
+# ---------------------------------------------------------------- Enterprise trainings (30 Dec)
+ENT_CAP = "fn:trainings.enterprise"
+ENT_TEXT = "Only someone with the Enterprise trainings switch can create, change or close an Enterprise training"
+COPY_CLOSE = "An Enterprise training copy closes when its source training is closed"
+ENT_HEAD = "Enterprise"
+
+
+def enterprise_holder(session: Session, plant_id: uuid.UUID, actor: Actor, shop_id: uuid.UUID) -> bool:
+    """Central, or a role (that counts in the shop) with Trainings > Enterprise trainings on."""
+    if actor.is_central:
+        return True
+    if actor.user_id is None:
+        return False
+    from app.modules.org.gate import caps_here
+
+    held, caps = caps_here(session, actor.user_id, plant_id, shop_id)
+    return "central" in held or {ENT_CAP, LOCK_SCREEN} <= caps
+
+
+def _is_ent(*cs: dict[str, Any] | None) -> bool:
+    return any(bool((c or {}).get("enterprise")) for c in cs)
+
+
+def _need_ent(session: Session, plant_id: uuid.UUID, actor: Actor, shop_id: uuid.UUID, *cs: dict[str, Any] | None) -> None:
+    """Touching a training with enterprise=true (or turning the flag on or off) needs the switch (403)."""
+    if _is_ent(*cs) and not enterprise_holder(session, plant_id, actor, shop_id):
+        raise forbidden(ENT_TEXT)
 
 
 def _resync_pathways(session: Session, plant_id: uuid.UUID, shop_id: uuid.UUID) -> None:
@@ -721,8 +754,10 @@ def save_draft(
     t = get_header(session, plant_id, training_id)
     check_if_match(if_match, etag(t))
     live = live_content(session, t)
-    _editable(t, t.draft if t.draft is not None else live)
+    working = t.draft if t.draft is not None else live
     c = normalize(body)
+    _need_ent(session, plant_id, actor, t.shop_id, c, working, live)
+    _editable(t)
     validate_content(session, plant_id, t.shop_id, c)
     started = t.draft is None
     if apply_edit(t, live, c) and started:
@@ -739,6 +774,7 @@ def discard_draft(
     check_if_match(if_match, etag(t))
     if t.request_id is not None:
         raise locked()
+    _need_ent(session, plant_id, actor, t.shop_id, t.draft, live_content(session, t))
     if t.live_version_id is None:  # a never-live training is removed
         t.deleted_at, t.deleted_by = utcnow(), actor.user_id
     else:
@@ -756,6 +792,7 @@ def restore(
         raise locked()
     c = version_content(session, plant_id, training_id, version, minor)
     c.pop("code", None)
+    _need_ent(session, plant_id, actor, t.shop_id, c, working_content(session, t))
     t.draft = normalize(c)
     add_log(session, t, "Earlier version restored as draft", f"v{version}", actor)
     session.flush()
@@ -771,6 +808,9 @@ def close(session: Session, plant_id: uuid.UUID, actor: Actor, training_id: uuid
     working = t.draft if t.draft is not None else live
     if t.request_id is not None:
         raise locked()
+    if t.source_training_id is not None and not live.get("closed"):
+        raise conflict(COPY_CLOSE)
+    _need_ent(session, plant_id, actor, t.shop_id, working, live)
     main = None
     if working.get("refresher_of_id"):
         mt = session.get(Training, uuid.UUID(working["refresher_of_id"]))
@@ -936,6 +976,20 @@ def check_sendable(session: Session, plant_id: uuid.UUID, ids: list[uuid.UUID]) 
     return xs
 
 
+def _ent_at_once(session: Session, plant_id: uuid.UUID, actor: Actor, xs: list[Loaded]) -> bool:
+    """Every training sent is an Enterprise change (flag on in draft or live, or the refresher of one sent with
+    it), and the sender holds the Enterprise trainings switch: no workflow."""
+    if not xs:
+        return False
+    ent = {str(x.t.id) for x in xs if _is_ent(x.draft, x.live)}
+    if not ent:
+        return False
+    rest = [x for x in xs if str(x.t.id) not in ent]
+    if any(str((x.working or {}).get("refresher_of_id") or "") not in ent for x in rest):
+        return False
+    return enterprise_holder(session, plant_id, actor, xs[0].t.shop_id)
+
+
 def blocking_issues(session: Session, plant_id: uuid.UUID, xs: list[Loaded]) -> list[str]:
     if not xs:
         return []
@@ -967,6 +1021,8 @@ def submit(
         raise invalid("; ".join(issues))
     ids = [x.t.id for x in xs]
     parts, diff, chain = bundle(session, plant_id, ids)
+    if _ent_at_once(session, plant_id, actor, xs):
+        chain = None  # decision 4: an Enterprise trainings holder's Enterprise changes are approved at once
     one = xs[0]
     title = str((one.working or {}).get("name") or one.t.code) if len(xs) == 1 else f"{len(xs)} trainings"
     version = parts[0].version if len(xs) == 1 else f"{len(xs)} changes"
@@ -984,6 +1040,8 @@ def _preview(
 ) -> dict[str, Any]:
     xs = load(session, [get_header(session, plant_id, i) for i in ids])
     parts, diff, chain = bundle(session, plant_id, ids)
+    if _ent_at_once(session, plant_id, actor, xs):
+        chain = None
     names = org.role_names(session, plant_id)
     return {
         "parts": [
@@ -1015,8 +1073,11 @@ def _on_step(
 
 def _on_approved(session: Session, req: ApprovalRequest, ids: list[uuid.UUID], actor: Actor) -> None:
     shops: set[uuid.UUID] = set()
+    sources: list[Training] = []
     for x in load(session, [t for t in (session.get(Training, i) for i in ids) if t is not None]):
         t = x.t
+        if t.source_training_id is None and _is_ent(x.live, x.draft):
+            sources.append(t)  # E3 / E5: its copies follow once it is live
         if x.draft is not None:
             k = change_kind(x.live, x.draft)
             write_version(session, t, normalize(x.draft), "approved", req.note or "Training updated", req.id, actor)
@@ -1028,6 +1089,8 @@ def _on_approved(session: Session, req: ApprovalRequest, ids: list[uuid.UUID], a
     session.flush()
     for s in shops:
         _resync_pathways(session, req.plant_id, s)
+    for t in sources:
+        sync_copies(session, req.plant_id, t, actor)
 
 
 def _on_sent_back(session: Session, req: ApprovalRequest, ids: list[uuid.UUID], actor: Actor, note: str) -> None:
@@ -1099,9 +1162,14 @@ def safe_name(file_name: str) -> str:
     return cleaned[:120] or "slides"
 
 
-def check_material_target(session: Session, plant_id: uuid.UUID, training_id: uuid.UUID) -> Training:
+def check_material_target(
+    session: Session, plant_id: uuid.UUID, training_id: uuid.UUID, actor: Actor | None = None
+) -> Training:
     t = get_header(session, plant_id, training_id)
-    _editable(t, working_content(session, t))
+    w = working_content(session, t)
+    if actor is not None:
+        _need_ent(session, plant_id, actor, t.shop_id, w)
+    _editable(t)
     return t
 
 
@@ -1193,7 +1261,7 @@ def material_file(
 
 # ---------------------------------------------------------------- list sections
 def ensure_heads(session: Session, plant_id: uuid.UUID, shop_id: uuid.UUID) -> list[MainHead]:
-    """Every shop starts with the two system list sections (DEFAULT_HEADS)."""
+    """The shop's list sections (functional heads). A new shop has none."""
     rows = list(
         session.scalars(
             select(MainHead)
@@ -1201,20 +1269,7 @@ def ensure_heads(session: Session, plant_id: uuid.UUID, shop_id: uuid.UUID) -> l
             .order_by(MainHead.seq, MainHead.created_at)
         )
     )
-    if rows:
-        return rows
-    for i, (code, name) in enumerate(DEFAULT_HEADS):
-        session.add(
-            MainHead(
-                plant_id=plant_id, shop_id=shop_id, code=code, name=name, station_based=False, is_system=True, seq=i
-            )
-        )
-    session.flush()
-    return list(
-        session.scalars(
-            select(MainHead).where(MainHead.shop_id == shop_id, MainHead.deleted_at.is_(None)).order_by(MainHead.seq)
-        )
-    )
+    return rows  # no sections by default: the shop adds its own (30 Dec)
 
 
 def head_out(h: MainHead) -> dict[str, Any]:
@@ -1274,6 +1329,67 @@ def set_heads(
             )
     session.flush()
     return ensure_heads(session, plant_id, shop_id)
+
+
+def remove_head(
+    session: Session,
+    plant_id: uuid.UUID,
+    actor: Actor,
+    shop_id: uuid.UUID,
+    head_id: uuid.UUID,
+    move: dict[uuid.UUID, uuid.UUID],
+    remove_trainings: bool,
+) -> dict[str, Any]:
+    """Removes one list section (30 Dec). Its open trainings move to other sections of the shop (no approval:
+    the section only says where a training sits in the list), or are removed too: drafts that were never live
+    are deleted, live ones get a Close change that the app sends for approval."""
+    org.shop_row(session, plant_id, shop_id)
+    heads = {h.id: h for h in ensure_heads(session, plant_id, shop_id)}
+    head = heads.get(head_id)
+    if head is None:
+        raise not_found("list section")
+    if head.is_system:
+        raise conflict("System list sections cannot be removed")
+    mine = []
+    for x in shop_trainings(session, plant_id, shop_id):
+        w = x.working or {}
+        if w.get("main_head_id") == str(head_id) and not w.get("closed"):
+            mine.append(x)
+    moved = deleted = 0
+    closing: list[uuid.UUID] = []
+    if mine and remove_trainings:
+        busy = [str((x.working or {}).get("name") or x.t.code) for x in mine if x.t.request_id is not None]
+        if busy:
+            raise conflict(f"Waiting for approval, so they can't be removed yet: {', '.join(busy)}")
+        now = utcnow()
+        for x in mine:
+            if x.t.live_version_id is None:
+                x.t.deleted_at, x.t.deleted_by = now, actor.user_id
+                add_log(session, x.t, "Deleted", f'List section "{head.name}" removed', actor)
+                deleted += 1
+            else:
+                close(session, plant_id, actor, x.t.id)
+                closing.append(x.t.id)
+    elif mine:
+        missing = [str((x.working or {}).get("name") or x.t.code) for x in mine if x.t.id not in move]
+        if missing:
+            raise invalid(f"Pick a section for: {', '.join(missing)}")
+        for x in mine:
+            to = move[x.t.id]
+            if to == head_id or to not in heads:
+                raise invalid("Move to another list section of this shop")
+            if x.t.live_version_id is not None:
+                v = session.get(TrainingVersion, x.t.live_version_id)
+                if v is not None:
+                    v.head_id = to
+            if x.t.draft is not None:
+                x.t.draft = {**x.t.draft, "main_head_id": str(to)}
+            add_log(session, x.t, "Moved", f'From "{head.name}" to "{heads[to].name}"', actor)
+            moved += 1
+    head.deleted_at, head.deleted_by = utcnow(), actor.user_id
+    session.flush()
+    _resync_pathways(session, plant_id, shop_id)
+    return {"moved": moved, "deleted": deleted, "closing": closing}
 
 
 # ---------------------------------------------------------------- suggestions
@@ -1342,3 +1458,227 @@ def holds_evaluator(session: Session, plant_id: uuid.UUID, user_id: uuid.UUID, t
 
 def same_content(a: dict[str, Any] | None, b: dict[str, Any] | None) -> bool:
     return same(a, b)
+
+
+# ---------------------------------------------------------------- Enterprise copies (30 Dec, E3-E5)
+# An Enterprise training lives in one shop (the source). When it goes live, every other shop of the plant gets a
+# linked copy (training.source_training_id) in its list section "Enterprise". The source owns the name, format,
+# hours, sub-topics, rules and slides; a shop may add its own sub-topics and slides (kept on each update).
+# Each shop writes its own paper. Copies go live at once (no workflow).
+def _source_keys(session: Session, src_id: uuid.UUID) -> set[str]:
+    """Sub-topic keys the source ever had: a copy's sub-topic with one of them belongs to the source."""
+    vids = select(TrainingVersion.id).where(TrainingVersion.training_id == src_id)
+    return set(session.scalars(select(TrainingSubtopic.subtopic_key).where(TrainingSubtopic.training_version_id.in_(vids))))
+
+
+def _ent_head(session: Session, plant_id: uuid.UUID, shop_id: uuid.UUID, actor: Actor) -> MainHead:
+    """The shop's list section "Enterprise", made when missing."""
+    heads = ensure_heads(session, plant_id, shop_id)
+    for h in heads:
+        if h.code == "enterprise" or h.name.strip().lower() == ENT_HEAD.lower():
+            return h
+    used = {h.code for h in heads}
+    h = MainHead(
+        plant_id=plant_id,
+        shop_id=shop_id,
+        code="enterprise" if "enterprise" not in used else f"enterprise-{uuid.uuid4().hex[:6]}",
+        name=ENT_HEAD,
+        station_based=False,
+        seq=max((x.seq for x in heads), default=-1) + 1,
+        created_by=actor.user_id,
+    )
+    session.add(h)
+    session.flush()
+    return h
+
+
+def _copy_material(
+    session: Session, src: Training, s: dict[str, Any], copy: Training, base: dict[str, Any] | None, actor: Actor
+) -> int | None:
+    """The copy's slide version: the shop's own upload stays; otherwise the source's slides (same file)."""
+    prefix = f"trainings/{src.id}/"
+    cur = (base or {}).get("material_version")
+    if cur is not None:
+        m = session.scalar(
+            select(TrainingMaterial).where(
+                TrainingMaterial.training_id == copy.id, TrainingMaterial.material_version == cur
+            )
+        )
+        if m is not None and not m.file_path.replace("\\", "/").startswith(prefix):
+            return int(cur)  # the shop's own slides (decision 2)
+    if s.get("material_version") is None:
+        return None
+    sm = session.scalar(
+        select(TrainingMaterial).where(
+            TrainingMaterial.training_id == src.id, TrainingMaterial.material_version == s["material_version"]
+        )
+    )
+    if sm is None:
+        return None
+    have = session.scalar(
+        select(TrainingMaterial.material_version).where(
+            TrainingMaterial.training_id == copy.id, TrainingMaterial.file_path == sm.file_path
+        )
+    )
+    if have is not None:
+        return int(have)
+    n = next_material_version(session, copy.id)
+    session.add(
+        TrainingMaterial(
+            plant_id=copy.plant_id,
+            training_id=copy.id,
+            material_version=n,
+            file_path=sm.file_path,
+            slides=sm.slides or [],
+            note=f"From {src.code} v{sm.material_version}",
+            created_by=actor.user_id,
+        )
+    )
+    session.flush()
+    return n
+
+
+def _copy_content(
+    s: dict[str, Any], base: dict[str, Any] | None, head_id: str, src_keys: set[str], src_shop: str, mv: int | None
+) -> dict[str, Any]:
+    """The source's fields over the copy (or, for a new copy, over the source itself), keeping the shop's own
+    sub-topics."""
+    b = base if base is not None else {**s, "station_codes": [], "main_head_id": head_id}
+    own = [x for x in b.get("subtopics") or [] if x["subtopic_key"] not in src_keys and x["subtopic_key"] not in {
+        y["subtopic_key"] for y in s["subtopics"]
+    }]
+    return normalize(
+        {
+            **b,
+            "name": s["name"],
+            "format": s["format"],
+            "hours": s["hours"],
+            "rules": s["rules"],
+            "paper_type": s["paper_type"],
+            "min_days": s["min_days"],
+            "station_specific": s["station_specific"],
+            "subtopics": [*s["subtopics"], *own],
+            "closed": bool(s["closed"]) or not s["enterprise"],
+            "enterprise": False,  # the copy is not itself a source
+            "source": "Enterprise",
+            "source_detail": src_shop,
+            "material_version": mv,
+            "refresher_of_id": None,
+        }
+    )
+
+
+def sync_copies(
+    session: Session, plant_id: uuid.UUID, src: Training, actor: Actor, only_shop: uuid.UUID | None = None
+) -> list[uuid.UUID]:
+    """Creates or updates the linked copy of a live Enterprise training in every other shop of the plant (E3),
+    or closes the copies when the flag is off or the source is closed (E5). Returns the shops changed."""
+    if src.source_training_id is not None or src.deleted_at is not None:
+        return []
+    s = live_content(session, src)
+    if s is None:
+        return []
+    existing = {
+        t.shop_id: t
+        for t in session.scalars(
+            select(Training).where(Training.source_training_id == src.id, Training.deleted_at.is_(None))
+        )
+    }
+    active = bool(s["enterprise"]) and not s["closed"]
+    if not active and not existing:
+        return []
+    src_keys = _source_keys(session, src.id)
+    shops = org.shops_of_plant(session, plant_id)
+    src_shop = str(next((x["name"] for x in shops if x["id"] == src.shop_id), ""))
+    touched: list[uuid.UUID] = []
+    for sh in shops:
+        sid = cast(uuid.UUID, sh["id"])
+        if sid == src.shop_id or (only_shop is not None and sid != only_shop):
+            continue
+        copy = existing.get(sid)
+        live = live_content(session, copy) if copy is not None else None
+        if not active and (live is None or live.get("closed")):
+            continue  # nothing to close
+        if copy is None:
+            head = _ent_head(session, plant_id, sid, actor)
+            code = next_code(
+                str(sh["group_name"]), str(sh["name"]), head.code, False,
+                [x.t.code for x in shop_trainings(session, plant_id, sid)],
+            )
+            copy = Training(
+                plant_id=plant_id, shop_id=sid, code=code, version=0, minor=0, draft=None,
+                source_training_id=src.id, result_flow=src.result_flow, paper_workflow_id=src.paper_workflow_id,
+                created_by=actor.user_id,
+            )
+            session.add(copy)
+            session.flush()
+            head_id = str(head.id)
+        else:
+            head_id = str((live or {}).get("main_head_id") or _ent_head(session, plant_id, sid, actor).id)
+        c = _copy_content(s, live, head_id, src_keys, src_shop, _copy_material(session, src, s, copy, live, actor))
+        if live is not None and same(c, live):
+            continue
+        what = "Enterprise copy added" if live is None else "Closed with its Enterprise training" if c["closed"] and not live.get("closed") else "Updated from its Enterprise training"
+        write_version(session, copy, c, "direct", f"{what}: {src.code}", None, actor)
+        if copy.draft is not None:
+            if c["closed"] and copy.request_id is None:
+                copy.draft = None
+            else:
+                d = copy.draft
+                dc = _copy_content(s, d, str(d.get("main_head_id") or head_id), src_keys, src_shop,
+                                   _copy_material(session, src, s, copy, d, actor))
+                copy.draft = None if same(dc, c) and copy.request_id is None else dc
+        add_log(session, copy, what, f"{src.code} · {src_shop}", actor)
+        touched.append(sid)
+    session.flush()
+    for sid in touched:
+        _resync_pathways(session, plant_id, sid)
+    return touched
+
+
+def enterprise_sources(session: Session, plant_id: uuid.UUID) -> list[Training]:
+    """Live, open Enterprise trainings of the plant (sources, not copies)."""
+    ts = list(
+        session.scalars(
+            select(Training).where(
+                Training.plant_id == plant_id,
+                Training.deleted_at.is_(None),
+                Training.source_training_id.is_(None),
+                Training.live_version_id.is_not(None),
+            )
+        )
+    )
+    return [x.t for x in load(session, ts) if x.live and x.live.get("enterprise") and not x.live.get("closed")]
+
+
+def copy_to_new_shop(session: Session, plant_id: uuid.UUID, shop_id: uuid.UUID, actor: Actor | None = None) -> int:
+    """E4: a shop made in Admin gets the copies of every live Enterprise training of the plant."""
+    who = actor or Actor(None, "Skillsense")
+    n = 0
+    for src in enterprise_sources(session, plant_id):
+        n += len(sync_copies(session, plant_id, src, who, only_shop=shop_id))
+    return n
+
+
+def drop_copies_of_shop(session: Session, shop_id: uuid.UUID) -> None:
+    """Before an admin deletes a shop: its Enterprise copies (and their empty "Enterprise" section) go too."""
+    now = utcnow()
+    for t in session.scalars(
+        select(Training).where(
+            Training.shop_id == shop_id, Training.source_training_id.is_not(None), Training.deleted_at.is_(None)
+        )
+    ):
+        t.deleted_at = now
+    session.flush()
+    left = {
+        str((x.working or {}).get("main_head_id"))
+        for x in load(session, list(session.scalars(
+            select(Training).where(Training.shop_id == shop_id, Training.deleted_at.is_(None))
+        )))
+    }
+    for h in session.scalars(
+        select(MainHead).where(MainHead.shop_id == shop_id, MainHead.code.like("enterprise%"), MainHead.deleted_at.is_(None))
+    ):
+        if str(h.id) not in left:
+            h.deleted_at = now
+    session.flush()

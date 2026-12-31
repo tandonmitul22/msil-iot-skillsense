@@ -167,6 +167,37 @@ def set_marks(
     return service.set_marks(session, user, plant_id, session_id, attempt_id, question_key, body.marks)
 
 
+@router.post("/plants/{plant_id}/exam-check-ins", response_model=sch.CheckIn)
+def check_in(plant_id: uuid.UUID, body: sch.CheckInInput, session: DB, user: User) -> dict[str, Any]:
+    """Issue 42: the trainee typed their employee ID (phone by code, or the evaluator's desktop). Never marks present."""
+    return service.check_in(session, user, plant_id, body.code, body.session_id, body.emp_no)
+
+
+@router.get(ES + "/check-ins/{employee_id}", response_model=sch.CheckIn)
+def check_in_status(
+    plant_id: uuid.UUID, session_id: uuid.UUID, employee_id: uuid.UUID, session: DB, user: User
+) -> dict[str, Any]:
+    return service.check_in_status(session, user, plant_id, session_id, employee_id)
+
+
+@router.get(ES + "/roster", response_model=sch.Roster)
+def exam_roster(plant_id: uuid.UUID, session_id: uuid.UUID, session: DB, user: User) -> dict[str, Any]:
+    return service.roster(session, user, plant_id, session_id)
+
+
+@router.put(ES + "/attendance", response_model=sch.Roster)
+def set_exam_attendance(
+    plant_id: uuid.UUID, session_id: uuid.UUID, body: sch.AttendanceInput, session: DB, user: User
+) -> dict[str, Any]:
+    """Issue 22/42: the evaluator's roll call (the whole present set). No auto attendance."""
+    return service.set_attendance(session, user, plant_id, session_id, body.present)
+
+
+@router.post(ES + "/start", response_model=sch.ExamSession)
+def start_exam_session(plant_id: uuid.UUID, session_id: uuid.UUID, session: DB, user: User) -> dict[str, Any]:
+    return service.start_session(session, user, plant_id, session_id)
+
+
 @router.post(ES + "/sign-in-codes", response_model=sch.SignInCodes)
 def issue_sign_in_codes(
     plant_id: uuid.UUID, session_id: uuid.UUID, session: DB, user: User, body: sch.SignInCodesRequest | None = None

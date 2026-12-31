@@ -58,6 +58,11 @@ class Settings(BaseSettings):
     # is itself a shop code still maps; any other row is skipped and reported.
     hr_shop_map: dict[str, str] = {}
     hr_overlap_min: int = Field(default=60, ge=0)  # a delta re-reads this many minutes before the last watermark
+    # Feed layout preset (issues 31/32): iot_smm = the iot-smm-staff-details-temp table (staff_id, plant_id/shop_id ints,
+    # empl_status_hcv, old_staff_id, ...). Empty = the hr-feed.md layout. An explicit hr_column_map still wins.
+    hr_preset: Literal["", "iot_smm"] = ""
+    hr_status_map: dict[str, str] = {}  # HR status value -> active | inactive | left (iot_smm); unknown values go to review
+    hr_category_map: dict[str, str] = {}  # HR type / sub_category -> category code (iot_smm)
 
     # Stations (MSIL rules). Training codes of the Maru A / AR operator test and of the station OJT training (MSIL
     # control numbers): the default for a plant whose codes are not set on the developer admin page (plant row,

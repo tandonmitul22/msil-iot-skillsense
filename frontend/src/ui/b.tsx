@@ -51,8 +51,8 @@ export const CatBadge = ({ name, color, size = 36, className, ring }: { name: st
   </span>
 );
 
-export type Req = "Mandatory" | "Optional" | "Conditional";
-export const REQ_LABEL: Record<Req, string> = { Mandatory: "Compulsory", Optional: "Optional", Conditional: "Conditional" };
+export type Req = "Mandatory" | "Optional";
+export const REQ_LABEL: Record<Req, string> = { Mandatory: "Compulsory", Optional: "Optional" };
 /** ● compulsory, ○ optional, ◐ conditional. */
 export function ReqMark({ req, color = "var(--primary)", size = 20 }: { req: Req; color?: string; size?: number }) {
   const s: CSSProperties = { width: size, height: size };

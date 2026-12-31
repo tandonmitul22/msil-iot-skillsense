@@ -5,12 +5,14 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, Query, Response, status
+from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import CurrentUser, require_roles
 from app.core.db import get_session
-from app.modules.papers import schemas
+from app.modules.papers import media, schemas
 from app.modules.papers import service as svc
 from app.modules.papers.common import Actor
 from app.modules.papers.http import actor_of, service_errors
@@ -163,6 +165,32 @@ def submit_papers(plant_id: uuid.UUID, body: schemas.PaperSubmissionInput, user:
     actor = actor_of(user, plant_id)
     with service_errors():
         return svc.submit_papers(db, actor, body.paper_ids, body.note)
+
+
+@router.post(
+    f"{BASE}/papers/{{paper_id}}/media",
+    response_model=schemas.MediaFile,
+    status_code=status.HTTP_201_CREATED,
+    operation_id="uploadPaperMedia",
+    openapi_extra=media.MULTIPART,
+)
+async def upload_paper_media(plant_id: uuid.UUID, paper_id: uuid.UUID, request: Request, user: Any_, db: DB) -> dict[str, Any]:
+    """Issues 25-27: a picture or sound clip for a question or an answer option. Answers its URL for the draft."""
+    paper = await run_in_threadpool(media.writable_paper, db, user, plant_id, paper_id)
+    return await media.receive(request, plant_id, paper.id)
+
+
+@router.get(
+    f"{BASE}/papers/{{paper_id}}/media/{{name}}",
+    operation_id="getPaperMedia",
+    response_class=FileResponse,
+    responses={200: {"content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}},
+)
+def get_paper_media(plant_id: uuid.UUID, paper_id: uuid.UUID, name: str, user: Any_, db: DB) -> FileResponse:
+    """Any signed-in person of the plant, trainees too (the phone test shows the media)."""
+    actor_of(user, plant_id)
+    path, ctype = media.file_of(db, plant_id, paper_id, name)
+    return FileResponse(path, media_type=ctype, headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
 @router.get(f"{BASE}/paper-overview", response_model=schemas.OverviewPage, operation_id="listPaperOverview")

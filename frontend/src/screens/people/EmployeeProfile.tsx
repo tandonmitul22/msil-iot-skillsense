@@ -126,7 +126,7 @@ export function EmployeeProfile({ e }: { e: Employee }) {
               <span className="num rounded-full bg-subtle px-2.5 py-0.5">{e.empId}</span>
               {cat && <span className="flex items-center gap-1.5 font-semibold"><CatBadge name={cat.name} color={cat.color} size={22} />{cat.name}</span>}
               {d.skillLevel && <Badge tone="ai">Skill {d.skillLevel}</Badge>}
-              <span className="t-meta">Shift {e.shift} · {shop.name}{d.line && ` · ${d.line}`} · joined {fmtD(e.joined)} ({tenure(e.joined)})</span>
+              <span className="t-meta">Shift {e.shift || "not set"} · {shop.name}{d.line && ` · ${d.line}`} · joined {fmtD(e.joined)} ({tenure(e.joined)})</span>
             </div>
             {(rewards.length > 0 || lost.length > 0) && (
               <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -311,7 +311,7 @@ function Details({ e, d, can }: { e: Employee; d: ReturnType<typeof profileOf>; 
         {can && (
           <div className="flex flex-wrap items-center gap-3 rounded-[14px] bg-subtle px-3 py-2.5">
             <span className="t-label">Category</span><Select className="w-48" value={e.categoryId} onChange={(ev) => P.update(e.id, { categoryId: ev.target.value })}>{cats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select>
-            <span className="t-label">Shift</span><Select className="w-24" value={e.shift} onChange={(ev) => P.update(e.id, { shift: ev.target.value as Employee["shift"] })}>{["A", "B", "C"].map((s) => <option key={s}>{s}</option>)}</Select>
+            <span className="t-label">Shift</span><Select className="w-24" value={e.shift} onChange={(ev) => P.update(e.id, { shift: ev.target.value as Employee["shift"] })}>{!e.shift && <option value="">Not set</option>}{["A", "B", "C"].map((s) => <option key={s}>{s}</option>)}</Select>
           </div>
         )}
       </Card>

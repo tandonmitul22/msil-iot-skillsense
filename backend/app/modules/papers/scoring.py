@@ -208,6 +208,33 @@ def draw_total(questions: Sequence[Q], draw: Draw | None) -> int:
     return sum(draw.per_topic.values()) if draw and draw.on else len(questions)
 
 
+def total_marks_of(content: Mapping[str, Any]) -> float:
+    """Issue 41: the marks each trainee's paper adds up to, set on the paper (0 = no fixed total)."""
+    d = content.get("draw") or {}
+    try:
+        return float(d.get("total_marks", d.get("totalMarks")) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def marks_range(content: Mapping[str, Any]) -> tuple[float, float]:
+    """Lowest and highest marks one trainee's paper can come to (content.ts `marksRange`).
+    Fixed paper: every question. Question bank: per topic, the n lowest / n highest marks."""
+    qs = list(content.get("questions") or [])
+    mark = lambda q: float(q.get("marks", 1) or 0)  # noqa: E731
+    draw = Draw.from_dict(content.get("draw"))
+    if not (draw and draw.on):
+        m = r2(sum(mark(q) for q in qs))
+        return m, m
+    lo = hi = 0.0
+    for topic, n in draw.per_topic.items():
+        ms = sorted(mark(q) for q in qs if (q.get("subtopic") or GENERAL) == topic)
+        n = max(0, min(n, len(ms)))
+        lo += sum(ms[:n])
+        hi += sum(ms[len(ms) - n :]) if n else 0.0
+    return r2(lo), r2(hi)
+
+
 def draw_questions(
     questions: Sequence[Q],
     draw: Draw | None,
@@ -278,6 +305,17 @@ def paper_issues(content: Mapping[str, Any], subtopics: Sequence[str], kind: Pap
     qs: list[Mapping[str, Any]] = list(content.get("questions") or [])
     if not qs:
         out.append(Issue("content", f"Add at least one {what}", True))
+    total = total_marks_of(content)
+    if not okng and total > 0 and qs:
+        lo, hi = marks_range(content)
+        if lo != total or hi != total:
+            msg = (
+                f"Questions add up to {lo:g} marks, not the total of {total:g}"
+                if lo == hi
+                else f"Each trainee's paper can be {lo:g} to {hi:g} marks, not always {total:g}. "
+                "Give a topic's questions the same marks, or change the counts"
+            )
+            out.append(Issue("content", msg, True))
     for i, q in enumerate(qs):
         n = f"{letter}{i + 1}"
         k = q.get("question_key")
@@ -286,7 +324,14 @@ def paper_issues(content: Mapping[str, Any], subtopics: Sequence[str], kind: Pap
         if not str(q.get("text") or "").strip() and inp == "Text":
             out.append(Issue("content", f"{n}: write the {what}", True, k))
         if not okng and qtype in ("single", "multi"):
-            filled = [str(o).strip().lower() for o in q.get("options") or [] if str(o).strip()]
+            # An option is its text, its picture or both (issue 26): a picture-only option counts.
+            pics = list(q.get("option_images") or [])
+            opts = list(q.get("options") or [])
+            filled = [
+                f"{str(o).strip().lower()}|{pics[j] if j < len(pics) and pics[j] else ''}"
+                for j, o in enumerate(opts)
+                if str(o).strip() or (j < len(pics) and pics[j])
+            ]
             if len(filled) < 2:
                 out.append(Issue("answers", f"{n}: add 2 options", True, k))
             elif len(set(filled)) < len(filled):

@@ -295,20 +295,26 @@ def test_result_flow_keeps_retest_steps_fail_rule_and_conditions_w28(api: Api) -
 
 
 def test_enterprise_flag_is_stored_versioned_and_diffed(api: Api) -> None:
-    t = create(api, content={"name": "Basic Safety", "enterprise": True})
+    # Only an Enterprise trainings holder (priya: central) may tick it (30 Dec); anil gets 403.
+    assert api.as_("anil").post("/trainings", json=training_body(api, content={"enterprise": True})).status_code == 403
+    r = api.as_("priya").post("/trainings", json=training_body(api, content={"name": "Basic Safety", "enterprise": True}))
+    assert r.status_code == 201, r.text
+    t = r.json()
     assert t["draft"]["enterprise"] is True
-    assert submit(api, t["id"])["status"] == "done"
+    r = api.as_("priya").post("/training-submissions", json={"training_ids": [t["id"]], "reason": None})
+    assert r.status_code == 201 and r.json()["status"] == "done"
     doc = api.get(f"/trainings/{t['id']}").json()
     assert doc["live"]["enterprise"] is True and doc["draft"] is None
     assert create(api, content={"name": "Not Enterprise"})["draft"]["enterprise"] is False  # default off
     # Edit training: turning it off is a draft change (shown in the diff) and goes live as a new version.
-    r = api.put(
+    r = api.as_("priya").put(
         f"/trainings/{doc['id']}/draft",
         json={**doc["live"], "enterprise": False},
         headers={"If-Match": doc["meta"]["etag"]},
     )
     assert r.status_code == 200 and r.json()["draft"]["enterprise"] is False and r.json()["live"]["enterprise"] is True
-    assert submit(api, doc["id"])["status"] == "done"
+    r = api.as_("priya").post("/training-submissions", json={"training_ids": [doc["id"]], "reason": None})
+    assert r.status_code == 201 and r.json()["status"] == "done"
     assert api.get(f"/trainings/{doc['id']}").json()["live"]["enterprise"] is False
     assert api.get(f"/trainings/{doc['id']}/versions/1").json()["enterprise"] is True
     assert api.get(f"/trainings/{doc['id']}/versions/2").json()["enterprise"] is False

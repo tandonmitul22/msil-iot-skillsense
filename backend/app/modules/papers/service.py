@@ -28,7 +28,8 @@ from app.modules.papers.schemas import PaperContent, Question
 from app.modules.papers.scoring import checklist_issues, paper_issues, strip_answer_key
 from app.modules.workflows import service as workflows
 
-QUESTION_FIELDS = frozenset(Question.model_fields)
+# Fields with a column of their own. Option media (issue 26/27) have none: they live in paper_question.extra.
+QUESTION_FIELDS = frozenset(Question.model_fields) - {"option_images", "option_audio"}
 SETTINGS_COLUMNS = {"attempt": "attempt_mode", "shuffle": "shuffle", "out_lang": "out_lang"}
 DEFAULT_LANG = "Hinglish"  # shortcut: the shop's paper language is not in the schema yet; add it with masters.
 

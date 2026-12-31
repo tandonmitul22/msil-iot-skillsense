@@ -1,25 +1,29 @@
 import { ApplyButton, onEnter, useApplied } from "@/lib/applied";
 import { useMemo, useState } from "react";
-import { Archive, Ellipsis, Layers, ListChecks, ListTree, Lock, Pencil, Plus, Search, Send, Sparkles, Trash2, X } from "lucide-react";
+import { Archive, Ellipsis, Layers, ListChecks, ListTree, Pencil, Plus, Search, Send, Sparkles, Trash2, X } from "lucide-react";
 import { Page } from "@/app/Page";
 import { cn } from "@/lib/cn";
 import { navigate, useQuery } from "@/lib/router";
 import { fmtHours, plural, uid } from "@/lib/util";
-import { toast, useAi, useMe, useShop } from "@/store/core";
+import { toast, useAi, useShop } from "@/store/core";
 import { useCan } from "@/store/masters";
 import { useAssessmentList } from "@/store/assessments";
 import { stateBadge } from "@/store/versioned";
-import { repeatLabel, changeKind, headNote, libraryChecks, trainingBundle, trainingIssues, useHeads, useShopDocs, useSuggestions, useTrainings, type Training } from "@/store/trainings";
+import { repeatLabel, changeKind, libraryChecks, trainingBundle, trainingIssues, useHeads, useShopDocs, useSuggestions, useTrainings, type Training } from "@/store/trainings";
 import { docState, type Versioned } from "@/store/versioned";
 import { chainText } from "@/store/approvals";
-import { Badge, Button, Checkbox, EmptyState, Input, Segmented, Select } from "@/ui";
+import { Badge, Button, Checkbox, EmptyState, Input, Segmented } from "@/ui";
 import { Dialog, HoldButton, Menu } from "@/ui/overlay";
 import { SubmitBody } from "@/ui/SubmitBody";
 import { FormatTile, Panel } from "../shared/bits";
 import { headTone } from "@/ui/b";
 import { AddTraining } from "./AddTraining";
+import { NextSteps } from "./NextSteps";
+import { ENTERPRISE_ON } from "@/features";
 import { IdeasSheet } from "./Ideas";
 import { AddAssessment } from "../assessments/AddAssessment";
+import { isApi } from "@/api/mode";
+import { remoteTrainings } from "@/api/slices/trainings";
 
 type Filter = "all" | "changes" | "closed";
 /** What the list shows (28 Dec): trainings and assessments in one list. */
@@ -29,7 +33,6 @@ export default function TrainingList() {
   const shop = useShop();
   const ai = useAi();
   const can = useCan("trainings");
-  const central = useMe().roleIds.includes("central");
   const canSections = useCan("sections"); // only these people change the list sections (the journey's stages)
   const docs = useShopDocs(shop.id);
   const all = useTrainings((s) => s.docs);
@@ -37,6 +40,7 @@ export default function TrainingList() {
   const sugs = useSuggestions(shop.id, ai);
   const query = useQuery();
   const [adding, setAdding] = useState(query.get("add") === "1");
+  const [made, setMade] = useState<string | null>(null);
   const [picking, setPicking] = useState(false); // "What are you adding?"
   const [addingA, setAddingA] = useState(false);
   const [kind, setKind] = useState<Kind>("all");
@@ -45,7 +49,8 @@ export default function TrainingList() {
   const ideasQ = query.get("ideas") === "1"; // Home's "See ideas" opens the sheet through the link
   const ideas = ideasOpen || ideasQ;
   const [sending, setSending] = useState(false);
-  const [sections, setSections] = useState(false);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const Q = useApplied(""); // the search runs on Apply or Enter
   const q = Q.value;
@@ -87,7 +92,6 @@ export default function TrainingList() {
             { value: "closed", label: <>Closed <span className="num text-fg-3">{closed}</span></> },
           ]} />
           {arows.length > 0 && <Segmented value={kind} onChange={setKind} options={[{ value: "all", label: "Both" }, { value: "training", label: "Trainings" }, { value: "assessment", label: "Assessments" }]} />}
-          {canSections && <Button variant="ghost" className="ml-auto" onClick={() => setSections(true)}><ListTree /> List sections</Button>}
           <div className={cn("relative w-72", !canSections && "ml-auto")}><Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-fg-3" /><Input value={Q.draft} onChange={(e) => Q.setDraft(e.target.value)} onKeyDown={onEnter(Q.apply)} placeholder="Search a training" className="rounded-full pl-9" /></div>
           <ApplyButton dirty={Q.dirty} onApply={Q.apply} />
         </div>
@@ -96,15 +100,29 @@ export default function TrainingList() {
           const rows = shown.filter(([, d]) => (d.draft ?? d.live)!.headId === h.id);
           if (!rows.length && (q || filter !== "all")) return null; // an empty section stays on the plain list, hidden while searching or filtering
           return (
-            <Panel key={h.id} pad={false} tone={headTone(hi)} className="shrink-0" title={<span className="flex items-center gap-2">{h.name}<span className="num text-fg-3">{rows.length}</span></span>}>
+            <Panel key={h.id} pad={false} tone={headTone(hi)} className="shrink-0" title={<span className="flex w-full items-center gap-2">{h.name}<span className="num text-fg-3">{rows.length}</span>
+              {canSections && <span className="ml-auto"><Menu width={170} items={[
+                { label: "Rename", icon: <Pencil />, onSelect: () => setRenaming(h.id) },
+                { label: "Delete", icon: <Trash2 />, danger: true, onSelect: () => setDeleting(h.id), disabled: h.system },
+              ]} trigger={({ toggle }) => <Button size="icon-sm" variant="ghost" aria-label={`Actions for ${h.name}`} onClick={toggle}><Ellipsis /></Button>} /></span>}</span>}>
               {rows.length ? (
                 <ul className="stagger grid grid-cols-2 gap-x-2 px-2 pb-2">
-                  {rows.map(([id, d]) => <Row key={id} id={id} t={(d.draft ?? d.live)!} d={d} can={can} central={central} />)}
+                  {rows.map(([id, d]) => <Row key={id} id={id} t={(d.draft ?? d.live)!} d={d} can={can} />)}
                 </ul>
               ) : <p className="px-4 pb-3 text-fg-3">No trainings yet</p>}
             </Panel>
           );
         })}
+        {kind !== "assessment" && (() => {
+          // Trainings whose section was deleted while they wait for their Close approval.
+          const ids = new Set(heads.map((h) => h.id));
+          const rows = shown.filter(([, d]) => !ids.has((d.draft ?? d.live)!.headId));
+          return rows.length ? (
+            <Panel pad={false} tone={headTone(heads.length)} className="shrink-0" title={<span className="flex items-center gap-2">No section<span className="num text-fg-3">{rows.length}</span></span>}>
+              <ul className="stagger grid grid-cols-2 gap-x-2 px-2 pb-2">{rows.map(([id, d]) => <Row key={id} id={id} t={(d.draft ?? d.live)!} d={d} can={can} />)}</ul>
+            </Panel>
+          ) : null;
+        })()}
         {kind !== "training" && ashown.length > 0 && (
           <Panel pad={false} tone={headTone(heads.length)} className="shrink-0" title={<span className="flex items-center gap-2">Assessments<span className="num text-fg-3">{ashown.length}</span></span>}>
             <ul className="stagger grid grid-cols-2 gap-x-2 px-2 pb-2">
@@ -134,9 +152,11 @@ export default function TrainingList() {
         </Dialog>
       )}
       {addingA && <AddAssessment shopId={shop.id} onClose={() => setAddingA(false)} />}
-      {adding && <AddTraining shopId={shop.id} onClose={() => setAdding(false)} onCreated={(id) => navigate(`/trainings/${encodeURIComponent(id)}`)} />}
+      {adding && <AddTraining shopId={shop.id} onClose={() => setAdding(false)} onCreated={(id) => setMade(id)} />}
+      {made && <NextSteps id={made} onClose={() => setMade(null)} />}
       {sending && <SendDialog shopId={shop.id} onClose={() => setSending(false)} />}
-      {sections && <SectionsDialog shopId={shop.id} onClose={() => setSections(false)} />}
+      {renaming && <RenameSection shopId={shop.id} headId={renaming} onClose={() => setRenaming(null)} />}
+      {deleting && <DeleteSection shopId={shop.id} headId={deleting} onClose={() => setDeleting(null)} />}
     </Page>
   );
 }
@@ -150,11 +170,11 @@ const statusOf = (d: Versioned<Training>) => (d.live?.closed ? { word: "Closed",
 
 /** One line per training: name, length, size, one status word, and a ⋯ menu for Edit and Close.
     Rules, owners and papers are on the training page. */
-function Row({ id, t, d, can, central }: { id: string; t: Training; d: Versioned<Training>; can: boolean; central: boolean }) {
+function Row({ id, t, d, can }: { id: string; t: Training; d: Versioned<Training>; can: boolean }) {
   const st = statusOf(d);
   const open = () => navigate(`/trainings/${encodeURIComponent(id)}`);
-  const editable = can && !d.requestId && !d.live?.closed && (!t.locked || central);
-  const closable = editable && !!d.live && !t.closed && !d.draft;
+  const editable = can && !d.requestId && !d.live?.closed;
+  const closable = editable && !!d.live && !t.closed && !d.draft && !t.enterpriseCopy; // a copy closes with its source
   const meta = [t.refresherFor ? "Refresher training" : "", t.hours > 8 ? `${Math.ceil(t.hours / 8)} days` : fmtHours(t.hours), t.subtopics.length ? plural(t.subtopics.length, "sub-topic") : "", t.stationSpecific ? "Station specific" : "", t.forAll ? "For all" : ""].filter(Boolean).join(" · ");
   return (
     <li>
@@ -162,7 +182,7 @@ function Row({ id, t, d, can, central }: { id: string; t: Training; d: Versioned
         <button type="button" onClick={open} className="flex min-w-0 flex-1 items-center gap-3 text-left">
         <FormatTile format={t.format} />
         <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-2"><span className="truncate font-bold">{t.name || "Untitled"}</span>{t.locked && <Lock className="size-3.5 shrink-0 text-fg-3" />}</span>
+          <span className="flex items-center gap-2"><span className="truncate font-bold">{t.name || "Untitled"}</span>{ENTERPRISE_ON && (t.enterprise || t.enterpriseCopy) && <Badge>Enterprise</Badge>}</span>
           <span className="mt-0.5 block truncate text-[0.8em] text-fg-3">{meta}</span>
         </span>
         {st.word && <Badge tone={st.tone}>{st.word}</Badge>}
@@ -178,94 +198,123 @@ function Row({ id, t, d, can, central }: { id: string; t: Training; d: Versioned
 }
 
 
-/** Add, rename and remove list sections (v4 main heads). Open to anyone who may create trainings.
-    A section with trainings in it cannot be removed: move them first. */
-function SectionsDialog({ shopId, onClose }: { shopId: string; onClose: () => void }) {
+/** Rename one list section. The name lives once on the server, so every screen shows the new name. */
+function RenameSection({ shopId, headId, onClose }: { shopId: string; headId: string; onClose: () => void }) {
   const heads = useHeads(shopId);
-  const docs = useShopDocs(shopId);
-  const [name, setName] = useState("");
-  const [removing, setRemoving] = useState<string | null>(null);
-  const set = useTrainings.getState().setHeads;
-  const count = (id: string) => docs.filter(([, d]) => { const t = d.draft ?? d.live; return t && !t.closed && t.headId === id; }).length;
-  const add = () => {
-    const n = name.trim();
-    if (!n || heads.some((h) => h.name.toLowerCase() === n.toLowerCase())) return;
-    set(shopId, (h) => [...h, { id: uid("head"), name: n, stationBased: false, system: false }]);
-    toast(`List section "${n}" added`);
-    setName("");
+  const h = heads.find((x) => x.id === headId);
+  const [name, setName] = useState(h?.name ?? "");
+  const n = name.trim();
+  const taken = heads.some((x) => x.id !== headId && x.name.toLowerCase() === n.toLowerCase());
+  const save = () => {
+    if (!h || !n || taken) return;
+    useTrainings.getState().setHeads(shopId, (hs) => hs.map((x) => (x.id === headId ? { ...x, name: n } : x)), true);
+    toast(`Renamed to "${n}"`);
+    onClose();
   };
+  if (!h) return null;
   return (
-    <Dialog open onClose={onClose} width={620} icon={<ListTree />} title="List sections"
-      footer={<Button variant="primary" onClick={onClose}>Done</Button>}>
-      <ul className="flex flex-col gap-2">
-        {heads.map((h) => {
-          const n = count(h.id);
-          return (
-            <li key={h.id} className="flex flex-col gap-2 rounded-[16px] bg-subtle p-3">
-              <div className="flex items-center gap-2">
-                <Input value={h.name} aria-label="Section name" onChange={(e) => set(shopId, (hs) => hs.map((x) => (x.id === h.id ? { ...x, name: e.target.value } : x)))} className="flex-1 font-semibold" />
-                <span className="t-meta w-24 text-right">{plural(n, "training")}</span>
-                <HoldButton size="icon-sm" variant="ghost" label={`Remove ${h.name}`} disabled={heads.length <= 1}
-                  onDone={() => { if (n > 0) setRemoving(h.id); else { set(shopId, (hs) => hs.filter((x) => x.id !== h.id)); toast(`"${h.name}" removed`); } }}><Trash2 /></HoldButton>
-              </div>
-              <div className="flex items-center gap-3">
-                <Input value={h.note ?? headNote(h)} aria-label="Short note" onChange={(e) => set(shopId, (hs) => hs.map((x) => (x.id === h.id ? { ...x, note: e.target.value } : x)))} className="flex-1" placeholder="One line that says what goes here" />
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-      <form className="mt-3 flex items-center gap-3 rounded-[16px] p-3 shadow-[inset_0_0_0_1.5px_var(--line)]" onSubmit={(e) => { e.preventDefault(); add(); }}>
-        <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="New section, e.g. Quality trainings" className="flex-1" />
-        <Button type="submit" disabled={!name.trim()}><Plus /> Add</Button>
+    <Dialog open onClose={onClose} width={480} icon={<Pencil />} title="Rename list section"
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!n || taken || n === h.name} onClick={save}>Apply</Button></>}>
+      <form onSubmit={(e) => { e.preventDefault(); save(); }} className="flex flex-col gap-2">
+        <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} aria-label="Section name" />
+        {taken && <span className="font-semibold text-bad">Another section has this name</span>}
       </form>
-      {removing && <RemoveSection shopId={shopId} headId={removing} onClose={() => setRemoving(null)} />}
     </Dialog>
   );
 }
 
-/** Removing a section that still has trainings: remove them too, or move them to one section (or each to its own). */
-function RemoveSection({ shopId, headId, onClose }: { shopId: string; headId: string; onClose: () => void }) {
+type Row_ = { id: string; t: Training };
+const openRows = (docs: [string, Versioned<Training>][], headId: string): Row_[] =>
+  docs.filter(([, d]) => { const t = d.draft ?? d.live; return t && !t.closed && t.headId === headId; }).map(([id, d]) => ({ id, t: (d.draft ?? d.live)! }));
+
+/** Delete one list section. Empty: just confirm. With trainings: delete them too, or move them (drag and drop). */
+function DeleteSection({ shopId, headId, onClose }: { shopId: string; headId: string; onClose: () => void }) {
   const heads = useHeads(shopId);
   const docs = useShopDocs(shopId);
-  const h = heads.find((x) => x.id === headId)!;
-  const others = heads.filter((x) => x.id !== headId);
-  const rows = docs.filter(([, d]) => { const t = d.draft ?? d.live; return t && !t.closed && t.headId === headId; }).map(([id, d]) => ({ id, t: (d.draft ?? d.live)! }));
-  const [mode, setMode] = useState<"move" | "each" | "remove">("move");
-  const [to, setTo] = useState(others[0]?.id ?? "");
-  const [each, setEach] = useState<Record<string, string>>({});
+  const h = heads.find((x) => x.id === headId);
+  const rows = openRows(docs, headId);
+  const [moving, setMoving] = useState(false);
+  if (!h) return null;
   const T = useTrainings.getState();
-  const ok = mode === "remove" || (mode === "move" ? !!to : rows.every((r) => each[r.id]));
-  const go = () => {
-    if (mode === "remove") { rows.forEach((r) => T.close(r.id)); T.submit(rows.map((r) => r.id), `List section "${h.name}" removed`); }
-    else rows.forEach((r) => T.setWorkflow(r.id, (x) => ({ ...x, headId: mode === "move" ? to : each[r.id] })));
-    T.setHeads(shopId, (hs) => hs.filter((x) => x.id !== headId));
-    toast(mode === "remove" ? `"${h.name}" removed · ${plural(rows.length, "training")} sent to be closed` : `"${h.name}" removed · trainings moved`);
+  const finish = (move: Record<string, string>, removeAll: boolean) => {
+    if (isApi()) remoteTrainings.removeHead(shopId, headId, move, removeAll, () => toast(`"${h.name}" deleted`));
+    else {
+      if (removeAll) { rows.forEach((r) => T.close(r.id)); T.submit(rows.map((r) => r.id), `List section "${h.name}" removed`); }
+      else rows.forEach((r) => T.setWorkflow(r.id, (x) => ({ ...x, headId: move[r.id] })));
+      T.setHeads(shopId, (hs) => hs.filter((x) => x.id !== headId));
+      toast(`"${h.name}" deleted`);
+    }
+    // the store drops the section at once; the server answer reloads the list
+    useTrainings.setState((s) => ({ heads: { ...s.heads, [shopId]: (s.heads[shopId] ?? []).filter((x) => x.id !== headId) } }));
     onClose();
   };
+  if (moving) return <MoveBoard shopId={shopId} headId={headId} rows={rows} onBack={() => setMoving(false)} onDone={(m) => finish(m, false)} />;
   return (
-    <Dialog open onClose={onClose} width={560} icon={<Trash2 />} title={`Remove ${h.name}?`}
-      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="danger" disabled={!ok} onClick={go}><Trash2 /> Remove section</Button></>}>
-      <div className="flex flex-col gap-3">
-        <p className="font-semibold">It has {plural(rows.length, "training")}. What should happen to them?</p>
-        <Segmented value={mode} onChange={setMode} options={[{ value: "move", label: "Move all to…" }, { value: "each", label: "Move each" }, { value: "remove", label: "Remove them" }]} />
-        {mode === "move" && <Select aria-label="Move to section" value={to} onChange={(e) => setTo(e.target.value)}>{others.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select>}
-        {mode === "each" && (
-          <ul className="flex max-h-[300px] flex-col gap-1.5 overflow-y-auto">
-            {rows.map((r) => (
-              <li key={r.id} className="flex items-center gap-2 rounded-[12px] bg-subtle px-3 py-2">
-                <span className="min-w-0 flex-1 truncate font-semibold">{r.t.name}</span>
-                <Select className="w-56" aria-label={`Section for ${r.t.name}`} value={each[r.id] ?? ""} onChange={(e) => setEach({ ...each, [r.id]: e.target.value })}><option value="">Pick a section…</option>{others.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select>
-              </li>
-            ))}
-          </ul>
-        )}
-        {mode === "remove" && <p className="rounded-[12px] bg-bad-soft px-3 py-2 text-bad-ink">They are sent for approval to be closed, and leave every pathway once approved.</p>}
+    <Dialog open onClose={onClose} width={520} icon={<Trash2 />} title={`Delete ${h.name}?`}
+      footer={rows.length ? <Button variant="ghost" onClick={onClose}>Cancel</Button> : <><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="danger" onClick={() => finish({}, false)}><Trash2 /> Delete</Button></>}>
+      {rows.length ? (
+        <div className="flex flex-col gap-3">
+          <p className="font-semibold">It has {plural(rows.length, "training")}. What should happen to them?</p>
+          <button type="button" onClick={() => setMoving(true)} className="flex flex-col items-start gap-1 rounded-[18px] p-4 text-left shadow-[inset_0_0_0_1.5px_var(--line)] hover:bg-hover">
+            <span className="t-title">Move them to other sections</span><span className="t-meta">Drag each training to a section</span>
+          </button>
+          <HoldButton variant="danger" label={`Delete ${h.name} and its trainings`} onDone={() => finish({}, true)}><Trash2 /> Delete the trainings too</HoldButton>
+          <p className="t-meta">Live trainings are sent for approval to be closed. Drafts are deleted.</p>
+        </div>
+      ) : <p>The section is empty.</p>}
+    </Dialog>
+  );
+}
+
+/** Drag and drop: the deleted section's trainings on the left, the other sections as drop boxes. */
+function MoveBoard({ shopId, headId, rows, onBack, onDone }: { shopId: string; headId: string; rows: Row_[]; onBack: () => void; onDone: (move: Record<string, string>) => void }) {
+  const heads = useHeads(shopId);
+  const others = heads.filter((x) => x.id !== headId);
+  const from = heads.find((x) => x.id === headId);
+  const [to, setTo] = useState<Record<string, string>>({});
+  const [over, setOver] = useState<string | null>(null);
+  const [newName, setNewName] = useState("");
+  const left = rows.filter((r) => !to[r.id]);
+  const drop = (target: string | null) => (e: React.DragEvent) => {
+    e.preventDefault();
+    setOver(null);
+    const id = e.dataTransfer.getData("text/plain");
+    if (!id) return;
+    setTo((m) => { const n = { ...m }; if (target) n[id] = target; else delete n[id]; return n; });
+  };
+  const addSection = () => {
+    const n = newName.trim();
+    if (!n || heads.some((x) => x.name.toLowerCase() === n.toLowerCase())) return;
+    useTrainings.getState().setHeads(shopId, (hs) => [...hs, { id: uid("head"), name: n, stationBased: false, system: false }], true);
+    setNewName("");
+  };
+  const card = (r: Row_) => (
+    <li key={r.id} draggable onDragStart={(e) => { e.dataTransfer.setData("text/plain", r.id); e.dataTransfer.effectAllowed = "move"; }}
+      className="cursor-grab rounded-[12px] bg-white px-3 py-2 font-semibold shadow-[inset_0_0_0_1.5px_var(--line)] active:cursor-grabbing">{r.t.name || "Untitled"}</li>
+  );
+  const box = (key: string | null, title: string, items: Row_[]) => (
+    <section key={key ?? "left"} onDragOver={(e) => { e.preventDefault(); setOver(key ?? "left"); }} onDragLeave={() => setOver(null)} onDrop={drop(key)}
+      className={cn("flex min-h-[140px] flex-col gap-2 rounded-[18px] bg-subtle p-3", over === (key ?? "left") && "ring-2 ring-primary")}>
+      <h3 className="flex items-center gap-2 font-bold">{title}<span className="num text-fg-3">{items.length}</span></h3>
+      <ul className="flex flex-col gap-1.5">{items.map(card)}</ul>
+    </section>
+  );
+  return (
+    <Dialog open onClose={onBack} width={900} icon={<ListTree />} title={`Move trainings out of ${from?.name ?? "the section"}`}
+      footer={<><Button variant="ghost" onClick={onBack}>Back</Button><Button variant="danger" disabled={left.length > 0} onClick={() => onDone(to)}><Trash2 /> Apply and delete section</Button></>}>
+      <div className="grid grid-cols-[240px_minmax(0,1fr)] gap-3">
+        {box(null, "To move", left)}
+        <div className="grid grid-cols-2 gap-3">
+          {others.map((x) => box(x.id, x.name, rows.filter((r) => to[r.id] === x.id)))}
+          <form onSubmit={(e) => { e.preventDefault(); addSection(); }} className="flex min-h-[140px] flex-col justify-center gap-2 rounded-[18px] p-3 shadow-[inset_0_0_0_1.5px_var(--line)]">
+            <Input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="New section" aria-label="New section name" />
+            <Button type="submit" disabled={!newName.trim()}><Plus /> Add section</Button>
+          </form>
+        </div>
       </div>
     </Dialog>
   );
 }
-
 /** Sends several training changes in one request. The reason is optional. */
 function SendDialog({ shopId, onClose }: { shopId: string; onClose: () => void }) {
   const all = useTrainings((s) => s.docs);

@@ -31,6 +31,20 @@ class ExamSession(PlantScoped, Base):
     opened_at: Mapped[datetime] = mapped_column(TSTZ)
     closed_at: Mapped[datetime | None] = mapped_column(TSTZ)
     paper_version_id: Mapped[uuid.UUID | None] = mapped_column(UUIDT)
+    started_at: Mapped[datetime | None] = mapped_column(TSTZ)  # 0015: the evaluator pressed Start test
+
+
+class ExamCheckin(PlantScoped, Base):
+    """0015: a person typed their ID (joined_at) and/or the evaluator marked them present (roll call)."""
+
+    __tablename__ = "exam_checkin"
+
+    session_id: Mapped[uuid.UUID] = mapped_column(UUIDT, ForeignKey("exam_session.id", ondelete="CASCADE"))
+    employee_id: Mapped[uuid.UUID] = mapped_column(UUIDT)
+    joined_at: Mapped[datetime | None] = mapped_column(TSTZ)
+    present: Mapped[bool] = mapped_column(Boolean, default=False)
+    marked_at: Mapped[datetime | None] = mapped_column(TSTZ)
+    marked_by: Mapped[uuid.UUID | None] = mapped_column(UUIDT)
 
 
 class Attempt(PlantScoped, Base):

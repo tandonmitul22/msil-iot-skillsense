@@ -37,11 +37,11 @@ export function NewPathway({ shopId, onClose, preset, onCreated }: { shopId: str
     if (mode === "copy" && from) {
       const r = copyPathway(from, scope);
       toast(`Copied ${r.matched} trainings${r.missing.length ? ` · not in this shop: ${r.missing.join(", ")}` : ""}`, { tone: r.missing.length ? "info" : "ok" });
-      placeIn(r.key); navigate(`/pathways/${encodeURIComponent(r.key)}?step=2`);
+      placeIn(r.key); navigate(`/pathways/${encodeURIComponent(r.key)}?step=2&made=1`);
     } else {
       // From scratch: no stages and no trainings yet; the first page asks for the stages.
       const k = usePathways.getState().create({ scope, items: [], journey: { ...blankJourney(), stages: [] } });
-      placeIn(k); navigate(`/pathways/${encodeURIComponent(k)}?step=2`);
+      placeIn(k); navigate(`/pathways/${encodeURIComponent(k)}?step=2&made=1`);
     }
     onClose();
   };

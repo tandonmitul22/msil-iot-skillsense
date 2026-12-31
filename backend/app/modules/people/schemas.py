@@ -46,7 +46,7 @@ class Employee(BaseModel):
     name: str
     shop_id: uuid.UUID
     category_id: uuid.UUID
-    shift: Shift
+    shift: Shift | None  # None: not set yet (HR has no shift)
     intake_batch_id: uuid.UUID | None
     source: Literal["HR", "Upload", "Manual"]
     joined_at: datetime
@@ -179,3 +179,31 @@ class EmployeeImportResult(BaseModel):
     rows_replaced: int
     errors: list[ImportRowError]
     change: ChangeResult | None = None
+
+
+# ---------------------------------------------------------------- HR check list (issues 31, 32)
+class HrReview(BaseModel):
+    id: uuid.UUID
+    plant_id: uuid.UUID
+    shop_id: uuid.UUID | None = None
+    kind: Literal["status", "shop", "category", "match", "id_change"]
+    emp_no: str
+    employee_id: uuid.UUID | None = None
+    candidate_ids: list[uuid.UUID] = []
+    row: dict[str, Any] = {}
+    reason: str
+    status: Literal["open", "resolved", "ignored"]
+    created_at: datetime | None = None
+    resolved_at: datetime | None = None
+
+
+class HrReviewPage(BaseModel):
+    data: list[HrReview]
+
+
+class HrReviewResolve(In):
+    action: Literal["match", "new", "ignore"]
+    employee_id: uuid.UUID | None = None
+    shop_id: uuid.UUID | None = None
+    category_id: uuid.UUID | None = None
+    shift: Shift | None = None

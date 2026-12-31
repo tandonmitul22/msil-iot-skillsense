@@ -22,22 +22,22 @@ CATS = {"fte": FTE, "fixed-term": FTE, "ra": RA}
 def test_import_good_file_with_example_row_and_alias() -> None:
     rows = [
         ["Emp ID", "Name", "Category", "Shift"],
-        ["#EMP-0000", "example", "FTE", "A"],
-        ["emp-4401", "Rahul", "fte", "a"],
+        ["#100000", "example", "FTE", "A"],
+        ["104401", "Rahul", "fte", "a"],
         ["", "", "", ""],
     ]
     good, errors = check_import(rows, CATS)
     assert errors == []
-    assert [(r.emp_no, r.category_id, r.shift) for r in good] == [("EMP-4401", FTE, "A")]
+    assert [(r.emp_no, r.category_id, r.shift) for r in good] == [("104401", FTE, "A")]
 
 
 def test_import_lists_every_problem_and_keeps_nothing() -> None:
     rows = [
         ["Employee ID", "Name", "Category", "Shift"],
-        ["EMP-1", "A", "FTE", "A"],
-        ["EMP-1", "B", "FTE", "A"],
+        ["100001", "A", "FTE", "A"],
+        ["100001", "B", "FTE", "A"],
         ["E!", "", "XX", "D"],
-        ["EMP-2", "Ok", "RA", "B"],
+        ["100002", "Ok", "RA", "B"],
     ]
     good, errors = check_import(rows, CATS)
     assert good == []
@@ -58,10 +58,10 @@ def test_import_accepts_the_web_clients_employeeinput_headers() -> None:
     """W2-8 (W2-6 hand-off): the browser sends parsed rows back as emp_no,name,category,shift,intake_batch_id,source."""
     rows = [
         ["emp_no", "name", "category", "shift", "intake_batch_id", "source"],
-        ["emp-9", "Ravi", "FTE", "B", "", "Upload"],
+        ["100009", "Ravi", "FTE", "B", "", "Upload"],
     ]
     good, errors = check_import(rows, CATS)
-    assert errors == [] and [(g.emp_no, g.name, g.category_id, g.shift) for g in good] == [("EMP-9", "Ravi", FTE, "B")]
+    assert errors == [] and [(g.emp_no, g.name, g.category_id, g.shift) for g in good] == [("100009", "Ravi", FTE, "B")]
 
 
 def test_batch_code_from_start_date() -> None:
@@ -101,8 +101,8 @@ def _xlsx(rows: list[list[str]]) -> bytes:
 
 
 def test_read_sheet_csv_and_xlsx() -> None:
-    rows = [["Employee ID", "Name"], ["EMP-1", "Asha"]]
-    assert files.read_sheet("p.csv", "\ufeffEmployee ID,Name\r\nEMP-1, Asha\r\n".encode()) == rows
+    rows = [["Employee ID", "Name"], ["100001", "Asha"]]
+    assert files.read_sheet("p.csv", "\ufeffEmployee ID,Name\r\n100001, Asha\r\n".encode()) == rows
     assert files.read_sheet("p.XLSX", _xlsx(rows)) == rows
     with pytest.raises(ProblemError):
         files.read_sheet("p.txt", b"x")

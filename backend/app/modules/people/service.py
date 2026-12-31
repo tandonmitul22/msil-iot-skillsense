@@ -34,11 +34,12 @@ from app.modules.people.models import (
 )
 
 SHIFTS = ("A", "B", "C")
-EMP_NO_RE = re.compile(r"^[A-Za-z0-9-]{3,20}$")
+EMP_NO_RE = re.compile(r"^\d{5,8}$")  # MSIL employee IDs: 5 to 8 digits
 IMPORT_COLUMNS = ("Employee ID", "Name", "Category", "Shift")
 # The web client sends the parsed rows back with EmployeeInput names (W2-6); its extra columns are ignored.
 IMPORT_ALIASES = {"emp id": "Employee ID", "employee name": "Name", "emp_no": "Employee ID"}
-IMPORT_IGNORED = frozenset({"intake_batch_id", "source"})
+IMPORT_IGNORED = frozenset({"source"})
+IMPORT_BATCH = "intake_batch_id"  # optional column: the intake batch uuid (the app's own upload sends it)
 
 
 def _now() -> datetime:
@@ -333,8 +334,8 @@ def create_employee(
         raise ProblemError(
             422,
             "validation-failed",
-            "Employee ID may only have letters, numbers and '-' (3 to 20)",
-            errors=[{"field": "emp_no", "message": "letters, numbers and '-' (3 to 20)"}],
+            "Employee ID must be 5 to 8 digits",
+            errors=[{"field": "emp_no", "message": "must be 5 to 8 digits"}],
         )
     _check_refs(session, plant_id, shop_id, category_id, intake_batch_id)
     if session.scalar(
@@ -599,6 +600,7 @@ class ImportRow:
     name: str
     category_id: uuid.UUID
     shift: str
+    intake_batch: str = ""
 
 
 def _norm(s: str) -> str:
@@ -618,6 +620,9 @@ def check_import(
     known = {_norm(c): c for c in IMPORT_COLUMNS}
     for i, cell in enumerate(rows[h]):
         if not cell.strip() or _norm(cell) in IMPORT_IGNORED:
+            continue
+        if _norm(cell) == IMPORT_BATCH:
+            index[IMPORT_BATCH] = i
             continue
         name = known.get(_norm(cell)) or IMPORT_ALIASES.get(_norm(cell))
         if name is None:
@@ -641,7 +646,7 @@ def check_import(
             continue
 
         def v(col: str, r: list[str] = r) -> str:
-            i = index[col]
+            i = index.get(col, len(r))
             return r[i].strip() if i < len(r) else ""
 
         emp_no, name, category, shift = v("Employee ID"), v("Name"), v("Category"), v("Shift").upper()
@@ -656,7 +661,7 @@ def check_import(
                 {
                     "row": line,
                     "field": "Employee ID",
-                    "message": f'"{emp_no}" may only have letters, numbers and "-" (3 to 20)',
+                    "message": f'"{emp_no}" must be 5 to 8 digits',
                 }
             )
         seen.add(emp_no.lower())
@@ -669,10 +674,30 @@ def check_import(
         if shift not in SHIFTS:
             errors.append({"row": line, "field": "Shift", "message": f'"{v("Shift")}" must be A, B or C'})
         if len(errors) == before and cat is not None:
-            out.append(ImportRow(line, normalise_emp_no(emp_no), name, cat, shift))
+            out.append(ImportRow(line, normalise_emp_no(emp_no), name, cat, shift, v(IMPORT_BATCH)))
     if not errors and not out:
         errors.append({"row": h + 1, "message": "No employee rows in the file"})
     return (out if not errors else []), errors
+
+
+def _import_batches(
+    session: Session, plant_id: uuid.UUID, shop_id: uuid.UUID, good: list[ImportRow], errors: list[dict[str, Any]]
+) -> dict[str, uuid.UUID]:
+    """The intake batch column: each value must be an intake batch of this shop. Adds row errors; returns value -> id."""
+    out: dict[str, uuid.UUID] = {}
+    for r in good:
+        if not r.intake_batch or r.intake_batch in out:
+            continue
+        try:
+            bid = uuid.UUID(r.intake_batch)
+        except ValueError:
+            bid = None
+        b = session.get(IntakeBatch, bid) if bid else None
+        if b is None or b.plant_id != plant_id or b.shop_id != shop_id:
+            errors.append({"row": r.row, "field": IMPORT_BATCH, "message": "no such intake batch in this shop"})
+            continue
+        out[r.intake_batch] = b.id
+    return out
 
 
 def import_employees(
@@ -682,6 +707,7 @@ def import_employees(
     get_shop(session, plant_id, shop_id)
     good, errors = check_import(rows, categories_by_key(session, plant_id))
     total = sum(1 for r in rows[1:] if any(r) and not r[0].startswith("#")) if rows else 0
+    batches = _import_batches(session, plant_id, shop_id, good, errors)
     if errors:
         return {"rows_total": total, "rows_added": 0, "rows_replaced": 0, "errors": errors, "change": None}
     existing = {
@@ -701,6 +727,8 @@ def import_employees(
         e = existing.get(r.emp_no)
         if e is not None:
             e.name, e.category_id, e.shift, e.shop_id, e.source = r.name, r.category_id, r.shift, shop_id, "Upload"
+            if r.intake_batch:
+                e.intake_batch_id = batches[r.intake_batch]
             replaced += 1
             continue
         e = Employee(
@@ -711,6 +739,7 @@ def import_employees(
             name=r.name,
             category_id=r.category_id,
             shift=r.shift,
+            intake_batch_id=batches.get(r.intake_batch),
             source="Upload",
             joined_at=now,
             created_by=by,

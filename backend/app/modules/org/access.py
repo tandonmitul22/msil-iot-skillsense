@@ -130,6 +130,19 @@ def authorize(
     held = roles_in(role_rows(session, uid, plant_id), shop_id)
     if CENTRAL in held:
         return held
+    from app.core import fnstate
+
+    st = fnstate.FN_STATE.get()
+    if st is not None:  # a role-switch function: the switches decide, not the role list
+        from app.modules.org.functions import BY_KEY
+        from app.modules.org.gate import blocked_text, check_shop
+
+        if not st[1]:
+            raise ProblemError(403, "forbidden", blocked_text(BY_KEY[st[0]]))
+        if not held:
+            raise forbidden("you have no role in this shop")
+        check_shop(session, user.user_id, plant_id, shop_id)
+        return held
     if not held & set(roles):
         raise forbidden("role not allowed here")
     if cap is not None and cap not in caps_for(session, plant_id, held):

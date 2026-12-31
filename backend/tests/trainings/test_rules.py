@@ -132,14 +132,14 @@ def test_training_issues() -> None:
         "Choose the employee categories it applies to, or For all",
         "Choose a list section",
         "Add the API address",
-        "Choose who evaluates",
         "A sub-topic has no name",
     ]
+    # 30 Dec (user decision): who runs and evaluates comes from the Evaluator workflow, so a training with no
+    # evaluator role is not an issue on the training form.
+    assert "Choose who evaluates" not in training_issues(content(evaluator_role_code=None), set(), [], [])
     assert training_issues(content(), {HEAD}, [], []) == []
     assert training_issues(content(category_ids=[], refresher_of_id=str(MAIN_ID)), {HEAD}, [], []) == []
-    assert training_issues(content(closed=True, locked=True), set(), [], []) == [
-        "Enterprise trainings cannot be closed"
-    ]
+    assert training_issues(content(closed=True), set(), [], []) == []
 
 
 def test_change_kind_and_badge() -> None:

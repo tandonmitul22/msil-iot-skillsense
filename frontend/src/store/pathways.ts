@@ -32,7 +32,7 @@ export const LANES: Record<Lane, { label: string; tone: Tone }> = {
   C: { label: "Function / department", tone: "c" },
   D: { label: "Station", tone: "d" },
 };
-export type Req = "Mandatory" | "Optional" | "Conditional";
+export type Req = "Mandatory" | "Optional";
 export type Scope = { categoryId: string; vertical: Vertical; plantId: string; shopGroup: string; shopId: string; area: string; uniqueGroup: string; uniqueName: string };
 export const pathwayKey = (s: Scope) => [s.categoryId, s.vertical, plantOf(shopById(s.shopId)).location, s.plantId, s.shopGroup, s.shopId, s.area, s.uniqueGroup].join("|");
 export const scopeFor = (shop: Shop, categoryId: string, p: Partial<Scope> = {}): Scope => ({ categoryId, vertical: shop.vertical, plantId: shop.plantId, shopGroup: shop.group, shopId: shop.id, area: "Functional", uniqueGroup: "Group 1", uniqueName: "", ...p });
@@ -108,7 +108,7 @@ export const DAYS_PER_WEEK = 7; // every day is a working day
 export const DAYS_PER_MONTH = 30;
 export const ev = (roleId: string, mode: EvalMode = "Score"): Evaluator => ({ id: uid("ev"), roleId, mode });
 export const blankStage = (p: Partial<Stage> = {}): Stage => ({
-  id: uid("st"), name: "New stage", type: "Classroom", conductedBy: "ct", sections: [], evaluators: [], trainingIds: [], minDays: 0, attempts: 3, onFail: "Retest", decisions: [], needsPrevious: true, retriggers: [], onRefresherFail: "No change", ...p,
+  id: uid("st"), name: "New stage", type: "Classroom", conductedBy: "", sections: [], evaluators: [], trainingIds: [], minDays: 0, attempts: 3, onFail: "Retest", decisions: [], needsPrevious: true, retriggers: [], onRefresherFail: "No change", ...p,
 });
 
 /* ---------- Rules: set only in Trainings, the same for every category ---------- */
@@ -146,8 +146,8 @@ const seedHeads = (doc: PathwayDoc): Stage[] => {
   const ids = doc.items.map((i) => i.trainingId);
   const t = (id: string) => workingTraining(id);
   const groups: [string, StageType, (id: string) => boolean][] = [
-    ["Enterprise default", "Classroom", (id) => t(id)?.source === "Enterprise"],
-    ["Function / department", "Classroom", (id) => t(id)?.source !== "Enterprise" && t(id)?.headId === "common"],
+    ["Enterprise default", "Classroom", (id) => isEnterprise(t(id))],
+    ["Function / department", "Classroom", (id) => !isEnterprise(t(id)) && t(id)?.headId === "common"],
     ["Manpower type", "Classroom", (id) => t(id)?.headId === "additional" && !t(id)?.stationSpecific],
     ["On-the-Job Training", "OJT", (id) => !!t(id)?.stationSpecific && t(id)?.format === "On the floor"],
     ["Station specific", "Test", (id) => !!t(id)?.stationSpecific && t(id)?.format !== "On the floor"],
@@ -198,8 +198,10 @@ export const needsPaper = (t: Training, r: Rules) => r.criterion.type !== "None"
 export const newItem = (t: Training, lane: Lane, req: Req = "Mandatory"): PathwayItem => ({
   trainingId: t.id, lane, req, durationUnit: t.hours > HOURS_PER_DAY ? "Days" : "Hours", days: Math.max(1, Math.ceil(t.hours / HOURS_PER_DAY)), startDay: 1, order: 0,
 });
+/** An Enterprise training: the flag (source shop) or a shop's copy (source "Enterprise"). Lane A (30 Dec). */
+export const isEnterprise = (t: Training | null | undefined): boolean => !!t && (t.source === "Enterprise" || !!t.enterprise || !!t.enterpriseCopy);
 /** Lane a training goes to by default. */
-export const defaultLane = (t: Training): Lane => (t.source === "Enterprise" ? "A" : t.stations.length ? "D" : t.headId === "common" ? "B" : "C");
+export const defaultLane = (t: Training): Lane => (isEnterprise(t) ? "A" : t.stations.length ? "D" : t.headId === "common" ? "B" : "C");
 
 /* ---------- Schedule ---------- */
 /** `pending` = the training (or its use for this category) is not approved yet; it goes with this pathway. */
@@ -350,7 +352,6 @@ export const pathwayIssues = (doc: PathwayDoc): PathwayIssue[] => {
   if (!items.length) out.push({ msg: "Add at least one training", block: true, step: 2 });
   doc.items.filter((i) => !trainingById(i.trainingId)).forEach((i) => out.push({ trainingId: i.trainingId, msg: `${i.trainingId} no longer exists in Trainings`, block: true, step: 2 }));
   items.filter((i) => i.training.closed).forEach((i) => out.push({ trainingId: i.trainingId, msg: `${i.training.name} was closed in Trainings. Remove it.`, block: true, step: 2 }));
-  items.filter((i) => i.req === "Conditional" && !i.condition?.trim()).forEach((i) => out.push({ trainingId: i.trainingId, msg: `${i.training.name}: say when it applies`, block: true, step: 2 }));
   items.filter((i) => i.pending).forEach((i) => out.push({ trainingId: i.trainingId, msg: `${i.training.name} is new: it goes for approval with this pathway`, block: false, step: 2 }));
   const weighted = items.filter((i) => i.weightage !== undefined);
   if (weighted.length) { const sum = weighted.reduce((s, i) => s + (i.weightage ?? 0), 0); if (sum !== 100) out.push({ msg: `Weightage adds up to ${sum}%, not 100%`, block: false, step: 2 }); }
@@ -375,7 +376,7 @@ export const pathwayIssues = (doc: PathwayDoc): PathwayIssue[] => {
 /* ---------- Diff ---------- */
 /** Only what the pathway owns. Rule changes are the training's own (Trainings tab). */
 const itemDesc = (i: PathwayItem): [string, string][] =>
-  [["Lane", `${i.lane} · ${LANES[i.lane].label}`], ["Requirement", i.req === "Conditional" ? `Conditional: ${i.condition ?? ""}` : i.req === "Mandatory" ? "Compulsory" : i.req], ["Weightage", i.weightage === undefined ? "None" : `${i.weightage}%`]];
+  [["Lane", `${i.lane} · ${LANES[i.lane].label}`], ["Requirement", i.req === "Mandatory" ? "Compulsory" : i.req], ["Weightage", i.weightage === undefined ? "None" : `${i.weightage}%`]];
 const stageDesc = (s: Stage): [string, string][] => [
   ["Type", s.type], ["Conducted by", roleName(s.conductedBy)], ["Paper by", s.paperBy ? roleName(s.paperBy) : "None"], ["Paper sections", s.sections.map((x) => `${x.name} · ${roleName(x.roleId)}`).join(", ") || "None"],
   ["Evaluators", s.evaluators.map((e) => `${roleName(e.roleId)} (${e.mode})`).join(" → ") || "None"], ["Trainings", s.trainingIds.map((id) => trainingById(id)?.name ?? id).join(", ") || "None"],
@@ -454,9 +455,9 @@ const put = (scope: Scope, codes: [string, Req?, string?][], v: number, history:
   docs[key] = v ? newDoc(d, v, history, (x, step) => ({ ...x, journey: { ...x.journey, stages: x.journey.stages.map((s) => ({ ...s, attempts: s.attempts + step })) } })) : { ...newDoc<PathwayDoc>(null), draft: d };
   return key;
 };
-const FTE_CODES: [string, Req?, string?][] = [["ENT-01"], ["ENT-02"], ["ENT-03"], ["TR-014"], ["TR-022"], ["TR-063", "Optional"], ["AS1-02"], ["TR-084", "Optional"], ["AS1-TE-022", "Conditional", "Needed before a Maru A or A/AR station"], ["TR-031"], ["AS1-11"], ["AS3-TRN-021", "Conditional", "Needed before OJT L4"], ["AS1-12"], ["PA-202"], ["TR-045", "Conditional", "Only for people who drive plant vehicles"], ["TR-071", "Conditional", "Forklift drivers"]];
+const FTE_CODES: [string, Req?, string?][] = [["ENT-01"], ["ENT-02"], ["ENT-03"], ["TR-014"], ["TR-022"], ["TR-063", "Optional"], ["AS1-02"], ["TR-084", "Optional"], ["AS1-TE-022", "Optional", "Needed before a Maru A or A/AR station"], ["TR-031"], ["AS1-11"], ["AS3-TRN-021", "Optional", "Needed before OJT L4"], ["AS1-12"], ["PA-202"], ["TR-045", "Optional", "Only for people who drive plant vehicles"], ["TR-071", "Optional", "Forklift drivers"]];
 export const FTE_KEY = !__LOCAL_DATA__ ? "" : put(scopeFor(AS1, "FTE"), FTE_CODES, 2, [{ at: hoursAgo(24 * 12), by: "Sanjay Kumar", note: "OJT L4 stage added" }, { at: hoursAgo(24 * 68), by: "R. Sharma", note: "First release" }]);
-export const RA_KEY = !__LOCAL_DATA__ ? "" : put(scopeFor(AS1, "RA"), [["ENT-01"], ["ENT-02"], ["ENT-03"], ["TR-014"], ["TR-022"], ["TR-063"], ["AS1-02"], ["AS1-TE-022", "Conditional", "Needed before a Maru A or A/AR station"], ["TR-031"], ["PA-202"]], 1, [{ at: hoursAgo(24 * 49), by: "R. Sharma", note: "First release" }]);
+export const RA_KEY = !__LOCAL_DATA__ ? "" : put(scopeFor(AS1, "RA"), [["ENT-01"], ["ENT-02"], ["ENT-03"], ["TR-014"], ["TR-022"], ["TR-063"], ["AS1-02"], ["AS1-TE-022", "Optional", "Needed before a Maru A or A/AR station"], ["TR-031"], ["PA-202"]], 1, [{ at: hoursAgo(24 * 49), by: "R. Sharma", note: "First release" }]);
 export const SUP_KEY = !__LOCAL_DATA__ ? "" : put(scopeFor(AS1, "SUP"), [["ENT-01"], ["ENT-02"], ["ENT-03"], ["TR-084"], ["TR-022"], ["TR-071", "Optional"]], 0, [],
   (d) => ({ ...d, journey: { ...d.journey, stationType: undefined, stages: [d.journey.stages[0], { ...d.journey.stages[2], name: "Supervisor classroom", batchWorkflow: "w-qa-batch", trainingIds: d.items.filter((i) => !i.trainingId.endsWith("ENT-03")).map((i) => i.trainingId) }] } }));
 if (__LOCAL_DATA__) {
@@ -494,7 +495,7 @@ const EMPTY = newDoc<PathwayDoc>(null);
    neither: a new pathway starts with none (the person picks one on the Journey step). */
 const defaultTrigger = () => (__LOCAL_DATA__ ? "join" : "");
 const defaultResults = () => (__LOCAL_DATA__ ? "w-results" : undefined);
-export const blankJourney = (): Journey => ({ startTrigger: defaultTrigger(), resultsWorkflow: defaultResults(), stages: [blankStage({ name: "Classroom", needsPrevious: false, evaluators: [ev("ct")], paperBy: "ct" })] });
+export const blankJourney = (): Journey => ({ startTrigger: defaultTrigger(), resultsWorkflow: defaultResults(), stages: [blankStage({ name: "Classroom", needsPrevious: false })] }); // no role picked: the admin makes the roles
 
 /* Papers register here so a pathway can send its changed papers in the same request (avoids a circular import). */
 type PaperHook = { draftsFor: (pathwayKey: string) => string[]; bundle: (ids: string[]) => { parts: Part[]; diff: DiffRow[] }; chain: (ids: string[]) => StepDef[] | null; markSubmitted: (ids: string[], rid: string) => void };

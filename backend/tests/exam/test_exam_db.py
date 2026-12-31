@@ -27,7 +27,15 @@ def _open(
     bid = uuid.UUID(new_batch(db, w, names)["id"])
     bsvc.set_delivered(db, w.staff("ct"), w.plant, bid, list(w.subs))
     es = esvc.open_batch_session(db, w.staff("ct"), w.plant, bid, mode, limit)
+    if mode in ("devices", "desk"):
+        _ready(db, w, uuid.UUID(es["id"]), names)
     return bid, es
+
+
+def _ready(db: Session, w: World, sid: uuid.UUID, names: tuple[str, ...]) -> None:
+    """Issue 42: the evaluator marks `names` present and starts the test."""
+    esvc.set_attendance(db, w.staff("ct"), w.plant, sid, [w.people[n] for n in names])
+    esvc.start_session(db, w.staff("ct"), w.plant, sid)
 
 
 def _save(
@@ -218,6 +226,7 @@ def test_pre_test_objective_only_and_attendance_columns(db: Session) -> None:
     es = esvc.open_batch_session(db, w.staff("ct"), w.plant, bid, "devices", 10)  # no teaching needed before it
     assert es["context"]["phase"] == "pre"
     sid = uuid.UUID(es["id"])
+    _ready(db, w, sid, ("asha",))
     a = esvc.start_attempt(db, w.trainee("asha"), w.plant, sid, None)
     assert [q["type"] for q in a.body["questions"]].count("subjective") == 0 and len(a.body["questions"]) == 5
     esvc.close_session(db, w.staff("ct"), w.plant, sid)
@@ -228,6 +237,7 @@ def test_pre_test_objective_only_and_attendance_columns(db: Session) -> None:
     es2 = esvc.open_batch_session(db, w.staff("ct"), w.plant, bid, "devices", 10)
     sid2 = uuid.UUID(es2["id"])
     assert es2["context"]["phase"] == "test"
+    _ready(db, w, sid2, ("asha", "bhanu"))
     for n in ("asha", "bhanu"):
         assert esvc.start_attempt(db, w.trainee(n), w.plant, sid2, None).created
     esvc.close_session(db, w.staff("ct"), w.plant, sid2)
@@ -290,3 +300,55 @@ def test_http_answer_save_replay_header_and_problem_json(db: Session, client: Te
 
     assert verify_join_token(jc.json()["qr_token"], w.plant) == uuid.UUID(es["id"])
     assert client.get(f"/api/v1/plants/{w.plant}/exam-sessions/{es['id']}/join-code", headers=h).status_code == 403
+
+
+# ---------------------------------------------------------------- issue 42: check-in, roll call, start, auto close
+def test_checkin_roll_call_start_gate_and_auto_close(db: Session) -> None:
+    w = seed(db)
+    bid = uuid.UUID(new_batch(db, w, ("asha", "bhanu"))["id"])
+    bsvc.set_delivered(db, w.staff("ct"), w.plant, bid, list(w.subs))
+    es = esvc.open_batch_session(db, w.staff("ct"), w.plant, bid, "devices", None)
+    sid = uuid.UUID(es["id"])
+    assert es["started_at"] is None and len(es["code"]) == 4
+    ci = esvc.check_in(db, w.trainee("asha"), w.plant, es["code"], None, None)
+    assert ci["state"] == "waiting" and ci["joined_at"]
+    with pytest.raises(ProblemError) as e:
+        esvc.check_in(db, w.trainee("chetan"), w.plant, es["code"], None, None)
+    assert e.value.status == 403
+    with pytest.raises(ProblemError) as e:
+        esvc.start_attempt(db, w.trainee("asha"), w.plant, sid, None)
+    assert e.value.code == "not-present"
+    with pytest.raises(ProblemError) as e:
+        esvc.start_session(db, w.staff("ct"), w.plant, sid)
+    assert e.value.code == "nobody-present"
+    ro = esvc.set_attendance(db, w.staff("ct"), w.plant, sid, [w.people["asha"]])
+    assert {r["emp_no"]: r["state"] for r in ro["rows"]}.values() and ro["counts"]["present"] == 1
+    with pytest.raises(ProblemError) as e:
+        esvc.start_attempt(db, w.trainee("asha"), w.plant, sid, None)
+    assert e.value.code == "not-started"
+    assert esvc.start_session(db, w.staff("ct"), w.plant, sid)["started_at"]
+    a = esvc.start_attempt(db, w.trainee("asha"), w.plant, sid, None)
+    with pytest.raises(ProblemError) as e:
+        esvc.set_attendance(db, w.staff("ct"), w.plant, sid, [])
+    assert e.value.code == "has-started"
+    aid = uuid.UUID(a.body["id"])
+    path = f"/api/v1/plants/{w.plant}/exam-sessions/{sid}/attempts/{aid}/submit"
+    _, rec, _ = esvc.submit_attempt(db, w.trainee("asha"), w.plant, sid, aid, "user", str(uuid.uuid4()), path)
+    assert rec["session_closed"] is True
+    b = bsvc.get_batch(db, w.staff("ct"), w.plant, bid)
+    assert b["status"] == "scoring"
+    m = {x["employee_id"]: x for x in b["members"]}
+    asha, bhanu = m[str(w.people["asha"])], m[str(w.people["bhanu"])]
+    assert asha["attempt_status"] == "submitted" and asha["test_state"] in ("scored", "to_mark")
+    assert asha["auto_score"] is not None and bhanu["test_state"] == "absent"
+    with pytest.raises(ProblemError) as e:
+        bsvc.set_manual_score(db, w.staff("ct"), w.plant, bid, w.people["asha"], "test", -1)
+    assert e.value.code == "attempt-submitted"
+
+
+def test_no_evaluation_training_has_no_test(db: Session) -> None:
+    w = seed(db, crit="None", with_paper=False)
+    bid = uuid.UUID(new_batch(db, w, ("asha",))["id"])
+    with pytest.raises(ProblemError) as e:
+        esvc.open_batch_session(db, w.staff("ct"), w.plant, bid, "devices", None)
+    assert e.value.code == "no-evaluation"

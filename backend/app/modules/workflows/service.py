@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import Text, cast, select
 from sqlalchemy.orm import Session
 
 from app.modules.approvals import org
@@ -238,12 +238,38 @@ def save_workflow(
 def delete_workflow(session: Session, plant_id: uuid.UUID, workflow_id: uuid.UUID, actor: Actor) -> None:
     from app.modules.trainings.models import Training  # lazy: trainings imports this module
 
+    from app.modules.pathways.models import Pathway, PathwayStage, PathwayVersion  # lazy, same reason
+
     w = get_workflow(session, plant_id, workflow_id)
     used = session.scalar(
         select(Training.id).where(Training.paper_workflow_id == w.id, Training.deleted_at.is_(None)).limit(1)
     )
     if used is not None:
         raise conflict("A training still uses this test template; pick another one there first", "in-use")
+    # Gap 9: results and batch workflows are set on the pathway (live version, or the draft being edited).
+    live = (
+        select(Pathway.id)
+        .join(PathwayVersion, PathwayVersion.id == Pathway.live_version_id)
+        .where(Pathway.plant_id == plant_id, Pathway.deleted_at.is_(None))
+    )
+    by_results = live.where(PathwayVersion.results_workflow_id == w.id)
+    by_batch = live.join(PathwayStage, PathwayStage.pathway_version_id == PathwayVersion.id).where(
+        PathwayStage.batch_workflow_id == w.id
+    )
+    by_draft = select(Pathway.id).where(
+        Pathway.plant_id == plant_id,
+        Pathway.deleted_at.is_(None),
+        Pathway.draft.is_not(None),
+        cast(Pathway.draft, Text).contains(str(w.id)),
+    )
+    ids = set(session.scalars(by_results)) | set(session.scalars(by_batch)) | set(session.scalars(by_draft))
+    if ids:
+        names = sorted(
+            n or k for n, k in session.execute(select(Pathway.unique_name, Pathway.pathway_key).where(Pathway.id.in_(ids)))
+        )
+        raise conflict(
+            f"Still used for results or batches in: {', '.join(names)}. Pick another workflow there first", "in-use"
+        )
     w.deleted_at, w.deleted_by = utcnow(), actor.user_id
     session.flush()
 

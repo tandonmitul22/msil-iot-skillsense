@@ -1,16 +1,14 @@
 import { useState } from "react";
-import { ChevronDown, ChevronRight, Database, Lock, Plus, Trash2, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Database, Lock, Plus, Trash2 } from "lucide-react";
 import { Page } from "@/app/Page";
-import { CAPS, CATEGORY_COLORS, DIRECTORY, SHOPS, peopleForRole, shopById, type Cap, type Outcome, type TriggerSource, type WisKind } from "@/data/org";
-import { cn } from "@/lib/cn";
+import { CATEGORY_COLORS, SHOPS, shopById, type TriggerSource, type WisKind } from "@/data/org";
 import { navigate } from "@/lib/router";
 import { uid } from "@/lib/util";
 import { logActivity, toast, useMe, useShop } from "@/store/core";
 import { useCan, useMasters } from "@/store/masters";
 import { autoSchedule, blankJourney, copyPathway, defaultLane, newItem, scopeFor, usePathways, viewItems, type Req } from "@/store/pathways";
 import { getLiveTrainings } from "@/store/trainings";
-import { Badge, Button, Card, Checkbox, Input, Select, Stepper } from "@/ui";
-import { canEditHolders, useRoster, useRosterVersion } from "@/store/roster";
+import { Badge, Button, Card, Checkbox, Input, Select } from "@/ui";
 import { CatBadge, REQ_LABEL } from "@/ui/b";
 import { Confirm, Dialog, Tabs } from "@/ui/overlay";
 
@@ -19,16 +17,16 @@ const SOURCES: TriggerSource[] = ["HR", "MES", "Deployment master", "WIS", "Qual
 const KINDS: WisKind[] = ["safety", "torque", "quality", "normal"];
 
 export default function MastersScreen({ tab }: { tab?: string }) {
-  const t = (["roles", "outcomes", "triggers", "stations"].includes(tab ?? "") ? tab : "roles") as Tab;
+  const t = (["triggers", "stations"].includes(tab ?? "") ? tab : "triggers") as Tab; // roles and rewards moved to the Admin portal
   const can = useCan("masters");
   const shopAdmin = useCan("people") && useMe().roleIds.includes("sadmin");
   return (
     <Page title="Masters" icon={<Database />} meta={!can && <Badge><Lock /> {shopAdmin ? "People only" : "View only"}</Badge>}>
       <Tabs value={t} onChange={(v) => navigate(`/masters/${v}`, { replace: true })} className="mb-4"
-        tabs={[{ value: "roles", label: "Roles & permissions" }, { value: "outcomes", label: "Levels & badges" }, { value: "triggers", label: "Triggers" }, { value: "stations", label: "Stations & WIS" }]} />
-      {t === "roles" && <Roles can={can} />}
+        tabs={[{ value: "triggers", label: "Triggers" }, { value: "stations", label: "Stations & WIS" }]} />
+      
       <fieldset disabled={!can}>
-        {t === "outcomes" && <Outcomes />}
+        
         {t === "triggers" && <Triggers />}
         {t === "stations" && <Stations />}
       </fieldset>
@@ -88,7 +86,7 @@ function AddCategory({ onClose, plantCtl, central, shopId }: { onClose: () => vo
   const plantId = shopById(shopId).plantId;
   const scope = SHOPS.filter((s) => central || (s.plantId === plantId && me.shopIds.includes(s.id))).map((s) => s.id);
   const src = from === "enterprise" ? null : pathways[from];
-  const srcItems = src ? viewItems(src.live ?? src.draft).map((i) => ({ code: i.training.code, name: i.training.name, req: i.req as Req })) : getLiveTrainings(shopId).filter((t) => t.source === "Enterprise").map((t) => ({ code: t.code, name: t.name, req: "Mandatory" as Req }));
+  const srcItems = src ? viewItems(src.live ?? src.draft).map((i) => ({ code: i.training.code, name: i.training.name, req: i.req as Req })) : getLiveTrainings(shopId).filter((t) => t.enterprise || t.source === "Enterprise").map((t) => ({ code: t.code, name: t.name, req: "Mandatory" as Req }));
   const [reqs, setReqs] = useState<Record<string, Req | "">>({});
   const rows = srcItems.map((r) => ({ ...r, req: (reqs[r.code] ?? r.req) as Req | "" }));
   const create = () => {
@@ -140,7 +138,7 @@ function AddCategory({ onClose, plantCtl, central, shopId }: { onClose: () => vo
                     {rows.map((r) => (
                       <div key={r.code} className="flex items-center gap-2 border-b border-line px-3 py-1.5 last:border-0">
                         <span className="min-w-0 flex-1 truncate font-semibold">{r.name}</span>
-                        <Select aria-label={`Requirement for ${r.code}`} className="w-36" value={r.req} onChange={(e) => setReqs((x) => ({ ...x, [r.code]: e.target.value as Req | "" }))}><option value="">Leave out</option>{(["Mandatory", "Optional", "Conditional"] as Req[]).map((q) => <option key={q} value={q}>{REQ_LABEL[q]}</option>)}</Select>
+                        <Select aria-label={`Requirement for ${r.code}`} className="w-36" value={r.req} onChange={(e) => setReqs((x) => ({ ...x, [r.code]: e.target.value as Req | "" }))}><option value="">Leave out</option>{(["Mandatory", "Optional"] as Req[]).map((q) => <option key={q} value={q}>{REQ_LABEL[q]}</option>)}</Select>
                       </div>
                     ))}
                   </div>
@@ -152,74 +150,6 @@ function AddCategory({ onClose, plantCtl, central, shopId }: { onClose: () => vo
         </div>
       )}
     </Dialog>
-  );
-}
-
-function Roles({ can }: { can: boolean }) {
-  useRosterVersion();
-  const shop = useShop();
-  const roles = useMasters((s) => s.roles);
-  const perms = useMasters((s) => s.perms);
-  const toggle = (r: string, c: Cap) => useMasters.getState().setPerms((p) => ({ ...p, [r]: p[r]?.includes(c) ? p[r].filter((x) => x !== c) : [...(p[r] ?? []), c] }));
-  const groups = [...new Set(CAPS.map((c) => c.group))];
-  return (
-    <>
-      <div className="mb-3 flex items-center justify-between"><p className="text-fg-2">People shown for {shop.name}.</p>{can && <Button onClick={() => set("roles", (l) => [...l, { id: uid("role"), name: "New role", scope: "Shop" }])}><Plus /> Add role</Button>}</div>
-      <Card className="overflow-x-auto">
-        <table className="w-full text-left">
-          <thead>
-            <tr className="border-b border-line"><th className={th} rowSpan={2}>Role</th><th className={th} rowSpan={2}>People</th>{groups.map((g) => <th key={g} colSpan={CAPS.filter((c) => c.group === g).length} className={cn(th, "border-l border-line text-center")}>{g}</th>)}</tr>
-            <tr className="border-b border-line">{CAPS.map((c, i) => <th key={c.id} className={cn("px-2 py-2 text-center text-[0.875em] font-bold text-fg-3", (i === 0 || CAPS[i - 1].group !== c.group) && "border-l border-line")}>{c.label}</th>)}</tr>
-          </thead>
-          <tbody>
-            {roles.map((r) => (
-              <tr key={r.id} className="border-b border-line last:border-0 hover:bg-subtle">
-                <td className="px-4 py-1.5">{can ? <Input aria-label="Role name" value={r.name} onChange={(e) => set("roles", (l) => l.map((x) => (x.id === r.id ? { ...x, name: e.target.value } : x)))} className="w-48" /> : <span className="font-semibold">{r.name}</span>}</td>
-                <td className="min-w-[260px] px-4 py-1.5"><Holders roleId={r.id} shopId={shop.id} /></td>
-                {CAPS.map((c, i) => <td key={c.id} className={cn("text-center", (i === 0 || CAPS[i - 1].group !== c.group) && "border-l border-line")}><span className="inline-flex"><Checkbox disabled={!can} checked={!!perms[r.id]?.includes(c.id)} onChange={() => toggle(r.id, c.id)} /></span></td>)}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </Card>
-    </>
-  );
-}
-
-/** People holding a role in this shop. Plant control and central can change any role; a shop admin only shop roles (not shop admin). */
-function Holders({ roleId, shopId }: { roleId: string; shopId: string }) {
-  const R = useRoster.getState();
-  const ok = canEditHolders(roleId, shopId);
-  const have = peopleForRole(roleId, shopId);
-  const others = DIRECTORY.filter((p) => !have.some((h) => h.id === p.id) && p.roleIds.length);
-  return (
-    <div className="flex flex-wrap items-center gap-1">
-      {have.map((p) => <span key={p.id} className="inline-flex h-7 items-center gap-1 rounded-full bg-subtle pr-1 pl-2.5 text-[0.875em] font-semibold">{p.name}{ok && <button type="button" aria-label={`Remove ${p.name}`} onClick={() => R.remove(p.id, roleId, shopId)} className="grid size-5 place-items-center rounded-full hover:bg-hover"><X className="size-3" /></button>}</span>)}
-      {!have.length && <span className="text-fg-3">Nobody</span>}
-      {ok && <Select aria-label="Add a person" className="h-7 w-32 text-[0.875em]" value="" onChange={(e) => e.target.value && R.add(e.target.value, roleId, shopId)}><option value="">+ Add</option>{others.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select>}
-    </div>
-  );
-}
-
-function Outcomes() {
-  const list = useMasters((s) => s.outcomes);
-  return (
-    <Card>
-      <table className="w-full text-left">
-        <thead><tr className="border-b border-line">{["Name", "Kind", "Valid for", ""].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
-        <tbody>
-          {list.map((o) => (
-            <tr key={o.id} className="h-row border-b border-line last:border-0">
-              <td className="px-4"><Input aria-label="Outcome name" value={o.name} onChange={(e) => set("outcomes", (l) => l.map((x) => (x.id === o.id ? { ...x, name: e.target.value } : x)))} /></td>
-              <td className="px-4"><Select aria-label={`Kind of ${o.name}`} value={o.kind} onChange={(e) => set("outcomes", (l) => l.map((x) => (x.id === o.id ? { ...x, kind: e.target.value as Outcome["kind"] } : x)))}><option>Level</option><option>Badge</option><option>Certificate</option></Select></td>
-              <td className="px-4"><Stepper value={o.validityMonths} min={0} max={60} suffix="mo" label="Validity" onChange={(validityMonths) => set("outcomes", (l) => l.map((x) => (x.id === o.id ? { ...x, validityMonths } : x)))} /> <span className="ml-1 text-fg-3">{o.validityMonths ? "" : "no expiry"}</span></td>
-              <td className="px-4 text-right"><Button size="icon-sm" variant="ghost" aria-label="Delete" onClick={() => set("outcomes", (l) => l.filter((x) => x.id !== o.id))}><Trash2 /></Button></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <div className="p-3"><Button size="sm" onClick={() => set("outcomes", (l) => [...l, { id: uid("o"), name: "New badge", kind: "Badge", order: 20, validityMonths: 12 }])}><Plus /> Add</Button></div>
-    </Card>
   );
 }
 

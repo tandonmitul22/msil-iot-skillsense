@@ -130,6 +130,8 @@ pq_t = sa.table(
     sa.column("marks", sa.Numeric),
     sa.column("subtopic", sa.Text),
     sa.column("image_path", sa.Text),
+    sa.column("audio_path", sa.Text),
+    sa.column("extra", JSONB),
 )
 
 
@@ -280,6 +282,10 @@ class PaperInfo:
     shuffle: bool
     checklist: list[rl.Point] = field(default_factory=list)
     images: Mapping[str, str] = field(default_factory=dict)
+    # Issue 25-27: question sound, and a picture / sound per answer option (B stores them on the paper question).
+    audio: Mapping[str, str] = field(default_factory=dict)
+    option_images: Mapping[str, list[str | None]] = field(default_factory=dict)
+    option_audio: Mapping[str, list[str | None]] = field(default_factory=dict)
 
 
 def _paper(session: Session, version_id: uuid.UUID) -> PaperInfo:
@@ -288,8 +294,11 @@ def _paper(session: Session, version_id: uuid.UUID) -> PaperInfo:
     draw = None
     if isinstance(v.draw, Mapping):
         per = v.draw.get("per_topic") or v.draw.get("perTopic") or {}
+        tm = v.draw.get("total_marks")
         draw = rl.Draw(
-            bool(v.draw.get("on")), {str(k): int(n) for k, n in per.items()} if isinstance(per, Mapping) else {}
+            bool(v.draw.get("on")),
+            {str(k): int(n) for k, n in per.items()} if isinstance(per, Mapping) else {},
+            float(tm) if isinstance(tm, (int, float)) and tm > 0 else None,
         )
     checklist: list[rl.Point] = []
     if isinstance(v.checklist, Mapping):
@@ -312,7 +321,17 @@ def _paper(session: Session, version_id: uuid.UUID) -> PaperInfo:
         for q in qs
     ]
     images = {q.question_key: q.image_path for q in qs if q.image_path}
-    return PaperInfo(v.paper_id, v.id, v.version, questions, draw, bool(v.shuffle), checklist, images)
+    audio = {q.question_key: q.audio_path for q in qs if q.audio_path}
+
+    def _list(q: Any, k: str) -> list[str | None]:
+        x = (q.extra or {}).get(k) if isinstance(q.extra, Mapping) else None
+        return [str(i) if i else None for i in x] if isinstance(x, list) else []
+
+    opt_img = {q.question_key: _list(q, "option_images") for q in qs if _list(q, "option_images")}
+    opt_aud = {q.question_key: _list(q, "option_audio") for q in qs if _list(q, "option_audio")}
+    return PaperInfo(
+        v.paper_id, v.id, v.version, questions, draw, bool(v.shuffle), checklist, images, audio, opt_img, opt_aud
+    )
 
 
 def paper_version(session: Session, version_id: uuid.UUID) -> PaperInfo:

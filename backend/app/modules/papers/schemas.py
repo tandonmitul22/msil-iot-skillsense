@@ -32,6 +32,9 @@ class Question(BaseModel):
     image: str | None = Field(default=None, max_length=500)
     audio: str | None = Field(default=None, max_length=500)
     options: list[str] = Field(default_factory=list, max_length=6)
+    # Issue 26/27: a picture / sound clip URL per option (same order as options; null = none). Stored in `extra`.
+    option_images: list[str | None] = Field(default_factory=list, max_length=6)
+    option_audio: list[str | None] = Field(default_factory=list, max_length=6)
     correct: list[int] = Field(default_factory=list, max_length=6)
     okng: Literal["OK", "NG"] = "OK"
     answer_key: str = Field(default="", max_length=4000)
@@ -46,6 +49,13 @@ class Question(BaseModel):
     group_key: str | None = Field(default=None, max_length=64)
     ai: dict[str, Any] | None = None
     translations: dict[str, str] | None = None
+
+    @field_validator("option_images", "option_audio")
+    @classmethod
+    def _media_urls(cls, v: list[str | None]) -> list[str | None]:
+        if any(x is not None and len(x) > 500 for x in v):
+            raise ValueError("a media URL is at most 500 characters (upload the file first)")
+        return v
 
     @field_validator("correct")
     @classmethod
@@ -85,6 +95,7 @@ class Draw(BaseModel):
 
     on: bool = False
     per_topic: dict[str, int] = Field(default_factory=dict)
+    total_marks: float = Field(default=0, ge=0, le=10000)  # issue 41: 0 = no fixed total
 
     @field_validator("per_topic")
     @classmethod
@@ -197,6 +208,15 @@ class ChangeResult(BaseModel):
     status: Literal["done", "pending"]
     approval_request_id: uuid.UUID | None = None
     resource_id: uuid.UUID | None = None
+
+
+class MediaFile(BaseModel):
+    """An uploaded question / option picture or sound clip (issues 25-27)."""
+
+    kind: Literal["image", "audio"]
+    url: str
+    content_type: str
+    size: int
 
 
 class PageMeta(BaseModel):

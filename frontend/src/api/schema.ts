@@ -129,6 +129,8 @@ export type Me = {
   };
   /** Training codes the Stations screens use in this plant (developer admin page; else the backend settings default) */
   station_codes?: { maru_code: string; ojt_code: string };
+  /** C: holds the one full-access role (Central). */
+  full_access?: boolean;
   features: {
     /** Server feature flag. false in release 1; ai_enabled has no effect then. */
     ai?: boolean;
@@ -338,6 +340,8 @@ export type CatalogueTraining = {
   code: string;
   name: string;
   format?: string;
+  hours?: number | null;
+  subtopics?: string[];
 };
 
 export type ChangeResult = {
@@ -376,7 +380,8 @@ export type Employee = {
   name: string;
   shop_id: string;
   category_id: string;
-  shift: "A" | "B" | "C";
+  /** C: null = not set yet (HR has no shift) */
+  shift: "A" | "B" | "C" | null;
   intake_batch_id?: string | null;
   source: "HR" | "Upload" | "Manual";
   joined_at?: string;
@@ -663,8 +668,6 @@ export type TrainingContent = {
   material_version?: number | null;
   source?: string;
   source_detail?: string | null;
-  /** Enterprise training; shops cannot edit */
-  locked?: boolean;
   closed?: boolean;
   refresher_of_id?: string | null;
   refresher_id?: string | null;
@@ -709,6 +712,8 @@ export type TrainingDocument = {
   created_at?: string;
   updated_at?: string;
   created_by?: string | null;
+  /** A shop's linked copy of an Enterprise training: its source training. Null otherwise. */
+  source_training_id?: string | null;
 };
 
 export type TrainingCreate = {
@@ -802,7 +807,7 @@ export type PathwayScope = {
 export type PathwayItem = {
   training_id: string;
   lane: "A" | "B" | "C" | "D";
-  req: "Mandatory" | "Optional" | "Conditional";
+  req: "Mandatory" | "Optional";
   condition?: string | null;
   weightage?: number | null;
   duration_unit?: "Hours" | "Days";
@@ -1022,6 +1027,10 @@ export type Question = {
   /** Must be answered; its sub-topic must be taught before the test opens */
   mandatory?: boolean;
   options?: string[];
+  /** Picture URL per option (same order as options; null = none). Issue 26 */
+  option_images?: (string | null)[];
+  /** Sound clip URL per option. Issue 27 */
+  option_audio?: (string | null)[];
   /** Answer key. Returned only to paper authors and evaluators, never in an attempt */
   correct?: number[];
   marks?: number;
@@ -1029,6 +1038,17 @@ export type Question = {
   skill?: string | null;
   group_key?: string | null;
   translations?: Record<string, unknown>;
+  /** Where an AI-made question came from */
+  ai?: Record<string, unknown> | null;
+};
+
+/** POST /plants/{plant_id}/papers/{paper_id}/media: an uploaded picture or sound clip (issues 25-27). */
+export type MediaFile = {
+  kind: "image" | "audio";
+  /** GET it with the token; any person of the plant may read it */
+  url: string;
+  content_type: string;
+  size: number;
 };
 
 export type ChecklistStep = {
@@ -1060,6 +1080,7 @@ export type PaperDocument = {
   /** Primary key */
   id: string;
   plant_id: string;
+  shop_id: string;
   paper_key: string;
   training_id?: string | null;
   assessment_id?: string | null;
@@ -1121,6 +1142,10 @@ export type PaperOverviewRow = {
   status: string;
   station_code?: string | null;
   variant?: "first" | "refresher";
+  questions?: number;
+  version?: number;
+  blocking?: number;
+  copy_from_paper_id?: string | null;
 };
 
 export type AssessmentContent = {
@@ -1245,6 +1270,8 @@ export type TakenTest = {
   /** devices = trainee tablets/phones (QR), desk = the trainer's desktop, paper = printed, screen = shown on a screen. paper and screen are marked by the evaluator. */
   share_mode?: "devices" | "desk" | "paper" | "screen";
   limit_min?: number | null;
+  /** A: the evaluator's roll call of that test (null = no roll call) */
+  present_ids?: string[] | null;
   scores: {
     employee_id: string;
     pct: number;
@@ -1291,6 +1318,10 @@ export type BatchMember = {
   edited?: boolean;
   attempt_id?: string | null;
   attempt_status?: "answering" | "submitted" | null;
+  /** A: issue 42/38. Roll call of the shown test (null = no roll call), the status chain, the server's score. */
+  present?: boolean | null;
+  test_state?: TestState | null;
+  auto_score?: { pct: number; pass?: boolean | null; pending?: number; subs?: Record<string, number>; marks_got?: number | null; marks_total?: number | null } | null;
 };
 
 export type Batch = {
@@ -1312,7 +1343,7 @@ export type Batch = {
   shift?: string;
   venue?: string;
   evaluator_id?: string;
-  status: "planned" | "pre_test_open" | "training" | "test_open" | "scoring" | "approval" | "done";
+  status: "planned" | "pre_test_open" | "training" | "test_open" | "scoring" | "approval" | "done" | "cancelled";
   delivered_topics?: string[];
   /** devices = trainee tablets/phones (QR), desk = the trainer's desktop, paper = printed, screen = shown on a screen. paper and screen are marked by the evaluator. */
   share_mode?: "devices" | "desk" | "paper" | "screen";
@@ -1556,6 +1587,10 @@ export type ExamSession = {
   join_url?: string | null;
   /** Server clock when this response was made */
   server_time: string;
+  /** A: issue 42. When the evaluator pressed Start test; the 4-digit code; who the trainees wait for. */
+  started_at?: string | null;
+  code?: string | null;
+  evaluator_name?: string | null;
 };
 
 export type AttemptStart = {
@@ -1573,6 +1608,10 @@ export type AttemptQuestion = {
   marks?: number;
   subtopic?: string | null;
   image_url?: string | null;
+  /** A: issue 25-27 media */
+  audio_url?: string | null;
+  option_images?: (string | null)[];
+  option_audio?: (string | null)[];
 };
 
 export type AnswerInput = {
@@ -1648,6 +1687,8 @@ export type AttemptReceipt = {
   submit_reason?: "user" | "time_up" | "session_closed";
   answered?: number;
   total?: number;
+  /** A: issue 42, the last present person submitted, so the test closed by itself */
+  session_closed?: boolean;
 };
 
 export type AttemptResult = {
@@ -1663,6 +1704,8 @@ export type AttemptResult = {
     ok?: boolean;
   }[];
   sub_fails?: string[];
+  marks_got?: number | null;
+  marks_total?: number | null;
 };
 
 export type MarksInput = {
@@ -1864,6 +1907,8 @@ export type Seat = {
   kind: "station" | "cover";
   label?: string;
   employee_id?: string | null;
+  seat_key?: string;
+  station_id?: string | null;
 };
 
 export type OccupantInput = {
@@ -1887,6 +1932,7 @@ export type AllocationProposal = {
     why?: string;
   }[];
   unfilled_seat_ids?: string[];
+  left?: { seat_id: string; step: "ojt" | "maru" | "nomentor"; employee_id?: string | null; station_code: string; reason?: string | null }[];
 };
 
 export type EmployeeSkill = {
@@ -1994,6 +2040,11 @@ export type StationGap = {
   trainee?: string | null;
   cover_min?: number;
   issues?: string[];
+  seat_id?: string;
+  label?: string;
+  kinds?: string[];
+  steps?: string[];
+  employee_id?: string | null;
 };
 
 export type StationLead = {
@@ -2084,3 +2135,47 @@ export type FileUpload = {
   files: Blob[];
   phase?: "pre" | "test";
 };
+
+// A: exam check-in (issue 42)
+export type TestState = "not_joined" | "waiting" | "present" | "answering" | "submitted" | "scored" | "to_mark" | "not_submitted" | "absent";
+export type CheckInInput = { code?: string; session_id?: string; emp_no?: string };
+export type CheckIn = {
+  session_id: string;
+  employee_id: string;
+  emp_no: string;
+  name: string;
+  title: string;
+  evaluator_name?: string | null;
+  joined_at?: string | null;
+  present: boolean;
+  state: "waiting" | "ready" | "answering" | "submitted" | "closed";
+  attempt_id?: string | null;
+  limit_min?: number | null;
+  share_mode: "devices" | "desk" | "paper" | "screen";
+  server_time: string;
+};
+export type RosterRow = {
+  employee_id: string;
+  emp_no: string;
+  name: string;
+  state: "not_joined" | "waiting" | "present" | "answering" | "submitted";
+  joined_at?: string | null;
+  present: boolean;
+  attempt_id?: string | null;
+  answered: number;
+  total: number;
+  started_at?: string | null;
+  deadline_at?: string | null;
+  submitted_at?: string | null;
+};
+export type Roster = {
+  session: ExamSession;
+  counts: { members: number; joined: number; present: number; answering: number; submitted: number };
+  rows: RosterRow[];
+};
+export type AttendanceInput = { present: string[] };
+// end A: exam check-in
+
+// C: HR check list (issues 31, 32)
+export type HrReview = { id: string; plant_id: string; shop_id?: string | null; kind: "status" | "shop" | "category" | "match" | "id_change"; emp_no: string; employee_id?: string | null; candidate_ids: string[]; row: Record<string, unknown>; reason: string; status: "open" | "resolved" | "ignored"; created_at?: string | null; resolved_at?: string | null };
+export type HrReviewResolve = { action: "match" | "new" | "ignore"; employee_id?: string; shop_id?: string; category_id?: string; shift?: "A" | "B" | "C" };

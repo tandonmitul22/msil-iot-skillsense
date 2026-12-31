@@ -9,6 +9,7 @@ import { isApiError, readAll } from "../client";
 import * as api from "../endpoints";
 import { KeyMap, realId, shopKeys } from "../idmap";
 import { followId, sendWrite } from "../remote";
+import { headCodeOf, headUuidOf } from "./trainings";
 import type * as S from "../schema";
 
 export const workflowKeys = new KeyMap("workflow");
@@ -37,7 +38,7 @@ export const toWorkflow = (w: S.Workflow): Workflow => ({
   use: toUse(w.use),
   steps: w.steps.map(toStep),
   shopId: shopKeys.fromApiOpt(w.shop_id),
-  defaultFor: (w.default_for ?? undefined) as Workflow["defaultFor"],
+  defaultFor: w.default_for ? { ...w.default_for, heads: (w.default_for.heads as string[] | null | undefined)?.map(headCodeOf) } as Workflow["defaultFor"] : undefined,
   backTo: w.back_to ?? undefined,
   due: w.due ? { days: w.due.days, then: w.due.then, to: w.due.to_role_code } : undefined,
   skipSelf: w.skip_self,
@@ -80,14 +81,14 @@ const stepBody = (s: MraStep): S.WorkflowStep => ({
   only_if: s.onlyIf,
   with_roles: s.with?.map((w) => ({ role_code: w.roleId, people: w.people })),
 });
-/* shortcut: a plant-wide workflow (no shop, the brief's default) is sent with shop_id null although the spec marks
-   shop_id required; align WorkflowInput with W2-3. */
+/* A plant-wide workflow (no shop) is sent with shop_id null. */
 export const workflowBody = (w: Workflow): S.WorkflowInput => ({
-  shop_id: (w.shopId ? shopKeys.toApi(w.shopId) : null) as string,
+  shop_id: w.shopId ? shopKeys.toApi(w.shopId) : null,
   name: w.name,
   use: fromUse(w.use),
   steps: w.steps.map(stepBody),
-  default_for: w.defaultFor ?? null,
+  // The server keeps list sections (heads) by uuid; the store uses head codes.
+  default_for: w.defaultFor ? { ...w.defaultFor, heads: w.defaultFor.heads?.map(headUuidOf).filter((x): x is string => !!x) } : null,
   back_to: w.backTo,
   due: w.due ? { days: w.due.days, then: w.due.then, to_role_code: w.due.to } : null,
   skip_self: w.skipSelf,

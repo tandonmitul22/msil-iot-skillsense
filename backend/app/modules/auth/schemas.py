@@ -85,6 +85,8 @@ class Me(BaseModel):
     preferences: Preferences
     features: Features
     station_codes: StationCodes
+    # Holds the one full-access role (code central, marked full access in the Admin portal).
+    full_access: bool = False
 
 
 class MePatch(In):

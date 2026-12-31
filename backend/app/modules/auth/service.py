@@ -30,7 +30,7 @@ from app.core.config import Settings, get_settings
 from app.core.errors import ProblemError
 from app.modules.auth.models import EmployeeOtp, LoginFailure, RefreshToken
 from app.modules.org import service as org
-from app.modules.org.access import TRAINEE, caps_for, role_rows, shop_roles
+from app.modules.org.access import CENTRAL, TRAINEE, caps_for, role_rows, shop_roles
 from app.modules.org.models import AppUser, Plant, Shop
 from app.modules.people.models import Employee
 
@@ -389,6 +389,36 @@ def verify_join_token(token: str, plant_id: uuid.UUID) -> uuid.UUID | None:
         return None
 
 
+def test_code(session_id: uuid.UUID) -> str:
+    """The 4-digit test code shown under the QR (same rule as the app's testCode())."""
+    return f"{int(session_id.hex[-8:], 16) % 10000:04d}"
+
+
+def _session_by_code(session: Session, plant_id: uuid.UUID, code: str, employee_id: uuid.UUID) -> uuid.UUID | None:
+    """The open phone test with this 4-digit code. When two open tests share a code, the one with this person wins."""
+    if not (len(code) == 4 and code.isdigit()):
+        return None
+    from app.modules.batches.models import BatchMember
+    from app.modules.exam.models import ExamSession
+
+    rows = session.scalars(
+        select(ExamSession).where(
+            ExamSession.plant_id == plant_id, ExamSession.status == "open", ExamSession.share_mode == "devices"
+        )
+    ).all()
+    hits = [es for es in rows if test_code(es.id) == code]
+    for es in hits:
+        if es.batch_id is None or session.scalar(
+            select(BatchMember.id).where(
+                BatchMember.batch_id == es.batch_id, BatchMember.employee_id == employee_id,
+                BatchMember.deleted_at.is_(None),
+                BatchMember.moved_to_batch_id.is_(None),
+            )
+        ):
+            return es.id
+    return hits[0].id if hits else None
+
+
 def employee_login(
     session: Session,
     plant_id: uuid.UUID,
@@ -407,7 +437,7 @@ def employee_login(
     session_id: uuid.UUID | None = None
     ok = False
     if emp is not None and qr_token:
-        session_id = verify_join_token(qr_token, plant_id)
+        session_id = verify_join_token(qr_token, plant_id) or _session_by_code(session, plant_id, qr_token, emp.id)
         ok = session_id is not None
     elif emp is not None and otp:
         row = session.scalars(
@@ -429,6 +459,21 @@ def employee_login(
         limiter.hit(session, key)
         log.info("employee sign-in failed")
         raise CommitThenFail(ProblemError(401, "unauthorized", BAD_CODE, headers={"WWW-Authenticate": "Bearer"}))
+    if session_id is not None:  # issue 42: a QR test is only for people in that batch
+        from app.modules.batches.models import BatchMember
+        from app.modules.exam.models import ExamSession
+
+        es = session.get(ExamSession, session_id)
+        if es is not None and es.batch_id is not None and not session.scalar(
+            select(BatchMember.id).where(
+                BatchMember.batch_id == es.batch_id, BatchMember.employee_id == emp.id,
+                BatchMember.deleted_at.is_(None),
+                BatchMember.moved_to_batch_id.is_(None),
+            )
+        ):
+            raise ProblemError(403, "forbidden", f"Employee {emp.emp_no} is not in this batch. Ask the evaluator.")
+        if es is not None and es.status != "open":
+            raise ProblemError(409, "conflict", "This test is closed.")
     limiter.reset(session, key)
     access = encode_access(trainee_claims(emp, session_id), now, s)
     refresh = _new_refresh(session, Subject(plant_id, employee_id=emp.id), now)
@@ -505,6 +550,16 @@ def _uuid(v: str) -> uuid.UUID:
         raise ProblemError(401, "unauthorized", "Sign in again") from exc
 
 
+def _caps_of(session: Session, plant_id: uuid.UUID, codes: set[str]) -> set[str]:
+    """Caps of these roles here. The full-access role (Central) also has every role switch on."""
+    caps = caps_for(session, plant_id, codes)
+    if CENTRAL in codes:
+        from app.modules.org.functions import FUNCTIONS, SCREENS, SET_MARK, fn_cap, screen_cap
+
+        caps |= {screen_cap(s) for s, _ in SCREENS} | {fn_cap(f.key) for f in FUNCTIONS} | {SET_MARK}
+    return caps
+
+
 def me(session: Session, user: CurrentUser) -> dict[str, Any]:
     """GET /me: the user, their shops with role codes and caps per shop, preferences and feature flags."""
     if TRAINEE in user.roles and not (user.roles - {TRAINEE}):
@@ -547,12 +602,13 @@ def me(session: Session, user: CurrentUser) -> dict[str, Any]:
         "employee_id": str(u.employee_id) if u.employee_id else None,
         "plant_ids": [str(u.plant_id)],
         "shops": [
-            {"shop_id": str(sid), "role_codes": sorted(codes), "caps": sorted(caps_for(session, u.plant_id, codes))}
+            {"shop_id": str(sid), "role_codes": sorted(codes), "caps": sorted(_caps_of(session, u.plant_id, codes))}
             for sid, codes in shops.items()
         ],
         "preferences": {"current_shop_id": current, "ai_enabled": bool(prefs.get("ai_enabled", False))},
         "features": dict(FEATURES),
         "station_codes": org.station_codes_of(session, u.plant_id),
+        "full_access": any(CENTRAL in codes for codes in shops.values()),
     }
 
 

@@ -81,6 +81,7 @@ class PlantPatch(In):
     code: CodeStr | None = None
     name: str | None = Field(default=None, min_length=1, max_length=120)
     location: str | None = Field(default=None, max_length=120)
+    hr_id: int | None = Field(default=None, ge=1, le=2_000_000_000)  # the HR system's number (HR sync)
 
 
 class AdminPlant(BaseModel):
@@ -90,6 +91,7 @@ class AdminPlant(BaseModel):
     code: str
     name: str
     location: str
+    hr_id: int | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -100,6 +102,7 @@ class ShopInput(In):
     group_name: str = Field(min_length=1, max_length=80)
     vertical: Vertical
     short_name: str = Field(default="", max_length=20)
+    hr_id: int | None = Field(default=None, ge=1, le=2_000_000_000)  # the HR system's number (HR sync)
 
 
 class ShopPatch(In):
@@ -108,6 +111,7 @@ class ShopPatch(In):
     group_name: str | None = Field(default=None, min_length=1, max_length=80)
     vertical: Vertical | None = None
     short_name: str | None = Field(default=None, max_length=20)
+    hr_id: int | None = Field(default=None, ge=1, le=2_000_000_000)  # the HR system's number (HR sync)
 
 
 class AdminShop(BaseModel):
@@ -120,6 +124,7 @@ class AdminShop(BaseModel):
     group_name: str
     vertical: Vertical
     short_name: str
+    hr_id: int | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -179,6 +184,54 @@ class AdminRole(BaseModel):
     scope: str
 
 
+RoleScope = Literal["Shop", "Plant", "Enterprise", "External"]
+
+
+class RoleCreate(In):
+    name: str = Field(min_length=1, max_length=80)
+    scope: RoleScope = "Shop"
+    parent_id: uuid.UUID | None = None
+
+
+class RoleChange(In):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    scope: RoleScope | None = None
+    parent_id: uuid.UUID | None = None
+
+
+class RoleSwitches(In):
+    switches: list[str] = Field(default_factory=list, max_length=200)
+
+
+class RoleNode(BaseModel):
+    id: uuid.UUID
+    plant_id: uuid.UUID
+    code: str
+    name: str
+    scope: str
+    parent_id: uuid.UUID | None
+    switches: list[str]
+    people: int
+    full_access: bool
+
+
+class SwitchFunction(BaseModel):
+    key: str
+    screen: str
+    label: str
+
+
+class SwitchScreen(BaseModel):
+    key: str
+    label: str
+
+
+class RoleTree(BaseModel):
+    roles: list[RoleNode]
+    screens: list[SwitchScreen]
+    functions: list[SwitchFunction]
+
+
 # ---------------------------------------------------------------- imports
 class ImportError_(BaseModel):  # noqa: N801 - "ImportError" is a builtin
     row: int
@@ -190,6 +243,7 @@ class HrImportResult(BaseModel):
     updated: int
     skipped: int
     left: int
+    review: int = 0  # rows put on the HR check list (iot_smm layout)
     errors: list[ImportError_]
 
 

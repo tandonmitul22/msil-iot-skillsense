@@ -211,3 +211,42 @@ def test_reopen_and_absent(client: tuple[TestClient, As], world: World) -> None:
         ).status_code
         == 403
     )
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 40
+WEBM = bytes.fromhex("1a45dfa3") + b"\x00" * 40
+
+
+def test_media_upload_read_and_save(
+    client: tuple[TestClient, As], world: World, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issues 25-27: picture / sound upload, read back (trainee too), wrong kind and bad names refused."""
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "upload_dir", str(tmp_path))
+    c, who = client
+    doc = paper(c, world)
+    url = f"{base(world)}/papers/{doc['id']}/media"
+    r = c.post(url, files={"file": ("q.png", PNG, "image/png")})
+    assert r.status_code == 201, r.text
+    img = r.json()
+    assert img["kind"] == "image" and img["content_type"] == "image/png"
+    got = c.get(img["url"])
+    assert got.status_code == 200 and got.content == PNG and got.headers["content-type"].startswith("image/png")
+    r = c.post(url, files={"file": ("s.webm", WEBM, "audio/webm")})
+    assert r.status_code == 201 and r.json()["kind"] == "audio", r.text
+    r = c.post(url, files={"file": ("a.txt", b"hello", "text/plain")})
+    assert r.status_code == 422 and "Pictures must be" in r.text
+    r = c.post(url, files={"file": ("a.mp3", b"hello", "audio/mpeg")})
+    assert r.status_code == 422 and "Sound must be" in r.text
+    r = c.post(url, files={"file": ("big.png", PNG + b"\x00" * (5 * 1024 * 1024), "image/png")})
+    assert r.status_code == 422 and "larger than 5 MB" in r.text
+    for bad in ("notvalid.png", "0" * 32 + ".exe"):
+        assert c.get(f"{url}/{bad}").status_code == 404
+    q = {**QS["questions"][0], "input": "Image", "image": img["url"], "option_images": [img["url"], None]}
+    put = c.put(f"{base(world)}/papers/{doc['id']}/draft", json={**QS, "questions": [q]}, headers={"If-Match": doc["meta"]["etag"]})
+    assert put.status_code == 200, put.text
+    saved = put.json()["draft"]["questions"][0]
+    assert saved["image"] == img["url"] and saved["option_images"] == [img["url"], None]
+    who.user = CurrentUser(str(uuid.uuid4()), str(world.plant), frozenset({"self"}))
+    assert c.get(img["url"]).status_code == 200  # a trainee reads the media of the plant

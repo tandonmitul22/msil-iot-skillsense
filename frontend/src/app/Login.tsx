@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { devicePlantId, requestOtp, signIn, signInEmployee } from "@/api/auth";
 import { errorText, isApiError } from "@/api/client";
-import { Button, Input, Label, Segmented } from "@/ui";
+import { Button, Input, Label } from "@/ui";
 import { Logo } from "@/ui/Logo";
 
 type Who = "staff" | "trainee";
@@ -19,7 +19,7 @@ const failText = (e: unknown, who: Who) => {
 /** Sign in (api mode). Staff: login and password. Trainee tablet: employee number and a one-time code, or the
     exam QR code (`qrToken`, from the /test/<code> address). */
 export function Login({ qrToken }: { qrToken?: string }) {
-  const [who, setWho] = useState<Who>(qrToken ? "trainee" : "staff");
+  const who: Who = qrToken ? "trainee" : "staff";
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
   const [empNo, setEmpNo] = useState("");
@@ -58,9 +58,7 @@ export function Login({ qrToken }: { qrToken?: string }) {
           <Logo />
           <h1 id="login-title" className="font-display text-[1.6em] leading-tight">Sign in to Skill<span className="text-primary-text">sense</span></h1>
         </div>
-        {!qrToken && (
-          <Segmented<Who> value={who} onChange={(v) => { setWho(v); setError(""); }} options={[{ value: "staff", label: "Staff" }, { value: "trainee", label: "Trainee" }]} />
-        )}
+        {/* Staff only (30 Dec): trainees have no app view; they join a test with their employee ID from the QR / link page. */}
         {who === "staff" ? (
           <>
             <label className="flex flex-col"><Label>Login</Label><Input autoComplete="username" value={login} onChange={(e) => setLogin(e.target.value)} autoFocus required /></label>

@@ -14,7 +14,7 @@ import { AddTraining } from "../trainings/AddTraining";
 import type { StepProps } from "./Builder";
 import { STAGE_TONE } from "./parts";
 
-const REQS: Req[] = ["Mandatory", "Optional", "Conditional"];
+const REQS: Req[] = ["Mandatory", "Optional"];
 /** The short line under each functional head, and an (i) hint for the ones that need a word of explanation (28 Dec). */
 const HEAD_LINE: Record<string, [string, string]> = {
   "Enterprise default": ["Training for every FTE in this shop", "Set by the company. Every full-time employee does these, whatever the category."],
@@ -73,7 +73,7 @@ export function StepTrainings({ doc, locked, edit, shopId }: StepProps) {
     return { ...d, items, journey: { ...d.journey, stages } };
   });
   const moveStage = (k: number, d: number) => setStages((l) => { const n = [...l]; if (k + d < 0 || k + d >= n.length) return l; [n[k], n[k + d]] = [n[k + d], n[k]]; return n; });
-  const setItem = (id: string, p: { req?: Req; condition?: string }) => edit((d) => ({ ...d, items: d.items.map((i) => (i.trainingId === id ? { ...i, ...p, condition: (p.req ?? i.req) === "Conditional" ? (p.condition ?? i.condition ?? "") : undefined } : i)) }));
+  const setItem = (id: string, p: { req?: Req; condition?: string }) => edit((d) => ({ ...d, items: d.items.map((i) => (i.trainingId === id ? { ...i, ...p, condition: undefined } : i)) }));
   const must = items.filter((i) => i.req === "Mandatory");
   const stageOf = (id: string) => stages.find((s) => s.trainingIds.includes(id))?.id ?? "";
   return (
@@ -143,7 +143,7 @@ export function StepTrainings({ doc, locked, edit, shopId }: StepProps) {
                       <Button size="icon-sm" variant="ghost" aria-label={`Move ${i.training.name} down`} title="Move down" disabled={ri === rows.length - 1} onClick={() => moveTraining(g.id, i.trainingId, rows[ri + 1].trainingId)}><ArrowDown /></Button>
                     </span>}
                     {!locked && l !== "A" && <HoldButton size="icon-sm" variant="ghost" label={`Remove ${i.training.name}`} onDone={() => { setTrainingCategory(i.trainingId, doc.scope.categoryId, false); edit((d) => removeFromPathway(d, i.trainingId)); }}><Trash2 /></HoldButton>}
-                    {i.req === "Conditional" && <Input disabled={locked} value={i.condition ?? ""} onChange={(e) => setItem(i.trainingId, { condition: e.target.value })} placeholder="Only if… e.g. drives plant vehicles" className={cn("ml-[52px] basis-full", !i.condition?.trim() && "shadow-[inset_0_0_0_1.5px_var(--bad)]")} />}
+                    
                   </li>
                 ); })}
                 {!rows.length && <li className="px-4 py-3 text-fg-3">None yet</li>}
@@ -164,7 +164,7 @@ export function StepTrainings({ doc, locked, edit, shopId }: StepProps) {
         </section>
         <section className="card-b flex flex-col gap-2.5 p-5">
           <span className="flex items-center gap-2 font-bold">Functional heads<Help>A functional head is one step of the pathway. People finish one head before the next starts.</Help></span>
-          {REQS.map((r) => <span key={r} className="flex items-center gap-2.5 font-bold"><ReqMark req={r} />{REQ_LABEL[r]}{r === "Conditional" && <Help>Only for people who meet the condition you type, for example: drives plant vehicles.</Help>}<span className="num ml-auto text-fg-3">{items.filter((i) => i.req === r).length}</span></span>)}
+          {REQS.map((r) => <span key={r} className="flex items-center gap-2.5 font-bold"><ReqMark req={r} />{REQ_LABEL[r]}<span className="num ml-auto text-fg-3">{items.filter((i) => i.req === r).length}</span></span>)}
         </section>
       </aside>
       {adding && <AddFrom stageName={stages.find((s) => s.id === adding)?.name ?? ""} doc={doc} shopId={shopId} onClose={() => setAdding(null)}

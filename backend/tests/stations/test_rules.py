@@ -108,35 +108,35 @@ def test_st14_skilled_and_maru_can_sit(ctx: rules.Ctx) -> None:
 
 
 def test_st15_no_maru_pass_maru_first(ctx: rules.Ctx) -> None:
-    assert rules.verdict_for(ctx, "EMP-4301", seat(ctx, "A-24R")).kind == "maru"
+    assert rules.verdict_for(ctx, "104301", seat(ctx, "A-24R")).kind == "maru"
 
 
 def test_st16_maru_pass_no_level_needs_ojt(ctx: rules.Ctx) -> None:
-    ctx.maru_passed.add("EMP-4301")
-    assert rules.verdict_for(ctx, "EMP-4301", seat(ctx, "A-24R")).kind == "ojt"
+    ctx.maru_passed.add("104301")
+    assert rules.verdict_for(ctx, "104301", seat(ctx, "A-24R")).kind == "ojt"
 
 
 def test_st17_staff_with_maru_result_no_level(ctx: rules.Ctx) -> None:
-    assert rules.maru_passed(ctx, "EMP-2034")
-    assert rules.verdict_for(ctx, "EMP-2034", seat(ctx, "A-24R")).kind == "ojt"
+    assert rules.maru_passed(ctx, "102034")
+    assert rules.verdict_for(ctx, "102034", seat(ctx, "A-24R")).kind == "ojt"
 
 
 def test_st30_bench_person_level3_can_sit(ctx: rules.Ctx) -> None:
-    assert rules.verdict_for(ctx, "EMP-1057", seat(ctx, "A-25R")).kind == "ok"
+    assert rules.verdict_for(ctx, "101057", seat(ctx, "A-25R")).kind == "ok"
 
 
 def test_cover_seat_needs_cover_min_stations(ctx: rules.Ctx) -> None:
     sur = seat(ctx, "A-surplus")
-    ctx.skills["EMP-4301"] = {"24R": 3, "24RA": 3}
-    ctx.maru_passed.add("EMP-4301")
-    assert rules.verdict_for(ctx, "EMP-4301", sur).kind in ("ojt", "nomentor")
-    ctx.skills["EMP-4301"]["24RB"] = 3
-    assert rules.verdict_for(ctx, "EMP-4301", sur).kind == "ok"
+    ctx.skills["104301"] = {"24R": 3, "24RA": 3}
+    ctx.maru_passed.add("104301")
+    assert rules.verdict_for(ctx, "104301", sur).kind in ("ojt", "nomentor")
+    ctx.skills["104301"]["24RB"] = 3
+    assert rules.verdict_for(ctx, "104301", sur).kind == "ok"
 
 
 def test_cover_seat_without_maru_is_maru(ctx: rules.Ctx) -> None:
-    ctx.skills["EMP-4301"] = dict.fromkeys(rules.assembly_codes(ctx), 4)
-    assert rules.verdict_for(ctx, "EMP-4301", seat(ctx, "A-surplus")).kind == "maru"
+    ctx.skills["104301"] = dict.fromkeys(rules.assembly_codes(ctx), 4)
+    assert rules.verdict_for(ctx, "104301", seat(ctx, "A-surplus")).kind == "maru"
 
 
 # ---------------------------------------------------------------- L4 and gaps (ST-19..27)
@@ -183,10 +183,10 @@ def test_reliever_not_ready_gap_lists_missing(ctx: rules.Ctx) -> None:
 
 
 def test_unskilled_and_maru_gap_texts(ctx: rules.Ctx) -> None:
-    move(ctx, "A-24C", "EMP-4301")
+    move(ctx, "A-24C", "104301")
     g = next(x for x in rules.gaps_of(ctx, "A") if x.seat.id == "A-24C")
     assert g.text == "Has not passed the Maru test" and g.step == "maru"
-    ctx.maru_passed.add("EMP-4301")
+    ctx.maru_passed.add("104301")
     g = next(x for x in rules.gaps_of(ctx, "A") if x.seat.id == "A-24C")
     assert g.text == "Not skilled here yet" and g.step == "ojt"
 
@@ -209,13 +209,13 @@ def test_rank_for_orders_ok_then_ojt_then_maru(ctx: rules.Ctx) -> None:
 
 # ---------------------------------------------------------------- allocate and auto allocate (ST-31..43, 66)
 def test_st31_allocate_moves_person(ctx: rules.Ctx) -> None:
-    move(ctx, "A-25R", "EMP-1057")
-    assert seat(ctx, "A-25R").employee_id == "EMP-1057"
+    move(ctx, "A-25R", "101057")
+    assert seat(ctx, "A-25R").employee_id == "101057"
     assert not any(s.employee_id == emp("6072214") for s in ctx.seats)
 
 
 def _free_three(ctx: rules.Ctx) -> None:
-    move(ctx, "A-25R", "EMP-1057")
+    move(ctx, "A-25R", "101057")
     for k in ("A-24C", "A-24L", "A-24RB"):
         move(ctx, k, None)
 
@@ -245,10 +245,10 @@ def test_st40_accept_saves(ctx: rules.Ctx) -> None:
 
 def test_st41_level4_before_level3(ctx: rules.Ctx) -> None:
     move(ctx, "B-24RA", None)
-    ctx.skills["EMP-2011"] = {**ctx.skills["EMP-2011"], "24RA": 4}
-    ctx.skills["EMP-1063"] = {**ctx.skills["EMP-1063"], "24RA": 3}
+    ctx.skills["102011"] = {**ctx.skills["102011"], "24RA": 4}
+    ctx.skills["101063"] = {**ctx.skills["101063"], "24RA": 3}
     fill = next(f for f in rules.propose(ctx, "B").fills if f.seat.code == "24RA")
-    assert fill.level == 4 and fill.employee_id != "EMP-1063"
+    assert fill.level == 4 and fill.employee_id != "101063"
 
 
 def test_st42_43_nobody_qualified_ojt_next_step(ctx: rules.Ctx) -> None:
@@ -286,28 +286,28 @@ def _start(ctx: rules.Ctx, who: str, group: str, code: str) -> rules.Mentor:
 
 
 def test_st60_62_one_trainee_per_station(ctx: rules.Ctx) -> None:
-    m = _start(ctx, "EMP-2034", "A", "24L")
+    m = _start(ctx, "102034", "A", "24L")
     assert m.id and any(p.id == m.id for p in rules.l4_of(ctx, "A", "24L"))  # ST-60
     assert rules.mentor_for(ctx, "A", "24L").reason == "24L already has a trainee: Kavita Joshi"  # ST-61
-    assert rules.mentor_for(ctx, "A", "24L", "EMP-1063").id is None  # ST-62
-    assert rules.mentor_for(ctx, "A", "24L", "EMP-2034").reason == "Already training at 24L"
+    assert rules.mentor_for(ctx, "A", "24L", "101063").id is None  # ST-62
+    assert rules.mentor_for(ctx, "A", "24L", "102034").reason == "Already training at 24L"
 
 
 def test_st63_other_group_is_separate(ctx: rules.Ctx) -> None:
-    _start(ctx, "EMP-2034", "A", "24L")
+    _start(ctx, "102034", "A", "24L")
     assert rules.mentor_for(ctx, "B", "24L").id is not None
 
 
 def test_st64_65_no_l4_blocks_ojt(ctx: rules.Ctx) -> None:
     lower_l4(ctx, "A", "24RB")
-    assert rules.verdict_for(ctx, "EMP-1063", seat(ctx, "A-24RB")).kind == "nomentor"
-    assert rules.mentor_for(ctx, "A", "24RB", "EMP-1063").reason == "No L4 at 24RB"
+    assert rules.verdict_for(ctx, "101063", seat(ctx, "A-24RB")).kind == "nomentor"
+    assert rules.mentor_for(ctx, "A", "24RB", "101063").reason == "No L4 at 24RB"
     assert sum(1 for g in rules.gaps_of(ctx, "A") if g.seat.code == "24RB" and g.kind == "no-l4") == 1
 
 
 def test_st85_86_trainee_frees_station_at_l3(ctx: rules.Ctx) -> None:
-    _start(ctx, "EMP-2034", "A", "24L")
-    ctx.levels.insert(0, rules.LevelEv("EMP-2034", "24L", 0, 3, "manual"))
+    _start(ctx, "102034", "A", "24L")
+    ctx.levels.insert(0, rules.LevelEv("102034", "24L", 0, 3, "manual"))
     assert rules.mentor_for(ctx, "A", "24L").id is not None  # ST-85
     plan = rules.sync_levels(ctx)
     assert "pl-EMP-2034-24L" in plan.close  # ST-86

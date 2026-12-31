@@ -277,7 +277,7 @@ export function ChainEditor({ evaluator, approvers, shopId, disabled, onChange, 
             <span className="min-w-0 flex-1">
               <span className="t-label block">{s.label}</span>
               {onChange && !disabled ? (
-                <Select className="mt-0.5" value={s.roleId} onChange={(e) => (i === 0 ? set(e.target.value, approvers) : set(evaluator, approvers.map((x, k) => (k === i - 1 ? e.target.value : x))))}>{roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select>
+                <Select className="mt-0.5" value={s.roleId} onChange={(e) => (i === 0 ? set(e.target.value, approvers) : set(evaluator, approvers.map((x, k) => (k === i - 1 ? e.target.value : x))))}>{!s.roleId && <option value="">Pick a role</option>}{roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select>
               ) : <span className="block font-bold">{roleName(s.roleId)}</span>}
             </span>
             <span className="flex min-w-[150px] items-center gap-2">

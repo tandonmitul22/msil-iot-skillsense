@@ -45,7 +45,7 @@ def test_new_category_gets_a_pathway_and_goes_live_mp02_mp04(api: Api) -> None:
         .post(
             "/pathways",
             json=pathway_body(
-                api, [{"stage_key": "s1", "name": "Classroom", "type": "Classroom", "training_ids": [t1, t2]}]
+                api, [{"stage_key": "s1", "name": "Classroom", "type": "Classroom", "conducted_by": "ct", "training_ids": [t1, t2]}]
             ),
         )
         .json()
@@ -86,7 +86,7 @@ def test_pathway_waits_with_its_new_trainings(api: Api) -> None:
     p = api.post(
         "/pathways",
         json=pathway_body(
-            api, [{"stage_key": "s1", "name": "Classroom", "type": "Classroom", "training_ids": [t1, new["id"]]}]
+            api, [{"stage_key": "s1", "name": "Classroom", "type": "Classroom", "conducted_by": "ct", "training_ids": [t1, new["id"]]}]
         ),
     ).json()
     prev = api.get("/submission-previews", params={"kind": "pathway", "document_id": p["id"]}).json()
@@ -101,7 +101,7 @@ def test_pathway_waits_with_its_new_trainings(api: Api) -> None:
 
 def test_delete_waits_for_approval_then_people_need_a_pathway_wf18(api: Api) -> None:
     t1 = live_training(api, "Safety Orientation")
-    p = make_live_pathway(api, [{"stage_key": "s1", "name": "Classroom", "type": "Classroom", "training_ids": [t1]}])
+    p = make_live_pathway(api, [{"stage_key": "s1", "name": "Classroom", "type": "Classroom", "conducted_by": "ct", "training_ids": [t1]}])
     set_single_workflow(api, "pathway_delete", [step("m", "Make", "sadmin"), step("a", "Approve", "mgr")])
     r = api.as_("anil").delete(f"/pathways/{p['id']}")
     assert r.json()["status"] == "pending"
@@ -152,7 +152,7 @@ def test_rekey_only_never_live(api: Api) -> None:
 def test_copy_preview_and_copy(api: Api) -> None:
     t1 = live_training(api, "Safety Orientation")
     live_training(api, "Only Here")
-    p = make_live_pathway(api, [{"stage_key": "s1", "name": "Classroom", "type": "Classroom", "training_ids": [t1]}])
+    p = make_live_pathway(api, [{"stage_key": "s1", "name": "Classroom", "type": "Classroom", "conducted_by": "ct", "training_ids": [t1]}])
     body = training_body(api, content={"name": "Safety Orientation"})
     body["content"]["category_ids"] = [str(api.w.cat2)]
     api.as_("anil").post("/trainings", json=body)  # a draft only: not matched
@@ -171,9 +171,9 @@ def test_gate_queue_and_pass_wf19(api: Api, db: Session) -> None:
     t1 = live_training(api, "Safety Orientation")
     t3 = live_training(api, "OJT")
     stages = [
-        {"stage_key": "s1", "name": "Classroom", "type": "Classroom", "training_ids": [t1]},
+        {"stage_key": "s1", "name": "Classroom", "type": "Classroom", "conducted_by": "ct", "training_ids": [t1]},
         {"stage_key": "alloc", "name": "Shop allocation", "type": "Decision", "decided_by": "mgr", "training_ids": []},
-        {"stage_key": "s3", "name": "OJT", "type": "OJT", "training_ids": [t3]},
+        {"stage_key": "s3", "name": "OJT", "type": "OJT", "conducted_by": "ct", "training_ids": [t3]},
     ]
     p = make_live_pathway(api, stages)
     e1, e2, e3 = api.w.employees

@@ -213,6 +213,7 @@ def training_views(session: Session, plant_id: uuid.UUID, shop_id: uuid.UUID) ->
             live_for_all=bool(lv.get("for_all")),
             live_categories=tuple(lv.get("category_ids") or ()),
             reward_ids=tuple(w["rules"]["reward_ids"]),
+            enterprise=bool(w.get("enterprise")),
         )
     return out
 

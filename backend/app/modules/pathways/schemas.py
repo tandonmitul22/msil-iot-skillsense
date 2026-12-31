@@ -29,7 +29,7 @@ class PathwayItem(BaseModel):
     model_config = ConfigDict(extra="allow")
     training_id: uuid.UUID
     lane: Literal["A", "B", "C", "D"]
-    req: Literal["Mandatory", "Optional", "Conditional"]
+    req: Literal["Mandatory", "Optional"]
     condition: str | None = None
     weightage: float | None = Field(default=None, ge=0, le=100)
     duration_unit: Literal["Hours", "Days"] | None = None

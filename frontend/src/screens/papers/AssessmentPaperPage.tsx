@@ -69,7 +69,7 @@ export default function AssessmentPaperPage({ id }: { id: string }) {
       ) : okng ? (
         <SheetEditor a={a} paper={w} issues={issues} locked={locked} onChange={(p) => edit(() => p)} />
       ) : (
-        <QuestionEditor paper={w} kind="test" subtopics={subtopics} issues={issues} locked={locked} sel={sel} setSel={setSel} onChange={(p) => edit(() => p)}
+        <QuestionEditor mediaKey={id} paper={w} kind="test" subtopics={subtopics} issues={issues} locked={locked} sel={sel} setSel={setSel} onChange={(p) => edit(() => p)}
           emptyActions={<Button variant="primary" onClick={() => setImporting(true)}><FileSpreadsheet /> Bulk upload</Button>}
           toolbar={<>
             <span className="font-semibold text-fg-2"><span className="num text-fg">{w.questions.length}</span> {w.questions.length === 1 ? "question" : "questions"} · <span className="num text-fg">{totalMarks(w.questions)}</span> marks</span>

@@ -63,7 +63,6 @@ class TrainingContent(BaseModel):
     material_version: int | None = None
     source: str | None = None
     source_detail: str | None = None
-    locked: bool | None = None
     closed: bool | None = None
     refresher_of_id: uuid.UUID | None = None
     refresher_id: uuid.UUID | None = None
@@ -135,6 +134,8 @@ class TrainingDocument(BaseModel):
     created_at: datetime | None = None
     updated_at: datetime | None = None
     created_by: uuid.UUID | None = None
+    # A shop's linked copy of an Enterprise training: the source training (0018). Null for every other training.
+    source_training_id: uuid.UUID | None = None
 
 
 class TrainingPage(BaseModel):
@@ -244,6 +245,20 @@ class MainHeadIn(BaseModel):
 class MainHeadsInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     heads: list[MainHeadIn]
+
+
+class MainHeadRemoveInput(BaseModel):
+    """Remove one list section. Its open trainings either move (training id -> section id) or are removed too."""
+
+    model_config = ConfigDict(extra="forbid")
+    move: dict[uuid.UUID, uuid.UUID] = Field(default_factory=dict)
+    remove_trainings: bool = False
+
+
+class MainHeadRemoveResult(BaseModel):
+    moved: int
+    deleted: int  # drafts that were never live: deleted
+    closing: list[uuid.UUID]  # live trainings: Close started; the app sends them for approval
 
 
 class TrainingSuggestion(BaseModel):

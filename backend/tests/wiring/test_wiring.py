@@ -79,12 +79,12 @@ def test_new_people_wait_for_the_employee_workflow_wf17(db: Session) -> None:
     w = seed(db)
     cat = db.execute(sa.text("SELECT id FROM category WHERE plant_id = :p"), {"p": w.plant}).scalar_one()
     e0 = people.create_employee(
-        db, w.plant, w.users["central"], emp_no="EMP-7001", name="No Flow", shop_id=w.shop, category_id=cat, shift="A"
+        db, w.plant, w.users["central"], emp_no="107001", name="No Flow", shop_id=w.shop, category_id=cat, shift="A"
     )
     assert e0.pending_request_id is None
     _flow(db, w, "employee", role="mgr")
     e = people.create_employee(
-        db, w.plant, w.users["central"], emp_no="EMP-7002", name="Ravi", shop_id=w.shop, category_id=cat, shift="B"
+        db, w.plant, w.users["central"], emp_no="107002", name="Ravi", shop_id=w.shop, category_id=cat, shift="B"
     )
     assert e.pending_request_id is not None
     req = approvals.get_request(db, w.plant, e.pending_request_id)
@@ -92,7 +92,7 @@ def test_new_people_wait_for_the_employee_workflow_wf17(db: Session) -> None:
     approvals.approve(db, w.plant, req.id, _actor(db, w, "mgr"), None)
     assert people.get_employee(db, w.plant, e.id).pending_request_id is None
     e2 = people.create_employee(
-        db, w.plant, w.users["central"], emp_no="EMP-7003", name="Sent Back", shop_id=w.shop, category_id=cat, shift="A"
+        db, w.plant, w.users["central"], emp_no="107003", name="Sent Back", shop_id=w.shop, category_id=cat, shift="A"
     )
     assert e2.pending_request_id is not None
     approvals.send_back(db, w.plant, e2.pending_request_id, _actor(db, w, "mgr"), "wrong shop")
@@ -101,7 +101,7 @@ def test_new_people_wait_for_the_employee_workflow_wf17(db: Session) -> None:
     acts = db.execute(
         sa.text("SELECT verb, what FROM activity WHERE plant_id = :p ORDER BY created_at"), {"p": w.plant}
     ).all()
-    assert ("added", "Ravi (EMP-7002)") in [tuple(a) for a in acts]
+    assert ("added", "Ravi (107002)") in [tuple(a) for a in acts]
 
 
 def test_removing_people_writes_activity(db: Session) -> None:

@@ -34,6 +34,8 @@ class Training(RowMixin, DocHeaderMixin, SoftDeleteMixin, Base):
     # Not versioned (domain-model D4): applied at once to live and draft.
     result_flow: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     paper_workflow_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    # 0018: a shop's linked copy of an Enterprise training points at its source training.
+    source_training_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
 
 class TrainingMaterial(RowMixin, Base):

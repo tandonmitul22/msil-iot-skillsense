@@ -14,6 +14,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import CurrentUser, check_plant, require_roles
 from app.core.config import get_settings
+from app.core import fnstate
 from app.core.db import get_session
 from app.modules.approvals.service import Actor, actor_for
 from app.modules.approvals.shared import forbidden, invalid
@@ -200,7 +201,8 @@ def make_refresher(
 ) -> dict[str, Any]:
     actor = _actor(db, user, plant_id)
     main = service.get_header(db, plant_id, training_id)
-    if not (set(user.roles) & REFRESHER_ROLES) and not service.holds_evaluator(
+    by_role = fnstate.granted() or (bool(set(user.roles) & REFRESHER_ROLES) and not fnstate.denied())
+    if not by_role and not service.holds_evaluator(
         db, plant_id, uuid.UUID(user.user_id), main
     ):
         raise forbidden("role not allowed")
@@ -302,7 +304,7 @@ async def upload_material(
     plant_id: uuid.UUID, training_id: uuid.UUID, request: Request, user: Uploader, db: DB
 ) -> dict[str, Any]:
     actor = await run_in_threadpool(_actor, db, user, plant_id)
-    t = await run_in_threadpool(service.check_material_target, db, plant_id, training_id)
+    t = await run_in_threadpool(service.check_material_target, db, plant_id, training_id, actor)
     root = Path(get_settings().upload_dir)
     cap = get_settings().material_max_bytes
     too_big = f"the file is larger than {cap // (1024 * 1024)} MB"
@@ -382,6 +384,19 @@ def set_heads(
     actor = _actor(db, user, plant_id)
     heads = service.set_heads(db, plant_id, actor, shop_id, [h.model_dump(mode="json") for h in body.heads])
     return [service.head_out(h) for h in heads]
+
+
+@router.post(
+    "/plants/{plant_id}/shops/{shop_id}/main-heads/{head_id}/remove",
+    response_model=schemas.MainHeadRemoveResult,
+    operation_id="removeMainHead",
+)
+def remove_head(
+    plant_id: uuid.UUID, shop_id: uuid.UUID, head_id: uuid.UUID, body: schemas.MainHeadRemoveInput, user: Heads, db: DB
+) -> dict[str, Any]:
+    """Remove one list section: move its trainings to other sections, or remove them too."""
+    actor = _actor(db, user, plant_id)
+    return service.remove_head(db, plant_id, actor, shop_id, head_id, body.move, body.remove_trainings)
 
 
 @router.get(

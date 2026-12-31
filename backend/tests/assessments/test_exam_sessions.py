@@ -41,6 +41,10 @@ def _open(db: Session, w: World) -> tuple[object, dict[str, object]]:
     assessment_paper(db, w, a, QUESTIONS)
     r = run_of(db, w, a)
     es = exam.open_run_session(db, staff(w), w.plant, r.id, "devices", 20)
+    # Issue 42: the evaluator marks everyone present and starts the test.
+    sid = uuid.UUID(str(es["id"]))
+    exam.set_attendance(db, staff(w), w.plant, sid, svc.members(db, svc.get_run(db, w.plant, r.id)))  # type: ignore[attr-defined]
+    exam.start_session(db, staff(w), w.plant, sid)
     return r, es
 
 

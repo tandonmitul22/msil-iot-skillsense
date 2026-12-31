@@ -33,8 +33,8 @@ const SUMMARY: { match: PaperStatus[]; label: string; tone: Tone }[] = [
 
 /** What a paper needs next: a button when work must start, else its status. */
 function Next({ r }: { r: PaperRow }) {
-  if (r.status === "missing") return <span className={buttonClass("primary", "sm")}>Start</span>;
-  if (r.status === "copy") return <span className={buttonClass("accent", "sm")}><Copy /> Start copy</span>;
+  if (r.status === "missing") return <span className={buttonClass("primary", "sm")}>Write paper</span>;
+  if (r.status === "copy") return <span className={buttonClass("accent", "sm")}><Copy /> Write from copy</span>;
   return (
     <span className="flex shrink-0 items-center gap-2">
       <Badge tone={r.badge.tone}>{r.badge.label}</Badge>
@@ -162,7 +162,7 @@ export default function PaperList() {
         <span className="block truncate font-display text-[1.125em]">{r.a.name || r.a.code}</span>
         <span className="block truncate text-[0.875em] font-semibold text-fg-3">{r.status === "missing" ? "Not started" : `${r.okng ? "OK/NG sheet" : "Question bank"} · ${plural(r.questions, r.okng ? "point" : "question")}`}</span>
       </span>
-      {r.status === "missing" ? <span className={buttonClass("primary", "sm")}>Start</span> : <span className="flex shrink-0 items-center gap-2"><Badge tone={r.badge.tone}>{r.badge.label}</Badge><ChevronRight className="size-5 text-fg-3" /></span>}
+      {r.status === "missing" ? <span className={buttonClass("primary", "sm")}>Write paper</span> : <span className="flex shrink-0 items-center gap-2"><Badge tone={r.badge.tone}>{r.badge.label}</Badge><ChevronRight className="size-5 text-fg-3" /></span>}
     </button>
   );
 

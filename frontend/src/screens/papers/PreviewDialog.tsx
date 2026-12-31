@@ -5,6 +5,7 @@ import { cn } from "@/lib/cn";
 import { GENERAL_SECTION, qText, sectionsOf, type PaperDoc } from "@/store/content";
 import { LANGS, type Lang } from "@/data/org";
 import { Button } from "@/ui";
+import { MediaAudio, MediaImage } from "./Media";
 
 /** The paper as an operator sees it on a shop-floor tablet. */
 export function PreviewDialog({ paper, title, order, onClose }: { paper: PaperDoc; title: string; order: string[]; onClose: () => void }) {
@@ -36,15 +37,18 @@ export function PreviewDialog({ paper, title, order, onClose }: { paper: PaperDo
                 <span className="font-display text-[1.75em] leading-tight">{sections[si].title}</span>
               </div>
             )}
-            {q.input === "Image" && q.image && <img src={q.image} alt="" className="h-40 self-start rounded-[16px] bg-white object-contain" />}
-            {q.input === "Audio" && <div className="flex items-center gap-2 self-start rounded-full bg-white px-4 py-2 font-bold shadow-card"><Mic className="size-5" /> Play question</div>}
+            {q.input === "Image" && q.image && <MediaImage url={q.image} className="h-40 min-w-40 self-start bg-white" />}
+            {q.input === "Audio" && (q.audio ? <MediaAudio url={q.audio} className="w-80 self-start" /> : <div className="flex items-center gap-2 self-start rounded-full bg-white px-4 py-2 font-bold shadow-card"><Mic className="size-5" /> No sound clip yet</div>)}
             <p className="text-[1.5em] leading-snug font-bold">{qText(q, lang)}</p>
             {(q.type === "single" || q.type === "multi") && (
               <div className="grid grid-cols-2 gap-3">
-                {q.options.filter(Boolean).map((o, k) => (
-                  <button key={k} type="button" onClick={() => choose(k)} className={cn("press flex min-h-16 items-center gap-3 rounded-[18px] bg-white px-4 text-left text-[1.125em] font-semibold shadow-[0_3px_0_var(--line)]", chosen.includes(k) && "bg-primary-soft shadow-[inset_0_0_0_2.5px_var(--primary),0_3px_0_var(--primary-dark)]")}>
-                    <span className="grid size-9 shrink-0 place-items-center rounded-full bg-subtle font-extrabold">{String.fromCharCode(65 + k)}</span>{o}
-                  </button>
+                {q.options.map((o, k) => ({ o, k, img: q.optionImages?.[k], snd: q.optionAudio?.[k] })).filter((x) => x.o || x.img).map(({ o, k, img, snd }) => (
+                  <div key={k} role="button" tabIndex={0} onClick={() => choose(k)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && choose(k)} className={cn("press flex min-h-16 cursor-pointer items-center gap-3 rounded-[18px] bg-white px-4 py-2 text-left text-[1.125em] font-semibold shadow-[0_3px_0_var(--line)]", chosen.includes(k) && "bg-primary-soft shadow-[inset_0_0_0_2.5px_var(--primary),0_3px_0_var(--primary-dark)]")}>
+                    <span className="grid size-9 shrink-0 place-items-center rounded-full bg-subtle font-extrabold">{String.fromCharCode(65 + k)}</span>
+                    {img && <MediaImage url={img} className="h-16 w-24 bg-white" />}
+                    <span className="min-w-0 flex-1">{o}</span>
+                    {snd && <span onClick={(e) => e.stopPropagation()}><MediaAudio url={snd} className="w-40" /></span>}
+                  </div>
                 ))}
               </div>
             )}

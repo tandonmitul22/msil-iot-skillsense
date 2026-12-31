@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Awaitable, Callable, Iterable
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.responses import FileResponse
@@ -17,7 +17,7 @@ from app.core.errors import ProblemError
 from app.modules.org.access import authorize, forbidden, is_trainee, plant_of, staff_plant
 from app.modules.org.paging import paginate
 from app.modules.org.schemas import Page
-from app.modules.people import files, service
+from app.modules.people import files, hr_review, service
 from app.modules.people.models import Employee as EmployeeRow
 from app.modules.people.models import IntakeBatch as IntakeBatchRow
 from app.modules.people.schemas import (
@@ -28,6 +28,9 @@ from app.modules.people.schemas import (
     EmployeePatch,
     EmployeeProfile,
     EmployeeRemovalInput,
+    HrReview,
+    HrReviewPage,
+    HrReviewResolve,
     IntakeBatch,
     IntakeBatchInput,
     OverrideBulkInput,
@@ -347,3 +350,29 @@ def create_intake_batch(plant_id: uuid.UUID, body: IntakeBatchInput, session: DB
         start_on=body.start_on,
         shift=body.shift,
     )
+
+
+# ---------------------------------------------------------------- HR check list (issues 31, 32)
+@router.get("/plants/{plant_id}/hr-reviews", response_model=HrReviewPage, operation_id="listHrReviews")
+def list_hr_reviews(
+    plant_id: uuid.UUID,
+    session: DB,
+    user: PeopleUser,
+    status_: Annotated[Literal["open", "resolved", "ignored"] | None, Query(alias="status")] = None,
+    shop_id: uuid.UUID | None = None,
+) -> dict[str, Any]:
+    staff_plant(user, plant_id)
+    authorize(session, user, plant_id, roles=PEOPLE_ROLES, cap="people", shop_id=shop_id)
+    return {"data": [hr_review.review_out(r) for r in hr_review.list_reviews(session, plant_id, status_, shop_id)]}
+
+
+@router.post(
+    "/plants/{plant_id}/hr-reviews/{review_id}/resolve", response_model=HrReview, operation_id="resolveHrReview"
+)
+def resolve_hr_review(
+    plant_id: uuid.UUID, review_id: uuid.UUID, body: HrReviewResolve, session: DB, user: PeopleUser
+) -> dict[str, Any]:
+    staff_plant(user, plant_id)
+    r = hr_review.get_review(session, plant_id, review_id)
+    authorize(session, user, plant_id, roles=PEOPLE_ROLES, cap="people", shop_id=body.shop_id or r.shop_id)
+    return hr_review.review_out(hr_review.resolve(session, r, body.model_dump(), _uid(user)))

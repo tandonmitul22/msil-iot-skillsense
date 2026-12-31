@@ -63,7 +63,7 @@ def blank_content(code: str) -> dict[str, Any]:
             "overall_pass": 65,
             "basis": "overall",
             "points": [],
-            "approver_role_codes": ["tm"],
+            "approver_role_codes": [],
         }
     )
 
@@ -448,7 +448,9 @@ def run_def(session: Session, run: AssessmentRun) -> tuple[amath.ADef, list[amat
 
 def may_evaluate(actor: Actor, run: AssessmentRun) -> None:
     """x-roles central, ct, cc, sup, lic or `@evaluator` (the run's named evaluator)."""
-    if actor.roles & EVALUATOR_ROLES:
+    from app.core import fnstate
+
+    if fnstate.granted() or (actor.roles & EVALUATOR_ROLES and not fnstate.denied()):
         return
     if actor.user_id is not None and run.evaluator_id == actor.user_id:
         return

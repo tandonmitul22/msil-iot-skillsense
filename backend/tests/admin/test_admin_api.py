@@ -67,6 +67,9 @@ def _shop(client: TestClient, h: dict[str, str], plant_id: str, code: str = "Z-A
 
 
 def _roles(client: TestClient, h: dict[str, str], plant_id: str) -> dict[str, str]:
+    """A plant starts with no roles (only the hidden 'self'); make the ones these tests use, named by their code."""
+    for name, scope in (("central", "Enterprise"), ("pctl", "Plant"), ("sadmin", "Shop"), ("sup", "Shop"), ("ct", "Shop")):
+        client.post(f"{A}/plants/{plant_id}/roles", headers=h, json={"name": name, "scope": scope})
     r = client.get(f"{A}/plants/{plant_id}/roles", headers=h)
     assert r.status_code == 200, r.text
     return {x["code"]: x["id"] for x in r.json()["data"]}
@@ -158,13 +161,10 @@ def test_plant_token_never_passes_admin_and_back(client: TestClient, db: Session
 # ---------------------------------------------------------------- plants and shops
 def test_plant_crud_seeds_roles_and_logs(client: TestClient, h: dict[str, str], db: Session, admin: Any) -> None:
     p = _plant(client, h, "ZQ1")
-    roles = _roles(client, h, p["id"])
-    assert {"central", "pctl", "sadmin", "self"} <= set(roles) and len(roles) == len(service.DEFAULT_ROLES)
-    caps = db.execute(
-        text("SELECT count(*) FROM role_permission rp JOIN role r ON r.id = rp.role_id WHERE r.id = :r"),
-        {"r": roles["central"]},
-    ).scalar()
-    assert caps == 13
+    tree = client.get(f"{A}/plants/{p['id']}/role-tree", headers=h).json()
+    assert tree["roles"] == []  # no starter roles
+    n = db.execute(text("SELECT count(*) FROM role WHERE plant_id = :p AND code = 'self'"), {"p": p["id"]}).scalar()
+    assert n == 1
     dup = client.post(f"{A}/plants", headers=h, json={"code": "zq1", "name": "Other", "location": ""})
     assert dup.status_code == 409
     r = client.patch(f"{A}/plants/{p['id']}", headers=h, json={"name": "Plant Q"})
@@ -183,14 +183,23 @@ def test_delete_in_use_is_409_with_reason(client: TestClient, h: dict[str, str])
     p = _plant(client, h)
     s = _shop(client, h, p["id"])
     r = client.delete(f"{A}/plants/{p['id']}", headers=h)
-    assert r.status_code == 409 and problem(r)["code"] == "in-use" and "shop (1)" in problem(r)["detail"]
+    assert r.status_code == 409 and problem(r)["code"] == "in-use" and "1 shop." in problem(r)["detail"]
     roles = _roles(client, h, p["id"])
     grant = {"role_id": roles["sadmin"], "shop_id": s["id"]}
     body = {"login": "asha", "name": "Asha", "password": PASSWORD, "roles": [grant]}
     u = client.post(f"{A}/plants/{p['id']}/users", headers=h, json=body)
     assert u.status_code == 201, u.text
     r = client.delete(f"{A}/plants/{p['id']}/shops/{s['id']}", headers=h)
-    assert r.status_code == 409 and "user_role (1)" in problem(r)["detail"]
+    detail = problem(r)["detail"]
+    assert r.status_code == 409 and "1 person with a role" in detail and "user_role" not in detail
+    # gaps 1, 6, 4, 3: the admin removes the role, deletes the user; removed rows and log rows do not block
+    uid = u.json()["id"]
+    gid = u.json()["roles"][0]["id"]
+    assert client.delete(f"{A}/plants/{p['id']}/users/{uid}/roles/{gid}", headers=h).status_code == 204
+    assert client.delete(f"{A}/plants/{p['id']}/users/{uid}", headers=h).status_code == 204
+    assert client.delete(f"{A}/plants/{p['id']}/users/{uid}", headers=h).status_code == 404
+    assert client.delete(f"{A}/plants/{p['id']}/shops/{s['id']}", headers=h).status_code == 204
+    assert client.delete(f"{A}/plants/{p['id']}", headers=h).status_code == 204
 
 
 def test_shop_crud(client: TestClient, h: dict[str, str]) -> None:
@@ -296,12 +305,12 @@ def test_hr_import_full_load(client: TestClient, h: dict[str, str], db: Session,
         {"p": p["id"]},
     )
     csv = HR_HEADER + (
-        "ZHR,HR-0001,Person One,ZHR-AS1,RA,Operator,A,2025-01-02,,active,2026-12-01T10:00:00Z\n"
-        "ZHR,HR-0002,Person Two,ZHR-AS1,RA,Operator,G,2025-01-02,,active,\n"
-        "ZHR,HR-0003,Person Three,NOPE,RA,Operator,A,2025-01-02,,active,\n"
-        "PA,HR-0004,Other Plant,ZHR-AS1,RA,Operator,A,2025-01-02,,active,\n"
-        ",HR-0005,Person Five,ZHR-AS1,ra,Operator,B,2025-01-02,,inactive,\n"
-        "ZHR,HR-0001,Repeat,ZHR-AS1,RA,Operator,A,2025-01-02,,active,\n"
+        "ZHR,200001,Person One,ZHR-AS1,RA,Operator,A,2025-01-02,,active,2026-12-01T10:00:00Z\n"
+        "ZHR,200002,Person Two,ZHR-AS1,RA,Operator,G,2025-01-02,,active,\n"
+        "ZHR,200003,Person Three,NOPE,RA,Operator,A,2025-01-02,,active,\n"
+        "PA,200004,Other Plant,ZHR-AS1,RA,Operator,A,2025-01-02,,active,\n"
+        ",200005,Person Five,ZHR-AS1,ra,Operator,B,2025-01-02,,inactive,\n"
+        "ZHR,200001,Repeat,ZHR-AS1,RA,Operator,A,2025-01-02,,active,\n"
     )
     url = f"{A}/plants/{p['id']}/hr-imports"
     r = _upload(client, url, h, {"file": ("hr.csv", csv.encode())})
@@ -314,12 +323,12 @@ def test_hr_import_full_load(client: TestClient, h: dict[str, str], db: Session,
     assert "repeated" in rows[7]
     # a second load with a change and a leaver
     csv2 = HR_HEADER + (
-        "ZHR,HR-0001,Person One Renamed,ZHR-AS1,RA,Operator,A,2025-01-02,,active,\n"
+        "ZHR,200001,Person One Renamed,ZHR-AS1,RA,Operator,A,2025-01-02,,active,\n"
         "ZHR,HR-0001X,Bad,ZHR-AS1,RA,Operator,A,2025-01-02,,active,\n"
     )
     r = _upload(client, url, h, {"file": ("hr.csv", csv2.encode())})
     assert r.json()["updated"] == 1, r.text
-    r = _upload(client, url, h, {"file": ("hr.csv", (HR_HEADER + "ZHR,HR-0001,P,,,,,,2026-12-20,left,\n").encode())})
+    r = _upload(client, url, h, {"file": ("hr.csv", (HR_HEADER + "ZHR,200001,P,,,,,,2026-12-20,left,\n").encode())})
     assert r.json()["left"] == 1, r.text
     bad = _upload(client, url, h, {"file": ("hr.csv", b"emp_no,name\nX,Y\n")})
     assert bad.status_code == 422 and "status" in problem(bad)["detail"]
@@ -379,9 +388,9 @@ def test_hr_import_fills_profile_fields(client: TestClient, h: dict[str, str], d
     head = "plant_code,emp_no,name,dept_code,category_code,shift,joined_on,status,dob,mobile,line,supervisor_name,"
     head += "supervisor_emp_no,designation,education,gender\n"
     csv = head + (
-        "ZHP,HR-0101,Person One,ZHP-AS1,RA,A,2025-01-02,active,1998-07-08,+91 90000,Line 2,Rekha Nair,HR-0050,"
+        "ZHP,200101,Person One,ZHP-AS1,RA,A,2025-01-02,active,1998-07-08,+91 90000,Line 2,Rekha Nair,200050,"
         "Operator,ITI Fitter 2019,M\n"
-        "ZHP,HR-0102,Person Two,ZHP-AS1,RA,B,2025-01-02,active,,,,,,,,\n"
+        "ZHP,200102,Person Two,ZHP-AS1,RA,B,2025-01-02,active,,,,,,,,\n"
     )
     r = _upload(client, f"{A}/plants/{p['id']}/hr-imports", h, {"file": ("hr.csv", csv.encode())})
     assert r.status_code == 200 and r.json()["created"] == 2, r.text
@@ -395,17 +404,17 @@ def test_hr_import_fills_profile_fields(client: TestClient, h: dict[str, str], d
     ).all()
     assert [tuple(x) for x in rows] == [
         (
-            "HR-0101",
+            "200101",
             "1998-07-08",
             "+91 90000",
             "Line 2",
             "Rekha Nair",
-            "HR-0050",
+            "200050",
             "Operator",
             "ITI Fitter 2019",
             "Male",
         ),
-        ("HR-0102", None, None, None, None, None, None, None, None),
+        ("200102", None, None, None, None, None, None, None, None),
     ]
 
 
@@ -483,24 +492,3 @@ def test_cli_create_admin_reads_password_from_stdin(
         cli.main(["create-admin", "--login", "c", "--name", "x", "--password", "p"])
 
 
-def test_default_roles_match_the_seed() -> None:
-    """A plant made on the admin page gets the same role master as db/seed/seed_masters.py (prototype org.ts)."""
-    import ast
-
-    src = (TEMPLATES.parent / "seed_masters.py").read_text(encoding="utf-8")
-    consts = {
-        n.targets[0].id: ast.literal_eval(n.value)
-        for n in ast.parse(src).body
-        if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and n.targets[0].id in ("ROLES", "ALL_CAPS")
-    }
-    perm = next(
-        n for n in ast.parse(src).body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "PERMISSIONS"
-    )
-    permissions = {
-        ast.literal_eval(k): (consts["ALL_CAPS"] if isinstance(v, ast.Name) else ast.literal_eval(v))
-        for k, v in zip(perm.value.keys, perm.value.values, strict=True)  # type: ignore[attr-defined]
-    }
-
-    assert list(service.DEFAULT_ROLES) == [tuple(r) for r in consts["ROLES"]]
-    want = {k: tuple(v) for k, v in permissions.items() if v}
-    assert service.DEFAULT_PERMISSIONS == want

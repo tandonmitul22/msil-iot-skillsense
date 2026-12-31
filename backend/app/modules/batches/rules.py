@@ -34,9 +34,11 @@ STATUS_TO_API = {
     "Scoring": "scoring",
     "Approval": "approval",
     "Done": "done",
+    "Cancelled": "cancelled",
 }
 STATUS_FROM_API = {v: k for k, v in STATUS_TO_API.items()}
-LOCKED_STATUSES = frozenset({"Scoring", "Approval", "Done"})
+LOCKED_STATUSES = frozenset({"Scoring", "Approval", "Done", "Cancelled"})
+CLOSED_STATUSES = ("Done", "Cancelled")  # a batch that holds nobody any more
 MANUAL_MODES = frozenset({"paper", "screen"})
 
 Phase = Literal["pre", "post"]
@@ -63,7 +65,7 @@ class FailRule:
     retest: str = "failed"  # failed | all
     tries: int = 2
     after: str = "decide"  # decide | whole | stop
-    decide_role: str | None = "mgr"
+    decide_role: str | None = None
 
 
 @dataclass(frozen=True)
@@ -198,6 +200,7 @@ class Draw:
 
     on: bool = False
     per_topic: Mapping[str, int] = field(default_factory=dict)
+    total_marks: float | None = None  # issue 41: the total set on the paper (None: the sum of the questions)
 
 
 def _seeded(s: str) -> float:
@@ -348,6 +351,7 @@ class Taken:
     topics: tuple[str, ...]
     at: datetime | None
     scores: dict[str, TakenRow]
+    present: frozenset[str] | None = None  # the evaluator's roll call of that test (None: no roll call)
 
 
 @dataclass
@@ -394,6 +398,9 @@ class BatchState:
     pre_attempts: dict[str, RawScore] = field(default_factory=dict)
     points: list[Point] = field(default_factory=list)  # OK/NG points or the OJT checklist steps
     pre_at: datetime | None = None
+    # Issue 22/42: the evaluator's roll call (Take attendance) of the current test / the pre-test. None = no roll call.
+    present: frozenset[str] | None = None
+    pre_present: frozenset[str] | None = None
 
 
 def tests_of(b: BatchState) -> list[TestDef]:
@@ -538,7 +545,9 @@ def test_row_of(b: BatchState, t: Training, emp: str) -> TakenRow:
     if s is not None:
         m = b.members.get(emp)
         return TakenRow(s.pct, dict(s.subs), False, bool(m and m.edited))
-    return TakenRow(0.0, dict.fromkeys(judged_topics_of(b, t, emp), 0.0), True, False)
+    # Present (marked by the evaluator) but nothing submitted: 0, "Not submitted", never absent.
+    here = b.present is not None and emp in b.present
+    return TakenRow(0.0, dict.fromkeys(judged_topics_of(b, t, emp), 0.0), not here, False)
 
 
 def final_score_of(b: BatchState, t: Training, emp: str) -> Score | None:
@@ -587,14 +596,16 @@ def attendance_of(b: BatchState, t: Training) -> list[AttendanceColumn]:
     from the pre-test is present in a test they sat, and the other way round.
     """
     cols: list[AttendanceColumn] = []
-    pre = frozenset(e for e in b.members if score_of(b, t, e, pre=True) is not None)
+    pre = frozenset(e for e in b.members if score_of(b, t, e, pre=True) is not None) | (b.pre_present or frozenset())
     if pre:
         cols.append(AttendanceColumn("Pre-test", b.pre_at, pre))
     for x in b.taken:
-        cols.append(AttendanceColumn(x.name, x.at, frozenset(e for e, r in x.scores.items() if not r.absent)))
+        sat = frozenset(e for e, r in x.scores.items() if not r.absent)
+        cols.append(AttendanceColumn(x.name, x.at, sat | (x.present or frozenset())))
     cur = current_test(b)
     if cur is not None and b.status in LOCKED_STATUSES:
-        cols.append(AttendanceColumn(cur.name, None, frozenset(e for e in b.members if score_of(b, t, e))))
+        sat = frozenset(e for e in b.members if score_of(b, t, e))
+        cols.append(AttendanceColumn(cur.name, None, sat | (b.present or frozenset())))
     return cols
 
 
@@ -603,7 +614,12 @@ def absentees_of(b: BatchState, t: Training) -> list[str]:
     if b.status not in LOCKED_STATUSES:
         return []
     use_final = bool(b.taken) and current_test(b) is None
-    return [e for e in b.members if (final_score_of(b, t, e) if use_final else score_of(b, t, e)) is None]
+    here = b.present or frozenset()
+    return [
+        e
+        for e in b.members
+        if (final_score_of(b, t, e) if use_final else score_of(b, t, e)) is None and (use_final or e not in here)
+    ]
 
 
 # ---------------------------------------------------------------- schedule

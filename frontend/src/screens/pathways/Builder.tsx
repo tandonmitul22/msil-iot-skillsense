@@ -18,7 +18,9 @@ import { CatBadge, StepBubble } from "@/ui/b";
 import { Dialog, HoldButton } from "@/ui/overlay";
 import { HistorySheet } from "@/ui/HistorySheet";
 import { SubmitBody } from "@/ui/SubmitBody";
+import { SaveState } from "@/ui/SaveState";
 import { NewPathway } from "./NewPathway";
+import { PathwayNeeds } from "./PathwayNeeds";
 import { StepTrainings } from "./StepTrainings";
 
 /** Steps by their number in the URL and in pathway issues (2..5). The old step 1 ("Who") is gone:
@@ -42,6 +44,8 @@ export default function Builder({ id }: { id: string }) {
   const [copy, setCopy] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  // Just made (NewPathway adds made=1): what its trainings still need, once.
+  const [made, setMade] = useState(query.get("made") === "1");
   const asked = usePathwayDelete((s) => s.asked[id]);
   const doc = d.draft ?? d.live;
   const issues = useMemo(() => (doc ? pathwayIssues(doc) : []), [doc, tr]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -56,7 +60,7 @@ export default function Builder({ id }: { id: string }) {
   return (
     <Page fill crumbs={[{ label: "Pathways", to: "/pathways" }, { label: cat?.name ?? doc.scope.categoryId }]}
       icon={cat ? <CatBadge name={cat.name} color={cat.color} size={44} /> : undefined}
-      meta={<><Badge tone={d.requestId ? "info" : d.draft ? (d.sentBack ? "warn" : "neutral") : "neutral"}>{d.requestId ? "In review" : d.draft ? (d.sentBack ? "Returned" : d.live ? `Draft v${d.version + 1}` : "Draft") : `v${d.version}${d.minor ? `.${d.minor}` : ""}`}</Badge></>}
+      meta={<><SaveState /><Badge tone={d.requestId ? "info" : d.draft ? (d.sentBack ? "warn" : "neutral") : "neutral"}>{d.requestId ? "In review" : d.draft ? (d.sentBack ? "Returned" : d.live ? `Draft v${d.version + 1}` : "Draft") : `v${d.version}${d.minor ? `.${d.minor}` : ""}`}</Badge></>}
       actions={<>
         {can && cat && <Button variant="ghost" onClick={() => setRenaming(true)}><Pencil /> Rename</Button>}
         <Button variant="ghost" onClick={() => setHist(true)}><History /> History</Button>
@@ -114,6 +118,7 @@ export default function Builder({ id }: { id: string }) {
       {review && d.draft && !d.requestId && <ReviewDialog pkey={id} onClose={() => setReview(false)} />}
       {renaming && cat && <RenameDialog id={cat.id} name={cat.name} onClose={() => setRenaming(false)} />}
       {deleting && <DeleteDialog pkey={id} doc={doc} onClose={() => setDeleting(false)} />}
+      {made && <PathwayNeeds doc={doc} onClose={() => { setMade(false); go(2); }} />}
       {copy && <NewPathway shopId={doc.scope.shopId} preset={{ categoryId: doc.scope.categoryId, from: id }} onClose={() => setCopy(false)} />}
     </Page>
   );

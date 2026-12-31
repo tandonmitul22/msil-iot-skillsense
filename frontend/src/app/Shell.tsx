@@ -8,7 +8,8 @@ import { Link, navigate, usePath } from "@/lib/router";
 import { SCALE_CHOICES, useScale, type ScalePref } from "@/lib/scale";
 import { runRefreshers } from "@/store/refreshers";
 import { useSession, useMe, useMyShops, useShop, toast } from "@/store/core";
-import { signOut } from "@/api/auth";
+import { signOut, useAuth } from "@/api/auth";
+import { startLivePoll } from "@/api/remote";
 import { useMyPaperRows } from "@/store/papers";
 import { useTrainingSummary } from "@/store/trainings";
 import { Avatar, Kbd, Select } from "@/ui";
@@ -17,9 +18,6 @@ import { Logo } from "@/ui/Logo";
 import { CommandPalette } from "./CommandPalette";
 import { Notifications } from "./Notifications";
 
-export const ShopChip = ({ shop, className }: { shop: Shop; className?: string }) => (
-  <span className={cn("grid size-9 shrink-0 place-items-center rounded-[12px] bg-lane-b text-[12px] font-extrabold text-white shadow-[0_2px_0_var(--primary-dark)]", className)}>{shop.short}</span>
-);
 
 /** Display size: Auto follows the window size (see lib/scale.ts); a fixed size is kept in this browser. */
 function DisplaySize() {
@@ -54,7 +52,6 @@ function SiteFilter({ shops, shop, onShop }: { shops: Shop[]; shop: Shop; onShop
   );
   return (
     <div className="flex items-center gap-1.5">
-      <ShopChip shop={shop} />
       {box("Location", loc, locations.map((l) => ({ v: l, l })), (l) => onShop(shops.find((s) => plantOf(s).location === l)!.id))}
       {box("Plant", shop.plantId, plants.filter((p) => p.location === loc).map((p) => ({ v: p.id, l: p.name })), (p) => onShop(shops.find((s) => s.plantId === p)!.id))}
       {box("Shop", shop.id, shops.filter((s) => s.plantId === shop.plantId).map((s) => ({ v: s.id, l: s.name })), onShop)}
@@ -125,6 +122,15 @@ export function Shell({ children }: { children: ReactNode }) {
     return () => document.removeEventListener("mouseover", h);
   }, []);
 
+  // Role switches (admin Roles screen): a screen shows only when a role of the user has it on.
+  const apiMe = useAuth((s) => s.me);
+  const caps = new Set((apiMe?.shops ?? []).flatMap((s) => [...s.caps, ...(s.role_codes.includes("central") ? ["*"] : [])]));
+  const shows = (to: string) => {
+    if (!apiMe || caps.has("*") || !caps.has("fn:_set")) return true; // prototype data, central, or roles not set up yet
+    const key = ({ "/trainings": "trainings", "/pathways": "pathways", "/papers": "papers", "/workflows": "workflows", "/stations": "stations",
+      "/masters": "masters", "/training": "evaluator", "/training/overview": "overview", "/training/people": "employees" } as Record<string, string>)[to];
+    return !key || caps.has(`scr:${key}`);
+  };
   const nav = [
     ...(HOME_ON ? [{ to: "/", icon: Home, label: "Home" }] : []),
     { to: "/trainings", icon: Layers, label: "Trainings", count: tr.drafts, what: "drafts to send" },
@@ -133,18 +139,20 @@ export function Shell({ children }: { children: ReactNode }) {
     { to: "/workflows", icon: GitBranch, label: "Workflows" },
     { to: "/stations", icon: MapPin, label: "Stations" },
     { to: "/masters", icon: Database, label: "Roles" },
-  ];
+  ].filter((n) => shows(n.to));
   const active = (to: string) => (to === "/" ? path === "/" : path === to || path.startsWith(`${to}/`));
   const trainingNav = [
     { to: "/training", icon: ClipboardCheck, label: "Evaluator", on: path === "/training" || path.startsWith("/training/batch") || path.startsWith("/training/new") || path.startsWith("/training/slides") || path.startsWith("/training/assessment") },
     { to: "/training/overview", icon: BarChart3, label: "Overview", on: path.startsWith("/training/overview") },
     { to: "/training/people", icon: Users, label: "Employees", on: path.startsWith("/training/people") },
-  ];
+  ].filter((n) => shows(n.to));
   // Two modes: Training (used every day) and Setup (the Configurator, used now and then). The rail shows one at a time.
   const mode = modeOf(path);
   useEffect(() => { localStorage.setItem(`sk-last-${mode}`, path); }, [mode, path]);
   // The refresher workflow moves on (notices, automatic training / batch) when the app opens and on each new screen.
   useEffect(() => { runRefreshers(shop.id); }, [shop.id, mode, path]);
+  // Issue 5: requests and notices other people send show in the bell and inbox within 30 s (tab visible only).
+  useEffect(() => startLivePoll(["approvals", "notices"], 30_000), []);
   const setupCount = nav.reduce((a, n) => a + (n.count ?? 0), 0);
   const go = (m: Mode) => { remember(m); return m !== mode && navigate(localStorage.getItem(`sk-last-${m}`) ?? (m === "training" ? "/training" : "/")); };
 

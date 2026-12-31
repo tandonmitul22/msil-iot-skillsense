@@ -197,7 +197,12 @@ def user_roles_query(
 
 def can_edit_holders(held_in_shop: set[str], role_code: str, role_scope: str) -> bool:
     """roster.ts canEditHolders: central and plant control change any role; a shop admin changes only Shop-scope
-    roles in their own shop, never the shop admin role itself."""
+    roles in their own shop, never the shop admin role itself. A role set up with switches: the "Give roles to
+    people" switch decides (org/gate.py), except that only the central team gives the full-access role."""
+    from app.core import fnstate
+
+    if fnstate.granted():
+        return role_code != CENTRAL or CENTRAL in held_in_shop
     if CENTRAL in held_in_shop or "pctl" in held_in_shop:
         return True
     return "sadmin" in held_in_shop and role_scope == SHOP_SCOPE and role_code != "sadmin"
@@ -226,7 +231,7 @@ def add_user_role(
     if role.code == TRAINEE:
         raise ProblemError(422, "validation-failed", "The trainee role comes with a tablet sign-in, not the roster")
     if not can_edit_holders(held_in_shop, role.code, role.scope):
-        raise ProblemError(403, "forbidden", "Only plant control or the central team can change this role")
+        raise ProblemError(403, "forbidden", "Your role can't give this role to people. An admin can switch it on in Roles.")
     dup = session.scalar(
         select(
             exists().where(
@@ -259,6 +264,6 @@ def remove_user_role(
     if role is None:
         raise not_found("role")
     if not can_edit_holders(held_in_shop, role.code, role.scope):
-        raise ProblemError(403, "forbidden", "Only plant control or the central team can change this role")
+        raise ProblemError(403, "forbidden", "Your role can't give this role to people. An admin can switch it on in Roles.")
     ur.deleted_at, ur.deleted_by = _now(), by
     session.flush()

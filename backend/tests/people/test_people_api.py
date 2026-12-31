@@ -31,7 +31,7 @@ def no_hook() -> Iterator[None]:
     service.set_employee_submitter(None)
 
 
-def _new(client: TestClient, w: World, emp_no: str = "emp-4401", who: Any = None, **kw: Any) -> Any:
+def _new(client: TestClient, w: World, emp_no: str = "104401", who: Any = None, **kw: Any) -> Any:
     body = {
         "emp_no": emp_no,
         "name": "Rahul Sharma",
@@ -47,11 +47,11 @@ def test_create_and_read_employee(client: TestClient, w: World) -> None:
     r = _new(client, w)
     assert r.status_code == 201, r.text
     e = r.json()
-    assert e["emp_no"] == "EMP-4401" and e["source"] == "Manual" and e["pending_request_id"] is None
+    assert e["emp_no"] == "104401" and e["source"] == "Manual" and e["pending_request_id"] is None
     assert e["overrides"] == [] and e["retrains"] == [] and e["pathway_hold"] is None
     assert _new(client, w).status_code == 409
     assert _new(client, w, "EMP 1").status_code == 422
-    assert _new(client, w, "EMP-9", category_id=str(uuid.uuid4())).status_code == 422
+    assert _new(client, w, "100009", category_id=str(uuid.uuid4())).status_code == 422
     assert client.get(w.p(f"/employees/{e['id']}"), headers=w.h(w.u_ct)).json()["name"] == "Rahul Sharma"
 
 
@@ -77,11 +77,11 @@ def test_new_employee_waits_for_approval_wf17(client: TestClient, w: World, db: 
         return rid
 
     service.set_employee_submitter(submit)
-    a = _new(client, w, "EMP-5001").json()
-    b = _new(client, w, "EMP-5002").json()
-    assert a["pending_request_id"] == str(rid) and seen[0].employees[0].emp_no == "EMP-5001"
+    a = _new(client, w, "105001").json()
+    b = _new(client, w, "105002").json()
+    assert a["pending_request_id"] == str(rid) and seen[0].employees[0].emp_no == "105001"
     pending = client.get(w.p("/employees"), params={"pending": "true"}, headers=w.h(w.u_ct)).json()["data"]
-    assert {x["emp_no"] for x in pending} == {"EMP-5001", "EMP-5002"}
+    assert {x["emp_no"] for x in pending} == {"105001", "105002"}
     service.employee_request_approved(db, w.plant.id, [uuid.UUID(a["id"])])
     service.employee_request_dropped(db, w.plant.id, [uuid.UUID(b["id"])])  # sent back: not added
     assert client.get(w.p(f"/employees/{a['id']}"), headers=w.h(w.u_ct)).json()["pending_request_id"] is None
@@ -89,23 +89,23 @@ def test_new_employee_waits_for_approval_wf17(client: TestClient, w: World, db: 
 
 
 def test_list_filters_and_paging(client: TestClient, w: World) -> None:
-    for n in ("EMP-1003", "EMP-1001", "EMP-1002"):
+    for n in ("101003", "101001", "101002"):
         _new(client, w, n)
-    _new(client, w, "EMP-2001", name="Neha Gupta", category_id=str(w.ra))
+    _new(client, w, "102001", name="Neha Gupta", category_id=str(w.ra))
     h = w.h(w.u_ct)
     p1 = client.get(w.p("/employees"), params={"limit": 2}, headers=h).json()
-    assert [x["emp_no"] for x in p1["data"]] == ["EMP-1001", "EMP-1002"] and p1["page"]["has_more"]
+    assert [x["emp_no"] for x in p1["data"]] == ["101001", "101002"] and p1["page"]["has_more"]
     p2 = client.get(w.p("/employees"), params={"limit": 2, "cursor": p1["page"]["next_cursor"]}, headers=h).json()
-    assert [x["emp_no"] for x in p2["data"]] == ["EMP-1003", "EMP-2001"] and not p2["page"]["has_more"]
+    assert [x["emp_no"] for x in p2["data"]] == ["101003", "102001"] and not p2["page"]["has_more"]
     assert [x["emp_no"] for x in client.get(w.p("/employees"), params={"q": "neha"}, headers=h).json()["data"]] == [
-        "EMP-2001"
+        "102001"
     ]
     assert len(client.get(w.p("/employees"), params={"category_id": str(w.ra)}, headers=h).json()["data"]) == 1
-    assert len(client.get(w.p("/employees"), params={"emp_no": "emp-1002"}, headers=h).json()["data"]) == 1
+    assert len(client.get(w.p("/employees"), params={"emp_no": "101002"}, headers=h).json()["data"]) == 1
 
 
 def test_trainee_reads_only_self(client: TestClient, w: World) -> None:
-    a, b = _new(client, w, "EMP-6001").json(), _new(client, w, "EMP-6002").json()
+    a, b = _new(client, w, "106001").json(), _new(client, w, "106002").json()
     tok = encode_access(
         {"sub": a["id"], "plant_id": str(w.plant.id), "roles": ["self"], "shop_ids": [str(w.shop.id)], "emp": a["id"]},
         datetime.now(UTC),
@@ -217,7 +217,7 @@ def test_profile_and_photo(client: TestClient, w: World, db: Session) -> None:
             mobile="+91 90000",
             line="Line 1",
             supervisor_name="Suresh Pal",
-            supervisor_emp_no="EMP-7001",
+            supervisor_emp_no="107001",
             designation="Operator",
             attendance_pct=Decimal("92.50"),
             education=[{"level": "ITI", "subject": "Fitter", "place": "Govt ITI", "year": 2021, "score": "81%"}],
@@ -245,7 +245,7 @@ def test_profile_and_photo(client: TestClient, w: World, db: Session) -> None:
         "mobile": "+91 90000",
         "line": "Line 1",
         "supervisor_name": "Suresh Pal",
-        "supervisor_emp_no": "EMP-7001",
+        "supervisor_emp_no": "107001",
         "designation": "Operator",
         "attendance_pct": 92.5,
         "education": [{"level": "ITI", "subject": "Fitter", "place": "Govt ITI", "year": 2021, "score": "81%"}],
@@ -273,11 +273,11 @@ def test_profile_and_photo(client: TestClient, w: World, db: Session) -> None:
 
 
 def test_import_file(client: TestClient, w: World, db: Session, no_hook: None) -> None:
-    _new(client, w, "EMP-4101")
+    _new(client, w, "104101")
     h = w.h(w.u_sadmin)
     csv = (
-        "Employee ID,Name,Category,Shift\r\nEMP-4401,Rahul Sharma,FTE,A\r\n"
-        "EMP-4402,Meera Singh,Regular associate,b\r\nEMP-4101,Ajay Verma,FTE,B\r\n"
+        "Employee ID,Name,Category,Shift\r\n104401,Rahul Sharma,FTE,A\r\n"
+        "104402,Meera Singh,Regular associate,b\r\n104101,Ajay Verma,FTE,B\r\n"
     )
     r = client.post(
         w.p("/employee-imports"),
@@ -290,9 +290,9 @@ def test_import_file(client: TestClient, w: World, db: Session, no_hook: None) -
     assert (body["rows_total"], body["rows_added"], body["rows_replaced"]) == (3, 2, 1) and body["change"][
         "status"
     ] == "done"
-    ajay = client.get(w.p("/employees"), params={"emp_no": "EMP-4101"}, headers=h).json()["data"][0]
+    ajay = client.get(w.p("/employees"), params={"emp_no": "104101"}, headers=h).json()["data"][0]
     assert ajay["name"] == "Ajay Verma" and ajay["shift"] == "B" and ajay["source"] == "Upload"
-    bad = "Employee ID,Name,Category,Shift\r\nEMP-4501,X,NOPE,A\r\n"
+    bad = "Employee ID,Name,Category,Shift\r\n104501,X,NOPE,A\r\n"
     r = client.post(
         w.p("/employee-imports"),
         data={"shop_id": str(w.shop.id)},
@@ -300,6 +300,6 @@ def test_import_file(client: TestClient, w: World, db: Session, no_hook: None) -
         headers=h,
     )
     assert r.json()["rows_added"] == 0 and r.json()["errors"][0]["field"] == "Category"
-    assert client.get(w.p("/employees"), params={"emp_no": "EMP-4501"}, headers=h).json()["data"] == []
+    assert client.get(w.p("/employees"), params={"emp_no": "104501"}, headers=h).json()["data"] == []
     r = client.post(w.p("/employee-imports"), files={"file": ("p.csv", csv.encode(), "text/csv")}, headers=h)
     assert r.status_code == 422 and problem(r)["code"] == "validation-failed"

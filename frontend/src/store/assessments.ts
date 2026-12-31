@@ -43,7 +43,7 @@ export const blankAssessment = (shopId: string, code: string): Assessment => {
     id: `${shopId}:${code}`, code, shopId, name: "", categoryIds: [], mode: "marks", freq: "Monthly", count: 12,
     subtopics: [s1], groups: [{ id: uid("g"), name: "Group A", weight: 100, pass: 50, subIds: [s1.id] }], overallPass: 65, basis: "overall",
     // "evaluator" is the prototype's stand-in for the named evaluator; the server only knows real role codes.
-    points: [], evaluatorRole: !__LOCAL_DATA__ ? "" : "evaluator", approverRoles: ["tm"],
+    points: [], evaluatorRole: "", approverRoles: [],
   };
 };
 
@@ -280,7 +280,7 @@ function seed(): Pick<State, "docs" | "runs"> {
   ];
   const a: Assessment = {
     id: `${shopId}:AS-001`, code: "AS-001", shopId, name: "Monthly skill assessment", categoryIds: ["FTE"], mode: "marks", freq: "Monthly", count: 12,
-    subtopics: subs, groups, overallPass: 65, basis: "overall", points: [], evaluatorRole: "evaluator", approverRoles: ["tm"],
+    subtopics: subs, groups, overallPass: 65, basis: "overall", points: [], evaluatorRole: "evaluator", approverRoles: [],
   };
   const people = usePeople.getState().people.filter((p) => p.shopId === shopId).slice(0, 8);
   const today = new Date();

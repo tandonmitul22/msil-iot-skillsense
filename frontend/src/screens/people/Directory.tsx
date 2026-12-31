@@ -13,6 +13,7 @@ import { Button, EmptyState, Input } from "@/ui";
 import { HeadBar } from "@/ui/b";
 import { AddPerson, ImportDialog } from "./index";
 import { EmployeeProfile, Photo } from "./EmployeeProfile";
+import { HrCheck } from "./HrCheck";
 
 /** Employees: the list on the left, the picked person's digital profile on the right. */
 export default function Directory({ id }: { id?: string }) {
@@ -56,6 +57,7 @@ export default function Directory({ id }: { id?: string }) {
                 <Button size="sm" variant="ghost" title={`HR synced ${fmtAgo(lastSync)} ago`} onClick={() => usePeople.getState().sync()}><RefreshCw /> Sync{pending ? <span className="num text-warn">{pending}</span> : null}</Button>
               </div>
             )}
+            {can && <HrCheck />}
           </div>
           <ul className="stagger edge-fade-y min-h-0 flex-1 overflow-y-auto p-2">
             {list.map((p) => {

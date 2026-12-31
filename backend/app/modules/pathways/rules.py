@@ -81,7 +81,7 @@ def normalize_item(i: dict[str, Any]) -> dict[str, Any]:
     return {
         "training_id": str(i["training_id"]),
         "lane": i.get("lane") if i.get("lane") in LANE_LABEL else "C",
-        "req": i.get("req") if i.get("req") in ("Mandatory", "Optional", "Conditional") else "Mandatory",
+        "req": "Optional" if i.get("req") == "Conditional" else i.get("req") if i.get("req") in ("Mandatory", "Optional") else "Mandatory",
         "condition": i.get("condition") or None,
         "weightage": float(w) if w is not None else None,
         "duration_unit": unit,
@@ -131,11 +131,12 @@ class TrainingView:
     live_for_all: bool = False
     live_categories: tuple[str, ...] = ()
     reward_ids: tuple[str, ...] = ()
+    enterprise: bool = False  # "Enterprise training (required for everyone)" flag (E6)
 
 
 def default_lane(t: TrainingView) -> str:
     """A Enterprise · D Station · B for the Common head · C otherwise."""
-    if t.source == "Enterprise":
+    if t.source == "Enterprise" or t.enterprise:
         return "A"
     if t.has_stations:
         return "D"
@@ -299,8 +300,6 @@ def pathway_issues(
             continue
         if t.closed:
             out.append({"training_id": t.id, "msg": f"{t.name} was closed in Trainings. Remove it.", "block": True})
-        if i["req"] == "Conditional" and not str(i.get("condition") or "").strip():
-            out.append({"training_id": t.id, "msg": f"{t.name}: say when it applies", "block": True})
         if is_pending(t, cat):
             out.append(
                 {"training_id": t.id, "msg": f"{t.name} is new: it goes for approval with this pathway", "block": False}
@@ -352,9 +351,7 @@ def pathway_issues(
 
 def _item_desc(i: dict[str, Any]) -> list[tuple[str, str]]:
     req = (
-        f"Conditional: {i.get('condition') or ''}"
-        if i["req"] == "Conditional"
-        else "Compulsory"
+        "Compulsory"
         if i["req"] == "Mandatory"
         else i["req"]
     )

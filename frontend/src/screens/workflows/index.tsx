@@ -17,6 +17,7 @@ import { Avatar, Badge, Button, Checkbox, EmptyState, Input, Segmented, Select, 
 import { HeadBar, headBg, headTone } from "@/ui/b";
 import { Dialog, HoldButton } from "@/ui/overlay";
 import { MultiSelect } from "@/ui/MultiSelect";
+import { SaveState } from "@/ui/SaveState";
 import { FormatTile, Panel } from "../shared/bits";
 
 /* ---------- Workflows, built to be read at first glance ----------
@@ -470,7 +471,6 @@ function ResultPage({ id }: { id: string }) {
   useRosterVersion();
   const canW = useCan("workflows");
   const canT = useCan("trainings");
-  const central = useMe().roleIds.includes("central"); // only the central team changes corporate-locked trainings
   const [ask, setAsk] = useState<RQ | null>(null);
   const [wizard, setWizard] = useState(false);
   const [copy, setCopy] = useState(false);
@@ -478,7 +478,7 @@ function ResultPage({ id }: { id: string }) {
   if (!d || !t) return <Page crumbs={[{ label: "Workflows", to: "/workflows" }, { label: "Not found" }]}><EmptyState title="Training not found" /></Page>;
   const f = flowOf(t);
   const shopId = shopOf(id);
-  const locked = !(canW || canT) || (!!t.locked && !central);
+  const locked = !(canW || canT);
   const save = (nf: ResultFlow) => { if (!locked) useTrainings.getState().setWorkflow(id, (x) => withFlow(x, nf)); };
   const crumbs = [{ label: "Workflows", to: "/workflows" }, { label: t.name }];
   if (needsFlow(t)) return (
@@ -490,7 +490,7 @@ function ResultPage({ id }: { id: string }) {
   const issues = resultIssues(f, shopId);
   const q = R_Q.find((x) => x.key === ask);
   return (
-    <Page crumbs={crumbs} meta={<>{t.locked && <Badge><Lock /> Corporate locked</Badge>}</>}
+    <Page crumbs={crumbs} meta={<><SaveState /></>}
       actions={!locked && <>
         <Button variant="ghost" onClick={() => setCopy(true)}><GitBranch /> Use for other trainings</Button>
         {t.source !== "Enterprise" && <HoldButton variant="ghost" onDone={() => useTrainings.getState().setWorkflow(id, (x) => ({ ...x, flow: undefined }))} label="Remove this workflow"><Trash2 /> Remove</HoldButton>}
@@ -691,7 +691,7 @@ function SetupPage({ id }: { id: string }) {
   const q = qs.find((x) => x.key === ask);
   const save = (nw: MraWorkflow) => { if (can) useWorkflows.getState().save(id, nw); };
   return (
-    <Page crumbs={[{ label: "Workflows", to: back }, { label: single ? m.label : w.name || "New template" }]}
+    <Page crumbs={[{ label: "Workflows", to: back }, { label: single ? m.label : w.name || "New template" }]} meta={<SaveState />}
       actions={can && (single
         ? <HoldButton variant="ghost" onDone={() => { useWorkflows.getState().remove(id); navigate(back); }} label="Remove this workflow"><Trash2 /> Remove</HoldButton>
         : inUse.length ? <span className="flex items-center gap-2 font-semibold text-fg-2" title={inUse.join(", ")}><Lock className="size-4" /> Used by {inUse.length} training{inUse.length > 1 ? "s" : ""}</span>
@@ -713,9 +713,8 @@ function useShopTrainings() {
   const docs = useTrainings((s) => s.docs);
   const canW = useCan("workflows");
   const canT = useCan("trainings");
-  const central = useMe().roleIds.includes("central"); // only the central team changes corporate-locked trainings
   const rows = useMemo(() => Object.entries(docs).filter(([id]) => shopOf(id) === shopId).map(([id, d]) => ({ id, d, t: working(d)! })).filter((r) => r.t && !r.t.closed), [docs, shopId]);
-  return { shopId, rows: rows.map((r) => ({ ...r, locked: !(canW || canT) || (!!r.t.locked && !central), edit: (fn: (x: Training) => Training) => { if (!(canW || canT) || (r.t.locked && !central)) return; useTrainings.getState().setWorkflow(r.id, fn); } })) };
+  return { shopId, rows: rows.map((r) => ({ ...r, locked: !(canW || canT), edit: (fn: (x: Training) => Training) => { if (!(canW || canT)) return; useTrainings.getState().setWorkflow(r.id, fn); } })) };
 }
 type Row = ReturnType<typeof useShopTrainings>["rows"][number];
 function ByHead({ shopId, rows, empty, children, cols = 1, keepEmpty = false }: { shopId: string; rows: Row[]; empty: string; children: (r: Row) => React.ReactNode; cols?: 1 | 2; keepEmpty?: boolean }) {
@@ -772,7 +771,7 @@ function ResultsPerTraining() {
         {({ id, t }) => (
           <button type="button" onClick={() => navigate(`/workflows/training-${encodeURIComponent(id)}`)} aria-label={`Open the workflow of ${t.name}`} className="group flex w-full items-center gap-3 rounded-[18px] px-3 py-2.5 text-left hover:bg-subtle">
             <FormatTile format={t.format} />
-            <span className="flex min-w-0 flex-1 items-center gap-2"><span className="t-title truncate">{t.name}</span>{t.locked && <Lock className="size-3.5 shrink-0 text-fg-3" />}</span>
+            <span className="flex min-w-0 flex-1 items-center gap-2"><span className="t-title truncate">{t.name}</span></span>
             <ChevronRight className="size-5 shrink-0 text-fg-3" />
           </button>
         )}

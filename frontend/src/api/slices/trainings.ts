@@ -3,10 +3,11 @@
    The result workflow carries its retest steps, fail rule and step conditions (when / low) since W2-8. */
 
 import type { Format } from "@/data/org";
-import type { Criterion, EvalMethod, FailRule, FlowStep, MainHead, Material, MaterialVersion, PaperType, ResultFlow, Rules, Source, StepWhen, SubTopic, Training, TrainingTemplates } from "@/store/trainings";
+import type { Criterion, EvalMethod, ExpiryPlan, FailRule, FlowStep, MainHead, Material, MaterialVersion, PaperType, ResultFlow, Rules, Source, StepWhen, SubTopic, Training, TrainingTemplates } from "@/store/trainings";
 import type { Versioned } from "@/store/versioned";
 import { plantId } from "../auth";
-import { call, readAll, rememberEtag } from "../client";
+import { ApiError, call, readAll, refreshSession, rememberEtag } from "../client";
+import { accessStale, accessToken, hasSession } from "../tokens";
 import { API_BASE } from "../mode";
 import * as api from "../endpoints";
 import { categoryKeys, isUuid, outcomeKeys, realId, shopKeys, trainingKeys, UnknownIdError } from "../idmap";
@@ -22,6 +23,13 @@ const path = (id: string) => `/plants/${plantId()}/trainings/${trainingUuid(id)}
 // Main heads are per shop: the store keeps the head code ("common", "station"), the wire the head uuid.
 const heads = new Map<string, string>(); // "<shop>|<code>" -> uuid
 const headCode = new Map<string, string>(); // uuid -> code
+/** Store head code -> server uuid (any shop), for bodies such as a workflow's default_for.heads. */
+export const headUuidOf = (code: string): string | undefined => {
+  for (const [k, v] of heads) if (k.endsWith(`|${code}`)) return v;
+  return headCode.has(code) ? code : undefined;
+};
+/** Server uuid -> store head code. */
+export const headCodeOf = (uuid: string): string => headCode.get(uuid) ?? uuid;
 const headUuid = (shopId: string, code: string): string => {
   const hit = heads.get(`${shopId}|${code}`);
   if (hit || isUuid(code)) return hit ?? code;
@@ -37,6 +45,17 @@ const SOURCES: Source[] = ["Enterprise", "Shop", "Similar shop", "WIS engine", "
 const pick = <T extends string>(list: readonly T[], v: unknown, d: T): T => (list.includes(v as T) ? (v as T) : d);
 // The open objects of TrainingRules (refresher, expiry, expiry_plan, retrigger, api) carry the store's own shapes.
 const open = <T,>(v: Record<string, unknown> | null | undefined): T | undefined => (v ? (v as unknown as T) : undefined);
+/** Deskill rewards per pathway: the store keys them by category code with reward codes inside; the wire by uuids
+    (codes can change). Unknown ids pass as they are. */
+type Plan = ExpiryPlan | undefined;
+const mapRewards = (p: Plan, cat: (x: string) => string, rew: (x: string) => string): Plan => {
+  const r = p?.deskill?.rewards;
+  if (!p || !r) return p;
+  const safe = (f: (x: string) => string) => (x: string) => { try { return f(x); } catch { return x; } };
+  return { ...p, deskill: { ...p.deskill!, rewards: Object.fromEntries(Object.entries(r).map(([c, list]) => [safe(cat)(c), list.map(safe(rew))])) } };
+};
+const planOut = (p: Plan) => mapRewards(p, (c) => categoryKeys.toApi(c), (x) => outcomeKeys.toApi(x));
+const planIn = (p: Plan) => mapRewards(p, (c) => (isUuid(c) ? categoryKeys.fromApi(c) : c), (x) => (isUuid(x) ? outcomeKeys.fromApi(x) : x));
 
 const toRules = (r: S.TrainingRules): Rules => ({
   method: pick(METHODS, r.method, "Assessment"),
@@ -50,7 +69,7 @@ const toRules = (r: S.TrainingRules): Rules => ({
   refresher: open(r.refresher),
   refresherPaper: false,
   expiry: open(r.expiry),
-  expiryPlan: open(r.expiry_plan),
+  expiryPlan: planIn(open(r.expiry_plan)),
   retrigger: open(r.retrigger),
 });
 
@@ -104,7 +123,6 @@ const toTraining = (shopId: string, flow: S.ResultFlow | null | undefined) => (c
   templates: (c.templates ?? undefined) as TrainingTemplates | undefined,
   source: pick(SOURCES, c.source, "Shop"),
   sourceDetail: c.source_detail ?? undefined,
-  locked: c.locked || undefined,
   closed: c.closed || undefined,
   categories: (c.category_ids ?? []).map((x) => categoryKeys.fromApi(x)),
   minDays: c.min_days,
@@ -119,7 +137,8 @@ export const toTrainingDoc = (d: S.TrainingDocument): [string, Versioned<Trainin
   const id = `${shop}:${d.code}`;
   trainingKeys.set(id, d.id);
   rememberEtag(`/plants/${d.plant_id}/trainings/${d.id}`, d.meta.etag);
-  return [id, toVersioned(d, (c) => toTraining(shop, d.flow)({ ...c, code: c.code ?? d.code }))];
+  const copy = d.source_training_id ? { enterpriseCopy: true } : {};
+  return [id, toVersioned(d, (c) => ({ ...toTraining(shop, d.flow)({ ...c, code: c.code ?? d.code }), ...copy }))];
 };
 
 const toHead = (shopId: string) => (h: S.MainHead): MainHead => {
@@ -159,6 +178,41 @@ async function fillMaterials(p: string, docs: Record<string, Versioned<Training>
 /** The file of a slide version, from its server address (file_url). */
 export const slidesFile = (url: string): Promise<Blob> => call<Blob>("GET", url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url, { blob: true });
 
+/** Upload progress of one file: 0 to 100. */
+export type OnProgress = (pct: number) => void;
+/** POSTs a multipart form with upload progress (fetch has none, so XMLHttpRequest). `path` is under /api/v1.
+    The token is renewed first when stale, and once more on a 401. Errors come back as ApiError, like call(). */
+export async function sendFile<T>(path: string, fields: Record<string, Blob | string | undefined>, onProgress?: OnProgress): Promise<T> {
+  const form = new FormData();
+  for (const [k, v] of Object.entries(fields)) {
+    if (v instanceof File) form.append(k, v, v.name);
+    else if (v !== undefined) form.append(k, v);
+  }
+  const once = () => new Promise<{ status: number; text: string; type: string }>((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", API_BASE + path);
+    x.setRequestHeader("Accept", "application/json, application/problem+json");
+    const token = accessToken();
+    if (token) x.setRequestHeader("Authorization", `Bearer ${token}`);
+    x.upload.onprogress = (e) => e.lengthComputable && onProgress?.(Math.min(99, Math.round((e.loaded / e.total) * 100)));
+    x.onload = () => resolve({ status: x.status, text: x.responseText, type: x.getResponseHeader("Content-Type") ?? "" });
+    x.onerror = () => reject(new ApiError({ type: "https://skillsense.local/problems/network", title: "No connection", status: 0 } as S.Problem));
+    x.send(form);
+  });
+  if (accessStale() && hasSession()) await refreshSession();
+  onProgress?.(0);
+  let res = await once();
+  if (res.status === 401 && (await refreshSession())) res = await once();
+  if (res.status < 200 || res.status >= 300) {
+    let body: Partial<S.Problem> = {};
+    try { body = res.type.includes("json") ? JSON.parse(res.text) : {}; } catch { /* plain error */ }
+    const detail = typeof body.detail === "string" ? body.detail : undefined;
+    throw new ApiError({ type: body.type ?? "about:blank", title: body.title ?? `HTTP ${res.status}`, status: res.status, ...body, detail } as S.Problem);
+  }
+  onProgress?.(100);
+  return (res.text ? JSON.parse(res.text) : undefined) as T;
+}
+
 /* ---------- store to wire ---------- */
 
 const criterionBody = (c: Criterion, method?: EvalMethod): S.Criterion =>
@@ -189,7 +243,7 @@ export const contentBody = (t: Training): S.TrainingContent => ({
     result_basis: t.rules.resultBasis,
     refresher: asOpen(t.rules.refresher),
     expiry: asOpen(t.rules.expiry),
-    expiry_plan: asOpen(t.rules.expiryPlan),
+    expiry_plan: asOpen(planOut(t.rules.expiryPlan)),
     retrigger: asOpen(t.rules.retrigger),
     api: t.rules.method === "API" ? asOpen(t.rules.api) : null,
   },
@@ -200,7 +254,6 @@ export const contentBody = (t: Training): S.TrainingContent => ({
   material_version: t.material && !t.material.blob ? t.material.v : null,
   source: t.source,
   source_detail: t.sourceDetail ?? null,
-  locked: t.locked,
   closed: t.closed,
   refresher_of_id: t.refresherFor ? trainingUuid(t.refresherFor) : null,
 });
@@ -270,11 +323,12 @@ export const remoteTrainings = {
     });
   },
   /** Sends a slide file; the server makes it the draft's new slide version. `onDone` gets the stored version. */
-  uploadSlides(id: string, file: File, note?: string, onDone?: (m: Material) => void): void {
-    sendWrite(`Uploading ${file.name}`, () => api.uploadMaterial(plantId(), trainingUuid(id), { file, note }), {
+  uploadSlides(id: string, file: File, note?: string, onDone?: (m: Material) => void, onProgress?: OnProgress): void {
+    sendWrite(`Uploading ${file.name}`, () => sendFile<S.MaterialVersion>(`/plants/${plantId()}/trainings/${trainingUuid(id)}/materials`, { file, note }, onProgress), {
       ...reload,
       reloadOnDone: true,
       onDone: (res) => onDone?.({ ...toMaterialVersion(res), older: [] }),
+      onError: () => onProgress?.(-1), // -1: the upload stopped
     });
   },
   close(id: string): void {
@@ -291,10 +345,32 @@ export const remoteTrainings = {
   submit(ids: string[], reason: string): void {
     sendWrite("Sending for approval", () => api.submitTrainings(plantId(), { training_ids: ids.map(trainingUuid), reason }), { reload: RELOAD_MORE, reloadOnDone: true });
   },
-  setHeads(shopId: string, list: MainHead[]): void {
+  /** Remove one list section: `move` = training store id -> section code, or `removeTrainings`. Live trainings
+      that are removed get a Close change, sent for approval here. */
+  removeHead(shopId: string, headCode: string, move: Record<string, string>, removeTrainings: boolean, done?: () => void): void {
+    const hid = heads.get(`${shopId}|${headCode}`);
+    if (!hid) return;
+    const body = { move: Object.fromEntries(Object.entries(move).map(([t, h]) => [trainingUuid(t), heads.get(`${shopId}|${h}`) ?? h])), remove_trainings: removeTrainings };
+    sendWrite("Removing the list section", () => call<{ moved: number; deleted: number; closing: string[] }>("POST", `/plants/${plantId()}/shops/${shopKeys.toApi(shopId)}/main-heads/${hid}/remove`, { body }), {
+      reload: RELOAD_MORE,
+      reloadOnDone: true,
+      onDone: (res) => {
+        if (res.closing.length) sendWrite("Sending the closes for approval", () => api.submitTrainings(plantId(), { training_ids: res.closing, reason: "List section removed" }), { reload: RELOAD_MORE, reloadOnDone: true });
+        done?.();
+      },
+    });
+  },
+  /** `now`: send at once (a training made right after uses the new section), else coalesced while editing. */
+  setHeads(shopId: string, list: MainHead[], now?: boolean): void {
     sendWrite("Saving the list sections", () => api.setMainHeads(plantId(), shopKeys.toApi(shopId), {
       heads: list.map((h) => ({ id: heads.get(`${shopId}|${h.id}`) ?? null, code: h.id, name: h.name, station_based: h.stationBased, note: h.note ?? null })),
-    }), { ...reload, coalesce: `heads:${shopId}`, reloadOnDone: true });
+    }), {
+      ...reload,
+      ...(now ? {} : { coalesce: `heads:${shopId}` }),
+      reloadOnDone: true,
+      // Learn the new uuids before the next queued write (e.g. the training that uses the new section) is built.
+      onDone: (res) => res.forEach((h) => { const code = h.code ?? h.id; heads.set(`${shopId}|${code}`, h.id); headCode.set(h.id, code); }),
+    });
   },
   dismiss(shopId: string, sugId: string): void {
     sendWrite("Hiding the suggestion", () => api.dismissSuggestion(plantId(), shopKeys.toApi(shopId), { suggestion_id: sugId }));

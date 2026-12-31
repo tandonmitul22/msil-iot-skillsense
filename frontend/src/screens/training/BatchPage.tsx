@@ -16,6 +16,7 @@ import { OkNgChecks } from "./OkNgChecks";
 import { qText } from "@/store/content";
 import { Badge, Button, EmptyState, Input, Segmented, Stepper, Textarea } from "@/ui";
 import { QrView, testLink } from "../shared/QrView";
+import { batchTestCode } from "@/api/slices/exam";
 import { DayShell } from "../shared/ScheduleDays";
 import { CatBadge, HeadBar, StepBubble } from "@/ui/b";
 import { Dialog, HoldButton, Sheet } from "@/ui/overlay";
@@ -23,6 +24,8 @@ import { Field } from "../shared/bits";
 import { LimitPick } from "../shared/LimitPick";
 import { CatDots, SlidesViewer, batchFacts, evaluatorName, fmtDay, usePeopleById } from "./shared";
 import { DeskTest } from "./DeskTest";
+import { LiveTest, ServerDesk } from "./LiveTest";
+import { isApi } from "@/api/mode";
 import { ScheduleDialog } from "./DayPlan";
 import { openTestPaper } from "./PrintPaper";
 import { AttendanceDialog, MarksFiles } from "./ScoreFiles";
@@ -44,6 +47,8 @@ export default function BatchPage({ id }: { id: string }) {
   const [desk, setDesk] = useState(false);
   const [roster, setRoster] = useState(false);
   const [attendance, setAttendance] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [reason, setReason] = useState("");
   const me = useMe();
   usePapers((s) => s.docs); // the missing-paper alert goes once the paper is live
   if (!b) return <Page crumbs={[{ label: "Training Evaluator", to: "/training" }, { label: "Not found" }]}><EmptyState title="This batch does not exist" action={<Button onClick={() => navigate("/training")}>All batches</Button>} /></Page>;
@@ -56,7 +61,7 @@ export default function BatchPage({ id }: { id: string }) {
   const done: Record<Tab, boolean> = { plan: ["Test open", "Scoring", "Approval", "Done"].includes(b.status), test: ["Scoring", "Approval", "Done"].includes(b.status), results: ["Approval", "Done"].includes(b.status), approval: b.status === "Done" };
   // Teach, test and score belong to the batch's evaluator (or the conducting role, shop admin, central team).
   const run = canRun(b, me);
-  if (desk && run) return <DeskTest b={b} trainees={trainees} onExit={() => setDesk(false)} />;
+  if (desk && run) return isApi() ? <ServerDesk b={b} onExit={() => setDesk(false)} /> : <DeskTest b={b} trainees={trainees} onExit={() => setDesk(false)} />;
   // No paper yet (question bank or OK/NG paper): the alert stays, and the test cannot be opened.
   const paperGap = batchMissingPaper(b);
   // A short note under each step: which day is next, which test, how far marking and approval are.
@@ -78,7 +83,15 @@ export default function BatchPage({ id }: { id: string }) {
         {/* Opens the attendance sheet in the app; Download is inside it. */}
         {!noEval(t) && <Button variant="ghost" onClick={() => setAttendance(true)}><ClipboardList /> Attendance</Button>}
         <Button onClick={() => setRoster(true)}><Users /> Trainees {trainees.length}</Button>
+        {run && b.status === "Planned" && <HoldButton variant="ghost" onDone={() => { useEvaluation.getState().remove(b.id); navigate("/training"); }}>Delete batch</HoldButton>}
+        {run && b.status !== "Done" && b.status !== "Cancelled" && <Button variant="ghost" onClick={() => { setReason(""); setCancelling(true); }}>Cancel batch</Button>}
       </>}>
+      {cancelling && (
+        <Dialog open onClose={() => setCancelling(false)} width={440} title="Cancel this batch" description="The batch stops. Its people are free for another batch."
+          footer={<><Button variant="ghost" onClick={() => setCancelling(false)}>Keep batch</Button><Button variant="primary" disabled={!reason.trim()} onClick={() => { useEvaluation.getState().cancel(b.id, reason.trim()); setCancelling(false); }}><Check /> Cancel batch</Button></>}>
+          <Field label="Reason"><Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} /></Field>
+        </Dialog>
+      )}
       <div className="flex w-full flex-col gap-3">
         {/* The batch at a glance, as short labels. The schedule itself lives on the Teach step only. */}
         <div className="flex flex-wrap items-center gap-2 px-1">
@@ -93,9 +106,9 @@ export default function BatchPage({ id }: { id: string }) {
           {TABS.map((x, k) => (
             <Fragment key={x.id}>
               {k > 0 && <span aria-hidden className={cn("mx-3 h-[3px] min-w-6 flex-1 rounded-full", done[TABS[k - 1].id] ? "bg-ok" : "bg-line")} />}
-              <button type="button" disabled={x.id === "test" && !!paperGap} title={x.id === "test" && paperGap ? "Waiting for the paper" : undefined} onClick={() => setTab(x.id)} aria-current={cur === x.id ? "step" : undefined} className={cn("flex shrink-0 items-center gap-2.5 rounded-[18px] px-3 py-1.5 text-left enabled:hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-45", cur === x.id && "bg-primary-soft enabled:hover:bg-primary-soft")}>
+              <button type="button" disabled={x.id === "test" && !!paperGap && !noEval(t)} title={x.id === "test" && paperGap ? "Waiting for the paper" : undefined} onClick={() => setTab(x.id)} aria-current={cur === x.id ? "step" : undefined} className={cn("flex shrink-0 items-center gap-2.5 rounded-[18px] px-3 py-1.5 text-left enabled:hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-45", cur === x.id && "bg-primary-soft enabled:hover:bg-primary-soft")}>
                 <StepBubble n={k + 1} state={cur === x.id ? "current" : done[x.id] ? "done" : "todo"} />
-                <span><span className={cn("block text-[1.05em] font-bold", cur === x.id && "text-primary-text")}>{x.label}</span>{(x.id === "test" && paperGap ? "Waiting for the paper" : stepNote[x.id]) && <span className="t-meta block">{x.id === "test" && paperGap ? "Waiting for the paper" : stepNote[x.id]}</span>}</span>
+                <span><span className={cn("block text-[1.05em] font-bold", cur === x.id && "text-primary-text")}>{x.id === "test" && noEval(t) ? "Attendance" : x.label}</span>{(x.id === "test" && paperGap ? "Waiting for the paper" : stepNote[x.id]) && <span className="t-meta block">{x.id === "test" && paperGap ? "Waiting for the paper" : stepNote[x.id]}</span>}</span>
               </button>
             </Fragment>
           ))}
@@ -150,6 +163,8 @@ function PlanTab({ b, t, run, onSlides, onNext }: { b: Batch; t: Training; run: 
   const locked = !editable(b) || isOpen(b);
   const E = useEvaluation.getState();
   const [editing, setEditing] = useState(false);
+  // Issue 13: Teach Day N opens that day's sub-topics on their own, in schedule order.
+  const [teach, setTeach] = useState<number | null>(null);
   const countFor = (s: string) => (f.paper?.questions ?? []).filter((q) => q.subtopic === s).length;
   const toggle = (s: string) => E.update(b.id, (x) => ({ ...x, delivered: x.delivered.includes(s) ? x.delivered.filter((y) => y !== s) : [...x.delivered, s] }));
   const all = taughtOf(b, t).map((s) => s.title);
@@ -165,6 +180,7 @@ function PlanTab({ b, t, run, onSlides, onNext }: { b: Batch; t: Training; run: 
   const goLabel = noEval(t) ? "Mark attendance" : isOjt(t) ? "Go to station checks" : usesOkNg(t) ? "Go to OK/NG check" : "Go to test";
   const canEdit = run && !["Approval", "Done"].includes(b.status);
   const tickAll = () => E.update(b.id, (x) => ({ ...x, delivered: doneCount === all.length ? x.delivered.filter((s) => !all.includes(s)) : [...new Set([...x.delivered, ...all])] }));
+  if (teach !== null) return <TeachDay b={b} t={t} day={teach} locked={locked} onSlides={onSlides} onClose={() => setTeach(null)} />;
   return (
     <Panel tone="ok" title="Schedule" aside={<>
       {all.length > 0 && <span className="t-meta">{doneCount} of {all.length} sub-topics taught</span>}
@@ -186,6 +202,9 @@ function PlanTab({ b, t, run, onSlides, onNext }: { b: Batch; t: Training; run: 
           return (
             <DayShell key={d} index={i} last={d >= days.length} date={date} prevDate={i > 0 ? batchDay(b, d - 1) : undefined} state={done ? "done" : now ? "now" : "todo"} label={`Day ${d}`}>
               <>
+                  {now && !locked && !preFirst && list.length > 0 && (
+                    <div className="flex"><Button variant="primary" onClick={() => setTeach(d)}><Presentation /> {b.days > 1 ? `Teach Day ${d}` : "Teach"}</Button></div>
+                  )}
                   {list.map((s) => {
                     const on = b.delivered.includes(s.title);
                     const parts = b.days > 1 ? topicDays(b, s.title) : [];
@@ -229,6 +248,40 @@ function PlanTab({ b, t, run, onSlides, onNext }: { b: Batch; t: Training; run: 
       </ol>
       {taughtOf(b, t).length === 0 && <p className="text-fg-3">This training has no sub-topics{usesPaper(t) ? ", so the whole paper is used" : ""}.</p>}
       {editing && <ScheduleDialog b={b} t={t} onClose={() => setEditing(false)} />}
+    </Panel>
+  );
+}
+
+/** Issue 13: one day of teaching. That day's sub-topics in schedule order (a sub-topic over several days shows its
+    part), Present slides, a tick per sub-topic, and "Day N taught" to tick them all and go back to the schedule. */
+function TeachDay({ b, t, day, locked, onSlides, onClose }: { b: Batch; t: Training; day: number; locked: boolean; onSlides: () => void; onClose: () => void }) {
+  const E = useEvaluation.getState();
+  const list = topicsOnDay(b, t, day);
+  const titles = list.map((s) => s.title);
+  const left = titles.filter((s) => !b.delivered.includes(s));
+  const toggle = (s: string) => E.update(b.id, (x) => ({ ...x, delivered: x.delivered.includes(s) ? x.delivered.filter((y) => y !== s) : [...x.delivered, s] }));
+  const finish = () => { if (left.length) E.update(b.id, (x) => ({ ...x, delivered: [...new Set([...x.delivered, ...titles])] })); toast(`${b.days > 1 ? `Day ${day}` : "Teaching"} marked taught`, { tone: "ok" }); onClose(); };
+  return (
+    <Panel tone="ok" title={b.days > 1 ? `Day ${day} · ${fmtDay(batchDay(b, day))}` : "Teach"} aside={<>
+      <Button size="sm" onClick={onSlides}><Presentation /> Present slides</Button>
+      <Button size="sm" variant="ghost" onClick={onClose}><ChevronLeft /> Back to the schedule</Button>
+    </>}>
+      <ol className="flex flex-col gap-2">
+        {list.map((s, k) => {
+          const on = b.delivered.includes(s.title);
+          const parts = b.days > 1 ? topicDays(b, s.title) : [];
+          return (
+            <li key={s.id}>
+              <button type="button" aria-pressed={on} disabled={locked} onClick={() => toggle(s.title)} className={cn("flex w-full items-center gap-4 rounded-[16px] bg-subtle px-4 py-4 text-left enabled:hover:bg-hover", on && "bg-ok-soft enabled:hover:bg-ok-soft")}>
+                <span className="num grid size-9 shrink-0 place-items-center rounded-full bg-surface font-bold shadow-card">{k + 1}</span>
+                <span className="min-w-0 flex-1"><span className="block text-[1.25em] font-bold">{s.title}</span>{parts.length > 1 && <span className="t-meta">Part {parts.indexOf(day) + 1} of {parts.length}</span>}</span>
+                <span className={cn("grid size-7 shrink-0 place-items-center rounded-[8px] shadow-[inset_0_0_0_2px_var(--line-strong)]", on && "bg-ok text-white shadow-none")}>{on && <Check className="size-4" strokeWidth={3} />}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+      {!locked && <div className="flex justify-end"><Button variant="primary" size="lg" onClick={finish}><Check /> {b.days > 1 ? `Day ${day} taught` : "All taught"}</Button></div>}
     </Panel>
   );
 }
@@ -279,8 +332,7 @@ function TestTab({ b, t, trainees, onDesk, onPlan, onClosed }: { b: Batch; t: Tr
     const mode = modes.some((s) => s.id === share) ? share : modes[0].id;
     const open = () => {
       E.openTest(b.id, mode, limit);
-      // A test taken in the app opens the test monitor: time left and who has submitted.
-      if (mode === "devices" || mode === "desk") navigate(`/training/monitor/batch/${encodeURIComponent(b.id)}`);
+      // A test taken in the app stays here: the open Test tab is the live test (attendance, start, who submitted).
       if (mode === "paper") openTestPaper(b, t, "print", preNext, limit);
       if (mode === "screen") openTestPaper(b, t, "screen", preNext, limit);
       // A post-test on paper / the screen goes straight to marking; a pre-test's marks are entered here, then teaching starts.
@@ -312,6 +364,8 @@ function TestTab({ b, t, trainees, onDesk, onPlan, onClosed }: { b: Batch; t: Tr
   // A pre-test on paper or on the screen: the evaluator marks the papers with the answer key and types each score.
   if (b.status === "Pre-test open" && isManualMode(b.share)) return <ManualResults b={b} t={t} trainees={trainees} pre onClosed={() => onClosed(true)} />;
   const close = () => { const pre = b.status === "Pre-test open"; E.closeTest(b.id); onClosed(pre); };
+  // Issue 42 (api): phones or this desktop run on the server: attendance, start, live list, auto close.
+  if (isApi() && (b.share === "devices" || b.share === "desk")) return <LiveTest b={b} t={t} onDesk={onDesk} onClose={close} onClosed={onClosed} />;
   const state = (p: Employee) => {
     const a = b.attempts[p.id];
     if (!a) return { label: "Not joined", tone: "text-fg-3", icon: CircleDashed };
@@ -323,13 +377,12 @@ function TestTab({ b, t, trainees, onDesk, onPlan, onClosed }: { b: Batch; t: Tr
       <Panel title={b.status === "Pre-test open" ? "Pre-test is open" : "Test is open"}>
         {b.share === "devices" ? (
           <div className="flex flex-col items-center gap-2 rounded-[18px] bg-subtle p-4">
-            <QrView value={testLink(`${b.id.slice(-2)}${String(b.employeeIds.length).padStart(2, "0")}`)} size={260} />
+            <QrView value={testLink(batchTestCode(b.id, b.employeeIds.length))} size={260} />
             <span className="t-label">Test code</span>
-            <span className="num text-[2.2em] tracking-[0.3em]">{b.id.slice(-2)}{String(b.employeeIds.length).padStart(2, "0")}</span>
+            <span className="num text-[2.2em] tracking-[0.3em]">{batchTestCode(b.id, b.employeeIds.length)}</span>
           </div>
         ) : <div className="flex items-center gap-3 rounded-[18px] bg-subtle p-4"><Monitor className="size-8 text-fg-3" /><span className="font-semibold">Trainees take it here, one at a time.</span></div>}
         {b.limit && <p className="t-meta">Time limit: {b.limit.min} minutes each{b.share === "desk" ? ", counted from the first question" : ""}.</p>}
-        <Button variant="primary" onClick={() => navigate(`/training/monitor/batch/${encodeURIComponent(b.id)}`)}><Monitor /> Open test monitor</Button>
         <Button variant="secondary" onClick={onDesk}><Monitor /> Take it on this desktop</Button>
         {__LOCAL_DATA__ && <Button variant="ai" onClick={() => E.simulateAll(b.id)}><Sparkles /> Simulate answers (prototype)</Button>}
       </Panel>
@@ -466,7 +519,10 @@ function ResultsTab({ b, t, trainees, run, onSent }: { b: Batch; t: Training; tr
   const sheetFor = (id: string) => !isOjt(t) && !usesOkNg(t) && !noEval(t) && (scoring || !!b.attempts[id] || b.manual?.[id] !== undefined);
   const rows = trainees.map((p) => ({ p, s: scoring ? scoreOf(b, p.id) : finalScoreOf(b, p.id), pre: scoreOf(b, p.id, true) }));
   const more = scoring && testsOf(b).indexOf(cur!) < testsOf(b).length - 1;
-  const passed = rows.filter((r) => r.s?.pass).length, failed = rows.filter((r) => r.s?.pass === false).length, toScore = rows.filter((r) => r.s && r.s.pending > 0).length, absent = rows.filter((r) => !r.s).length;
+  const passed = rows.filter((r) => r.s?.pass).length, failed = rows.filter((r) => r.s?.pass === false).length, toScore = rows.filter((r) => r.s && r.s.pending > 0).length;
+  // Issue 42: marked present but nothing submitted = 0, "Not submitted"; never absent, never moved as an absentee.
+  const notSub = (id: string) => scoring && !!b.present?.[id];
+  const absent = rows.filter((r) => !r.s && !notSub(r.p.id)).length, unsent = rows.filter((r) => !r.s && notSub(r.p.id)).length;
   const gains = rows.filter((r) => r.s && r.pre).map((r) => r.s!.pct - r.pre!.pct);
   const gain = gains.length ? Math.round(gains.reduce((a, c) => a + c, 0) / gains.length) : null;
   // Written questions differ per trainee when the paper draws from a bank.
@@ -485,7 +541,7 @@ function ResultsTab({ b, t, trainees, run, onSent }: { b: Batch; t: Training; tr
       {summary}
       {scoring && isManualMode(b.share) && <p className="flex items-center gap-2 rounded-[14px] bg-info-soft px-3 py-2 text-info"><Pencil className="size-4" />Given {b.share === "paper" ? "on paper" : "on the screen"}: type each trainee's marks, or upload them from Excel.</p>}
       <div className="flex flex-wrap gap-2">
-        <Badge tone="ok">{passed} passed</Badge>{failed > 0 && <Badge tone="bad">{failed} not yet</Badge>}{toScore > 0 && <Badge tone="warn">{toScore} to mark</Badge>}{absent > 0 && <Badge>{absent} absent</Badge>}
+        <Badge tone="ok">{passed} passed</Badge>{failed > 0 && <Badge tone="bad">{failed} not yet</Badge>}{toScore > 0 && <Badge tone="warn">{toScore} to mark</Badge>}{unsent > 0 && <Badge tone="bad">{unsent} not submitted</Badge>}{absent > 0 && <Badge>{absent} absent</Badge>}
         {gain !== null && <Badge tone="primary">{gain >= 0 ? "+" : ""}{gain} points from pre-test</Badge>}
         <span className="t-meta">{b.paper ? `Paper v${b.paper.version} (fixed when the test opened) · ` : ""}Pass mark {passMark(t, f.paper)}%{f.paper?.groups.length ? ` and every group's own mark (${f.paper.groups.map((g) => `${g.name} ${g.pass}%`).join(", ")})` : ""}</span>
       </div>
@@ -493,7 +549,7 @@ function ResultsTab({ b, t, trainees, run, onSent }: { b: Batch; t: Training; tr
       {absent > 0 && !multi && !isManualMode(b.share) && (
         <div className="flex items-center gap-3 rounded-[14px] bg-warn-soft px-3 py-2.5">
           <UserX className="size-5 text-warn" />
-          <span className="min-w-0 flex-1"><b>{plural(absent, "person", "people")} absent</b><span className="t-meta block truncate">{rows.filter((r) => !r.s).map((r) => r.p.name).join(", ")}: no test result</span></span>
+          <span className="min-w-0 flex-1"><b>{plural(absent, "person", "people")} absent</b><span className="t-meta block truncate">{rows.filter((r) => !r.s && !notSub(r.p.id)).map((r) => r.p.name).join(", ")}: no test result</span></span>
           <Button disabled={!run} onClick={() => setMoving(true)}><Plus /> Move {absent === 1 ? "the absentee" : `all ${absent} absentees`} to a new batch</Button>
         </div>
       )}
@@ -519,8 +575,10 @@ function ResultsTab({ b, t, trainees, run, onSent }: { b: Batch; t: Training; tr
                 {isOjt(t) && b.checks?.[p.id] && <NgSteps b={b} empId={p.id} />}
                 {s?.pass === false && missesOf(t, s.subs).length > 0 && <span className="t-meta max-w-[260px] truncate text-bad" title={`Not yet: ${missText(missesOf(t, s.subs))}`}>Not yet: {missLabel(missesOf(t, s.subs))}</span>}
                 <span className="w-28 text-right">{!s ? null : toMark > 0 ? <Badge tone="warn">{toMark} to mark</Badge> : mine.length > 0 && b.attempts[p.id] ? <span className="t-meta">All marked</span> : null}</span>
+                {/* B2.6: marks got of the paper's total (server score). */}
+                {b.attempts[p.id]?.seeded?.marksTotal ? <span className="t-meta num w-20 text-right">{b.attempts[p.id]!.seeded!.marksGot ?? 0} / {b.attempts[p.id]!.seeded!.marksTotal} marks</span> : null}
                 <span className="num w-14 text-right text-[1.25em]">{s ? `${s.pct}%` : "–"}</span>
-                <span className="w-24">{!s ? <Badge>Absent</Badge> : s.pass === null ? (toMark ? null : <Badge tone="warn">To score</Badge>) : s.pass ? <Badge tone="ok">Pass</Badge> : <Badge tone="bad">Not yet</Badge>}</span>
+                <span className="w-24">{!s ? (notSub(p.id) ? <Badge tone="bad">Not submitted</Badge> : <Badge>Absent</Badge>) : s.pass === null ? (toMark ? null : <Badge tone="warn">To score</Badge>) : s.pass ? <Badge tone="ok">Pass</Badge> : <Badge tone="bad">Not yet</Badge>}</span>
                 {sheet ? <ChevronRight className="size-5 shrink-0 text-fg-3" /> : <span className="w-5" />}
               </button>
             </li>
@@ -604,7 +662,7 @@ function AnswerSheet({ b, t, trainees, empId, canMark, typed, onMove, onClose }:
   const go = (k: number) => { const n = trainees[(i + k + trainees.length) % trainees.length]; if (n) onMove(n.id); };
   return (
     <Sheet open onClose={onClose} width={880} icon={<ClipboardList className="size-5" />} title={p.name} subtitle={`${p.empId}${testsOf(b).length > 1 ? ` · ${testLabel(b)}` : ""}`}
-      actions={<span className="flex items-center gap-2"><span className="num text-[1.5em] font-bold">{s ? `${s.pct}%` : "–"}</span>{!s ? <Badge>Absent</Badge> : s.pass === null ? <Badge tone="warn">{left} to mark</Badge> : s.pass ? <Badge tone="ok">Pass</Badge> : <Badge tone="bad">Not yet</Badge>}</span>}
+      actions={<span className="flex items-center gap-2"><span className="num text-[1.5em] font-bold">{s ? `${s.pct}%` : "–"}</span>{!s ? (b.present?.[empId] ? <Badge tone="bad">Not submitted</Badge> : <Badge>Absent</Badge>) : s.pass === null ? <Badge tone="warn">{left} to mark</Badge> : s.pass ? <Badge tone="ok">Pass</Badge> : <Badge tone="bad">Not yet</Badge>}</span>}
       footer={<>
         <Button variant="ghost" disabled={trainees.length < 2} onClick={() => go(-1)}><ChevronLeft /> Previous</Button>
         <span className="flex-1" />
@@ -614,8 +672,9 @@ function AnswerSheet({ b, t, trainees, empId, canMark, typed, onMove, onClose }:
         {/* Absent: set by hand (also for someone who opened the test). It counts 0 and shows absent in the attendance sheet. */}
         <div className="flex flex-wrap items-center gap-3 rounded-[16px] bg-subtle px-4 py-3">
           <UserX className="size-5 text-fg-3" />
-          <span className="flex-1 font-semibold">{absent ? "Marked absent. Counts 0." : !at && !manual ? "Did not take the test." : "Present"}</span>
-          {canMark && <Button size="sm" variant={absent ? "primary" : "ghost"} onClick={() => E.setManual(b.id, empId, absent ? undefined : -1)}>{absent ? <><Undo2 /> Not absent</> : <><UserX /> Mark absent</>}</Button>}
+          <span className="flex-1 font-semibold">{absent ? "Marked absent. Counts 0." : at?.status === "Submitted" ? "Submitted the test" : b.present?.[empId] ? "Present, did not submit. Counts 0." : !at && !manual ? "Did not take the test." : "Present"}</span>
+          {/* Issue 38: someone who submitted, or whom the evaluator marked present, is never absent. */}
+          {canMark && at?.status !== "Submitted" && !b.present?.[empId] && <Button size="sm" variant={absent ? "primary" : "ghost"} onClick={() => E.setManual(b.id, empId, absent ? undefined : -1)}>{absent ? <><Undo2 /> Not absent</> : <><UserX /> Mark absent</>}</Button>}
         </div>
         {!absent && manual && (
           <section className="flex flex-col gap-2">
@@ -736,6 +795,8 @@ function Roster({ open, onClose, b, trainees, catName, run }: { open: boolean; o
   const [q, setQ] = useState("");
   const E = useEvaluation.getState();
   const can = run && (b.status === "Planned" || b.status === "Training");
+  // Issue 23: a person can leave a started batch too, until scoring. Their past attendance and test stay in history.
+  const canRemove = run && !["Scoring", "Approval", "Done", "Cancelled"].includes(b.status);
   // A refresher training's batch: people who passed the main training and whose refresher is due.
   const mainId = trainingById(b.trainingId)?.refresherFor;
   const able = mainId ? people.filter((p) => p.shopId === b.shopId && !p.pending && !refresherReason(p, mainId, batches, results)) : eligibleFor(people, batches, results, b.shopId, b.trainingId).map((x) => x.e);
@@ -746,7 +807,7 @@ function Roster({ open, onClose, b, trainees, catName, run }: { open: boolean; o
   return (
     <Sheet open={open} onClose={onClose} width={540} icon={<Users className="size-5" />} title={`Trainees · ${trainees.length}`} subtitle={can ? "Add or remove people before the test." : !run ? "Only the batch's evaluator can change the list." : "The test has started, so the list is fixed."}>
       <ul className="flex flex-col gap-1.5">
-        {trainees.map((p) => <Row key={p.id} p={p}>{can && <HoldButton size="icon-sm" variant="ghost" label={`Remove ${p.name}`} onDone={() => E.removePerson(b.id, p.id)}><Trash2 /></HoldButton>}</Row>)}
+        {trainees.map((p) => <Row key={p.id} p={p}>{canRemove && <HoldButton size="icon-sm" variant="ghost" label={`Remove ${p.name}`} onDone={() => E.removePerson(b.id, p.id)}><Trash2 /></HoldButton>}</Row>)}
       </ul>
       {can && (
         <>

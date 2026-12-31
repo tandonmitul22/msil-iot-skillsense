@@ -44,6 +44,7 @@ class Plant(Audit, Base):
     # 0011: Stations training codes; NULL = the settings default (org.service.station_codes).
     station_maru_code: Mapped[str | None] = mapped_column(Text)
     station_ojt_code: Mapped[str | None] = mapped_column(Text)
+    hr_id: Mapped[int | None] = mapped_column(Integer)  # the HR system's plant number (0016)
 
 
 class Shop(PlantScoped, Base):
@@ -54,6 +55,7 @@ class Shop(PlantScoped, Base):
     group_name: Mapped[str] = mapped_column(Text)
     vertical: Mapped[str] = mapped_column(Text)
     short_name: Mapped[str] = mapped_column(Text, default="")
+    hr_id: Mapped[int | None] = mapped_column(Integer)  # the HR system's shop number (0016)
 
 
 class Role(PlantScoped, SoftDelete, Base):
@@ -62,6 +64,7 @@ class Role(PlantScoped, SoftDelete, Base):
     code: Mapped[str] = mapped_column(Text)
     name: Mapped[str] = mapped_column(Text)
     scope: Mapped[str] = mapped_column(Text)
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(UUIDT, ForeignKey("role.id", ondelete="SET NULL"))
 
 
 class RolePermission(PlantScoped, Base):

@@ -10,7 +10,7 @@ import { MARU_QUESTIONS } from "@/data/stationFiles";
 import { useAssessments, type Assessment } from "./assessments";
 import { blankPaper, blankQuestion, checklistIssues, copyPaper, newGroup, paperDiff, paperIssues, type PaperDoc, type Question } from "./content";
 import { categoryById, holders, stationByCode, useMasters, useMyCaps } from "./masters";
-import { needsPaper, registerPaperHook, seedRaRequest, usePathways, viewItems, type PathwayItem, type Scope } from "./pathways";
+import { needsPaper, newItem, registerPaperHook, scopeFor, seedRaRequest, usePathways, viewItems, type PathwayItem, type Scope } from "./pathways";
 import { isOjt, paperSteps, paperLang, paperTypeOf, refresherTrainingOf, trainingById, useTrainings, type Rules, type Training } from "./trainings";
 import { discardDraft, docState, editDoc, markApproved, markSentBack, markSubmitted, markWithdrawn, newDoc, restoreDraft, stateBadge, type Versioned } from "./versioned";
 import { isApi } from "@/api/mode";
@@ -302,6 +302,13 @@ export const usePaperRows = (shopId: string): PaperRow[] => {
         u.live = u.live || !!pd.live;
         uses.set(i.trainingId, u);
       });
+    });
+    // A training that is in no pathway yet still needs its paper (it is listed with no category).
+    const shop = shopById(shopId);
+    if (shop) Object.keys(tr).forEach((tid) => {
+      if (uses.has(tid) || !tid.startsWith(`${shopId}:`)) return;
+      const t = trainingById(tid);
+      if (t && !t.closed && !t.refresherFor) uses.set(tid, { item: newItem(t, "A"), scope: scopeFor(shop, ""), cats: [], live: true });
     });
     const out: PaperRow[] = [];
     // A refresher training (a training of its own since 24 Dec) needs its own paper: listed next to its main training.

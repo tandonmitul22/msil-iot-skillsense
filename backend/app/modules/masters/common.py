@@ -128,6 +128,10 @@ def has_cap(session: Session, user: CurrentUser, plant_id: uuid.UUID, caps: Sequ
 
 
 def require_caps(session: Session, user: CurrentUser, plant_id: uuid.UUID, *caps: str) -> None:
+    from app.core import fnstate
+
+    if fnstate.granted():
+        return
     if not has_cap(session, user, plant_id, caps):
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "forbidden", "detail": "capability missing"})
 

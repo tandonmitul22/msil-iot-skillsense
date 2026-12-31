@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { DndContext, PointerSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
-import { Award, CalendarClock, Lock, Plus, RefreshCw } from "lucide-react";
+import { Award, CalendarClock, Plus, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { getZoom } from "@/lib/scale";
 import { DAYS_PER_MONTH, DAYS_PER_WEEK, HOURS_PER_DAY, dayLoad, type ViewItem } from "@/store/pathways";
@@ -144,7 +144,6 @@ function Card({ item, n, selected, onSelect, onKey, locked, bar }: { item: ViewI
       <span className="flex min-w-0 flex-1 items-center gap-1.5">
         {n && <span className="num grid size-5 shrink-0 place-items-center rounded-full bg-subtle text-[12px] text-fg-2">{n}</span>}
         <span className="min-w-0 flex-1 truncate font-bold">{t.name}</span>
-        {t.locked && <Lock className="size-3.5 shrink-0 text-fg-3" />}
       </span>
       <span className="flex items-center gap-1.5 text-[0.8em] font-semibold text-fg-3">
         <span className="num">{item.span > 1 ? `${item.span} days` : t.hours < 1 ? `${Math.round(t.hours * 60)} min` : `${t.hours} h`}</span>

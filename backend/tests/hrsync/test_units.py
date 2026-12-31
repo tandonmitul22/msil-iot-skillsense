@@ -43,8 +43,8 @@ def test_column_map_rejects_bad_maps(raw: dict[str, str]) -> None:
 
 def test_to_logical_renames_case_insensitively_and_drops_the_rest() -> None:
     cmap = hr_sync.column_map({"emp_no": "PERNR", "name": "ENAME"})
-    row = {"pernr": "E-1", "ENAME": "Test", "Plant_Code": "PA", "emp_no": "ignored", "secret": "x"}
-    assert hr_sync.to_logical(row, cmap) == {"emp_no": "E-1", "name": "Test", "plant_code": "PA"}
+    row = {"pernr": "300001", "ENAME": "Test", "Plant_Code": "PA", "emp_no": "ignored", "secret": "x"}
+    assert hr_sync.to_logical(row, cmap) == {"emp_no": "300001", "name": "Test", "plant_code": "PA"}
 
 
 # ---------------------------------------------------------------- delta window and watermark
@@ -105,7 +105,7 @@ def test_sample_is_200_masked_rows() -> None:
     assert len(rows) == 200
     assert set(rows[0]) == set(hr_sync.FEED_COLUMNS)
     assert all(re.fullmatch(r"Test Person \d{3}", r["name"]) for r in rows)
-    assert all(re.fullmatch(r"HR-\d{4}", r["emp_no"]) for r in rows)
+    assert all(re.fullmatch(r"2\d{5}", r["emp_no"]) for r in rows)
     assert all(re.fullmatch(r"\d{4}", r["mobile_last4"]) for r in rows)
     assert {r["plant_code"] for r in rows} == {"PA"}
     assert sum(r["status"] == "left" for r in rows) == 6
@@ -117,19 +117,19 @@ def test_read_csv_filters_plant_and_delta() -> None:
     since = datetime(2026, 12, 28, 8, 30, tzinfo=IST)
     recent = hr_sync.read_csv(SAMPLE, "PA", since=since)
     assert [r["emp_no"] for r in recent] == [
-        "HR-0002",
-        "HR-0009",
-        "HR-0020",
-        "HR-0045",
-        "HR-0101",
-        "HR-0160",
-        "HR-0199",
+        "200002",
+        "200009",
+        "200020",
+        "200045",
+        "200101",
+        "200160",
+        "200199",
     ]
     assert recent[0]["left_on"] is None  # blank cell
 
 
 def test_read_csv_applies_the_column_map(tmp_path: Path) -> None:
     src = tmp_path / "hr.csv"
-    src.write_text("WERKS,PERNR,ENAME\nPA,HR-9001,Test Person 901\nPB,HR-9002,Test Person 902\n", encoding="utf-8")
+    src.write_text("WERKS,PERNR,ENAME\nPA,209001,Test Person 901\nPB,209002,Test Person 902\n", encoding="utf-8")
     cmap = hr_sync.column_map({"plant_code": "WERKS", "emp_no": "PERNR", "name": "ENAME"})
-    assert hr_sync.read_csv(src, "PA", cmap) == [{"plant_code": "PA", "emp_no": "HR-9001", "name": "Test Person 901"}]
+    assert hr_sync.read_csv(src, "PA", cmap) == [{"plant_code": "PA", "emp_no": "209001", "name": "Test Person 901"}]

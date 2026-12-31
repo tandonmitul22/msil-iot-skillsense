@@ -152,7 +152,7 @@ def test_pathway_issues() -> None:
     msgs = {(i["msg"], i["block"]) for i in pathway_issues(d, views, {"L3": 3, "L2": 2})}
     assert ("x no longer exists in Trainings", True) in msgs
     assert ("C was closed in Trainings. Remove it.", True) in msgs
-    assert ("N: say when it applies", True) in msgs
+    assert not any("say when it applies" in m for m, _ in msgs)  # no Conditional any more (issue 16)
     assert ("N is new: it goes for approval with this pathway", False) in msgs
     assert ("Weightage adds up to 60%, not 100%", False) in msgs
     assert ("Stage 2: pick who decides", True) in msgs

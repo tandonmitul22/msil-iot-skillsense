@@ -519,7 +519,7 @@ def test_rt03d_after_the_last_round_the_manager_decides() -> None:
         past("divya", 0, False, {"Clamp": 0}, rnd=2, on=D1 + timedelta(days=9)),
     ]
     due = {d.employee_id: d for d in rl.retrain_due_of(rs, {"t1": t}, set())}
-    assert due["divya"].last and due["divya"].decide_role == "mgr" and due["divya"].round == 3
+    assert due["divya"].last and due["divya"].decide_role is None and due["divya"].round == 3
     stop = training(flow=rl.ResultFlow(on_fail=rl.FailRule(after="stop")))
     assert "divya" not in {d.employee_id for d in rl.retrain_due_of(rs, {"t1": stop}, set())}
     whole = training(flow=rl.ResultFlow(on_fail=rl.FailRule(after="whole")))

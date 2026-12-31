@@ -20,7 +20,7 @@ export { busy, run } from "../remote";
 /* ---------- wire to store ---------- */
 
 const STATUS: Record<S.Batch["status"], BatchStatus> = {
-  planned: "Planned", pre_test_open: "Pre-test open", training: "Training", test_open: "Test open", scoring: "Scoring", approval: "Approval", done: "Done",
+  planned: "Planned", pre_test_open: "Pre-test open", training: "Training", test_open: "Test open", scoring: "Scoring", approval: "Approval", done: "Done", cancelled: "Cancelled",
 };
 const per = <T,>(members: S.BatchMember[], pick: (m: S.BatchMember) => T | null | undefined): Record<string, T> | undefined => {
   const out: Record<string, T> = {};
@@ -35,6 +35,7 @@ const toTaken = (t: S.TakenTest): TakenTest => ({
   at: t.at,
   mode: t.share_mode ?? "devices",
   limitMin: t.limit_min ?? undefined,
+  presentIds: t.present_ids ?? undefined,
   scores: Object.fromEntries(t.scores.map((s) => [s.employee_id, { pct: s.pct, subs: s.subs ?? {}, absent: s.absent, edited: s.edited }])),
 });
 const toStep = (s: S.ResultApprovalStep): ApprovalStep => ({
@@ -56,7 +57,11 @@ const toStep = (s: S.ResultApprovalStep): ApprovalStep => ({
 export const toBatch = (b: S.Batch): Batch => {
   keepSession(batchSessionKey(b.id), b.open_session_id);
   b.members.forEach((m) => keepAttempt(batchSessionKey(b.id), m.employee_id, m.attempt_id));
-  const attempts: Record<string, Attempt> = per(b.members, (m) => (m.attempt_status ? { status: m.attempt_status === "submitted" ? "Submitted" : "Answering", answers: {} } as Attempt : null)) ?? {};
+  // Issue 38: a submitted attempt carries the server's score (seeded), so it scores the same after a reload or Close test.
+  const attempts: Record<string, Attempt> = per(b.members, (m) => (m.attempt_status ? {
+    status: m.attempt_status === "submitted" ? "Submitted" : "Answering", answers: {},
+    seeded: m.attempt_status === "submitted" && m.auto_score ? { pct: m.auto_score.pct, subs: m.auto_score.subs ?? {}, pending: m.auto_score.pending ?? 0, marksGot: m.auto_score.marks_got ?? undefined, marksTotal: m.auto_score.marks_total ?? undefined } : undefined,
+  } as Attempt : null)) ?? {};
   return {
     id: b.id,
     name: b.name,
@@ -98,6 +103,8 @@ export const toBatch = (b: S.Batch): Batch => {
     taken: b.taken?.map(toTaken),
     finalBy: b.final_by,
     edited: b.members.filter((m) => m.edited).map((m) => m.employee_id),
+    present: per(b.members, (m) => m.present),
+    testState: per(b.members, (m) => m.test_state),
     createdAt: b.history?.[0]?.at ?? b.start_on,
   };
 };
@@ -203,6 +210,12 @@ export const remoteEvaluation = {
   },
   removePerson(id: string, empId: string): void {
     send("Removing the person", () => api.removeBatchMember(plantId(), bid(id), emp(empId)));
+  },
+  cancel(id: string, reason: string): void {
+    sendWrite("Cancelling the batch", () => api.cancelBatch(plantId(), bid(id), { reason }), reload);
+  },
+  remove(id: string): void {
+    sendWrite("Deleting the batch", () => api.deleteBatch(plantId(), bid(id)), reload);
   },
   moveAbsentees(id: string, localNew: string, date: string): void {
     sendWrite("Moving the absentees", () => api.moveAbsentees(plantId(), bid(id), { start_on: date }), { ...reload, reloadOnDone: true, onDone: (res) => followId(localNew, res.id) });

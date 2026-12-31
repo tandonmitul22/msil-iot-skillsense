@@ -277,7 +277,7 @@ function AddTools({ trainingId, shopId, refresher, inList, onAdd }: { trainingId
       {open === "new" && (
         <div className="flex basis-full flex-col gap-2 rounded-[16px] bg-subtle p-3">
           <div className="flex items-end gap-2">
-            <Field label="Employee ID"><Input autoFocus value={newId} onChange={(e) => setNewId(e.target.value)} placeholder="e.g. EMP-4400" /></Field>
+            <Field label="Employee ID"><Input autoFocus value={newId} onChange={(e) => setNewId(e.target.value)} placeholder="e.g. 50123" /></Field>
             <Field label="Name" required className="flex-1"><Input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Full name" /></Field>
             <Field label="Category"><Select value={newCat} onChange={(e) => setNewCat(e.target.value)}>{cats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
             <Button variant="primary" disabled={!newId.trim() || !newName.trim() || !!taken} onClick={addNew}>Add</Button>
