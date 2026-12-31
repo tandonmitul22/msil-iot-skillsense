@@ -4,7 +4,7 @@
 - the station OJT training TR-031 (store/trainings.ts ojt()),
 - demo levels for the people on seats who have no skill matrix rows (stations.ts demoSkills), plus four
   bench people (not on a seat) so auto allocate has someone to place,
-- a Maru test pass for everyone on a seat and the bench (not EMP-4301, who shows "Maru test first"),
+- a Maru test pass for everyone on a seat and the bench (not 104301, who shows "Maru test first"),
 - two demo trainees, each guided by an L4 of the station.
 After this the Stations screens are healthy by default: no gaps in either group (test plan ST-19).
 Trainings, pathways, papers and batches of the other modules are seeded by their owners.
@@ -37,32 +37,32 @@ INTAKE = [
 ]
 # emp_no, name, category, shift, intake batch, source, days since joining (store/people.ts PEOPLE)
 PEOPLE = [
-    ("EMP-4101", "Ajay Verma", "FTE", "A", "B-1207", "HR", 10),
-    ("EMP-4102", "Lalita Kumari", "FTE", "A", "B-1207", "HR", 10),
-    ("EMP-4103", "Rohit Saini", "FTE", "A", "B-1207", "HR", 10),
-    ("EMP-4104", "Pooja Yadav", "FTE", "A", "B-1207", "HR", 10),
-    ("EMP-4105", "Deepak Chauhan", "FTE", "A", "B-1207", "Upload", 10),
-    ("EMP-4106", "Manish Rawat", "FTE", "A", "B-1207", "HR", 10),
-    ("EMP-4210", "Sonu Prajapati", "RA", "B", "B-1214", "HR", 10),
-    ("EMP-4211", "Kiran Bisht", "RA", "B", "B-1214", "HR", 10),
-    ("EMP-4212", "Arjun Mehra", "RA", "B", "B-1214", "Manual", 2),
-    ("EMP-4213", "Neeraj Tomar", "RA", "B", "B-1214", "HR", 10),
-    ("EMP-4301", "Vivek Negi", "FTE", "A", None, "HR", 1),
-    ("EMP-4302", "Asha Rani", "FTE", "B", None, "HR", 1),
+    ("104101", "Ajay Verma", "FTE", "A", "B-1207", "HR", 10),
+    ("104102", "Lalita Kumari", "FTE", "A", "B-1207", "HR", 10),
+    ("104103", "Rohit Saini", "FTE", "A", "B-1207", "HR", 10),
+    ("104104", "Pooja Yadav", "FTE", "A", "B-1207", "HR", 10),
+    ("104105", "Deepak Chauhan", "FTE", "A", "B-1207", "Upload", 10),
+    ("104106", "Manish Rawat", "FTE", "A", "B-1207", "HR", 10),
+    ("104210", "Sonu Prajapati", "RA", "B", "B-1214", "HR", 10),
+    ("104211", "Kiran Bisht", "RA", "B", "B-1214", "HR", 10),
+    ("104212", "Arjun Mehra", "RA", "B", "B-1214", "Manual", 2),
+    ("104213", "Neeraj Tomar", "RA", "B", "B-1214", "HR", 10),
+    ("104301", "Vivek Negi", "FTE", "A", None, "HR", 1),
+    ("104302", "Asha Rani", "FTE", "B", None, "HR", 1),
     ("TMP-0007", "Imran Ali", "RA", "C", None, "Manual", 0),
-    ("EMP-2011", "Neha Gupta", "FTE", "A", None, "HR", 420),
-    ("EMP-2019", "Arjun Mehta", "FTE", "A", None, "HR", 400),
-    ("EMP-2034", "Kavita Joshi", "FTE", "B", None, "HR", 395),
-    ("EMP-1057", "Sunita Devi", "RA", "A", None, "HR", 410),
-    ("EMP-1063", "Mohit Yadav", "RA", "A", None, "HR", 405),
-    ("EMP-1088", "Imran Khan", "RA", "B", None, "HR", 390),
-    ("EMP-1094", "Deepak Kumar", "RA", "B", None, "HR", 385),
-    ("EMP-3005", "Suresh Pal", "SUP", "A", None, "HR", 700),
-    ("EMP-3012", "Rekha Nair", "SUP", "B", None, "HR", 650),
+    ("102011", "Neha Gupta", "FTE", "A", None, "HR", 420),
+    ("102019", "Arjun Mehta", "FTE", "A", None, "HR", 400),
+    ("102034", "Kavita Joshi", "FTE", "B", None, "HR", 395),
+    ("101057", "Sunita Devi", "RA", "A", None, "HR", 410),
+    ("101063", "Mohit Yadav", "RA", "A", None, "HR", 405),
+    ("101088", "Imran Khan", "RA", "B", None, "HR", 390),
+    ("101094", "Deepak Kumar", "RA", "B", None, "HR", 385),
+    ("103005", "Suresh Pal", "SUP", "A", None, "HR", 700),
+    ("103012", "Rekha Nair", "SUP", "B", None, "HR", 650),
 ]
-BENCH = {"EMP-2011": ["24R", "24L"], "EMP-1057": ["24C", "25R"], "EMP-1063": ["24RA"], "EMP-2019": ["24RB", "25RB"]}
-MARU_EXTRA = ["EMP-2011", "EMP-1057", "EMP-1063", "EMP-2019", "EMP-2034"]
-TRAINEES = [("EMP-4301", "24RA", "B"), ("EMP-2019", "25R", "A")]
+BENCH = {"102011": ["24R", "24L"], "101057": ["24C", "25R"], "101063": ["24RA"], "102019": ["24RB", "25RB"]}
+MARU_EXTRA = ["102011", "101057", "101063", "102019", "102034"]
+TRAINEES = [("104301", "24RA", "B"), ("102019", "25R", "A")]
 
 employee_t = t(
     "employee",

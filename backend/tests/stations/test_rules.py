@@ -310,7 +310,7 @@ def test_st85_86_trainee_frees_station_at_l3(ctx: rules.Ctx) -> None:
     ctx.levels.insert(0, rules.LevelEv("102034", "24L", 0, 3, "manual"))
     assert rules.mentor_for(ctx, "A", "24L").id is not None  # ST-85
     plan = rules.sync_levels(ctx)
-    assert "pl-EMP-2034-24L" in plan.close  # ST-86
+    assert "pl-102034-24L" in plan.close  # ST-86
 
 
 # ---------------------------------------------------------------- levels (ST-71..76)
