@@ -297,7 +297,9 @@ def test_result_flow_keeps_retest_steps_fail_rule_and_conditions_w28(api: Api) -
 def test_enterprise_flag_is_stored_versioned_and_diffed(api: Api) -> None:
     # Only an Enterprise trainings holder (priya: central) may tick it (30 Dec); anil gets 403.
     assert api.as_("anil").post("/trainings", json=training_body(api, content={"enterprise": True})).status_code == 403
-    r = api.as_("priya").post("/trainings", json=training_body(api, content={"name": "Basic Safety", "enterprise": True}))
+    r = api.as_("priya").post(
+        "/trainings", json=training_body(api, content={"name": "Basic Safety", "enterprise": True})
+    )
     assert r.status_code == 201, r.text
     t = r.json()
     assert t["draft"]["enterprise"] is True

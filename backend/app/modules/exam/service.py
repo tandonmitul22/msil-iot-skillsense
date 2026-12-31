@@ -1014,7 +1014,12 @@ def _ensure_checkin(session: Session, es: ExamSession, emp: uuid.UUID, user: Cur
     if ci is not None:
         return ci
     ci = ExamCheckin(
-        id=uuid.uuid4(), plant_id=es.plant_id, session_id=es.id, employee_id=emp, present=False, created_by=bsvc._by(user)
+        id=uuid.uuid4(),
+        plant_id=es.plant_id,
+        session_id=es.id,
+        employee_id=emp,
+        present=False,
+        created_by=bsvc._by(user),
     )
     try:
         with session.begin_nested():
@@ -1063,7 +1068,9 @@ def _title(session: Session, es: ExamSession) -> str:
     return f"{run.name} · Test {(es.test_index or 0) + 1}" if run is not None else "Test"
 
 
-def checkin_view(session: Session, es: ExamSession, emp: uuid.UUID, ci: ExamCheckin | None, now: datetime) -> dict[str, Any]:
+def checkin_view(
+    session: Session, es: ExamSession, emp: uuid.UUID, ci: ExamCheckin | None, now: datetime
+) -> dict[str, Any]:
     from app.modules.people.models import Employee
 
     e = session.get(Employee, emp)
@@ -1148,7 +1155,9 @@ def check_in(
         es = get_session_row(session, plant_id, session_id)
         _staff_es(session, user, es)
         e = session.scalars(
-            sa.select(Employee).where(Employee.plant_id == plant_id, Employee.emp_no == no, Employee.deleted_at.is_(None))
+            sa.select(Employee).where(
+                Employee.plant_id == plant_id, Employee.emp_no == no, Employee.deleted_at.is_(None)
+            )
         ).first()
         if e is None or not _member_es(session, es, e.id):
             raise _not_member(no, es)

@@ -15,7 +15,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
@@ -170,12 +170,12 @@ def _prefetch(session: Session, ids: list[uuid.UUID]) -> dict[Any, Any]:
         sa.select(BatchCategory.batch_id, BatchCategory.category_id).where(BatchCategory.batch_id.in_(ids))
     ):
         c[("cat", bid)].append(cat)
-    for bid, e, n in session.execute(
+    for abid, e, n in session.execute(
         sa.select(Attempt.batch_id, Attempt.employee_id, sa.func.count())
         .where(Attempt.batch_id.in_(ids), Attempt.phase == "post", Attempt.superseded_at.is_not(None))
         .group_by(Attempt.batch_id, Attempt.employee_id)
     ):
-        c[("ea", bid)][str(e)] = int(n)
+        c[("ea", abid)][str(e)] = int(n)
     return c
 
 
@@ -183,7 +183,7 @@ def batch_paper(session: Session, b: Batch, tr: reads.TrainingRow) -> reads.Pape
     """The pinned paper version, else the live paper the next test would pin."""
     if b.paper_version_id is not None:
         pv = b.paper_version_id
-        return _cached(("pv", pv), lambda: reads.paper_version(session, pv))
+        return cast("reads.PaperInfo | None", _cached(("pv", pv), lambda: reads.paper_version(session, pv)))
     return reads.live_paper(session, b.plant_id, b.shop_id, tr, b.kind)
 
 
@@ -197,12 +197,17 @@ def open_session(session: Session, b: Batch) -> ExamSession | None:
 
 def _sessions_of(session: Session, batch_id: uuid.UUID) -> list[ExamSession]:
     """List requests: every exam session of the batch, newest first, read once."""
-    return _cached(
-        ("es", batch_id),
-        lambda: list(
-            session.scalars(
-                sa.select(ExamSession).where(ExamSession.batch_id == batch_id).order_by(ExamSession.opened_at.desc())
-            )
+    return cast(
+        "list[ExamSession]",
+        _cached(
+            ("es", batch_id),
+            lambda: list(
+                session.scalars(
+                    sa.select(ExamSession)
+                    .where(ExamSession.batch_id == batch_id)
+                    .order_by(ExamSession.opened_at.desc())
+                )
+            ),
         ),
     )
 
@@ -211,12 +216,18 @@ def latest_session(session: Session, batch_id: uuid.UUID, test_id: uuid.UUID | N
     """Issue 38: the newest session of one test (open or closed). pre: the pre-test; else the test `test_id`."""
     if _LIST_CACHE.get() is not None:
         return next(
-            (x for x in _sessions_of(session, batch_id) if (x.phase == "pre" if pre else x.phase != "pre" and x.batch_test_id == test_id)),
+            (
+                x
+                for x in _sessions_of(session, batch_id)
+                if (x.phase == "pre" if pre else x.phase != "pre" and x.batch_test_id == test_id)
+            ),
             None,
         )
     stmt = sa.select(ExamSession).where(ExamSession.batch_id == batch_id)
-    stmt = stmt.where(ExamSession.phase == "pre") if pre else stmt.where(
-        ExamSession.batch_test_id == test_id, ExamSession.phase != "pre"
+    stmt = (
+        stmt.where(ExamSession.phase == "pre")
+        if pre
+        else stmt.where(ExamSession.batch_test_id == test_id, ExamSession.phase != "pre")
     )
     return session.scalars(stmt.order_by(ExamSession.opened_at.desc()).limit(1)).first()
 
@@ -316,7 +327,9 @@ def load(session: Session, b: Batch) -> Loaded:
         )
     else:
         st.pre_at = session.scalar(
-            sa.select(sa.func.max(ExamSession.closed_at)).where(ExamSession.batch_id == b.id, ExamSession.phase == "pre")
+            sa.select(sa.func.max(ExamSession.closed_at)).where(
+                ExamSession.batch_id == b.id, ExamSession.phase == "pre"
+            )
         )
     st.present = roll_call(session, latest_session(session, b.id, cur_row.id, False)) if cur_row else None
     st.pre_present = roll_call(session, latest_session(session, b.id, None, True))
@@ -328,8 +341,11 @@ def _iso(v: datetime | date | None) -> str | None:
     return v.isoformat() if v is not None else None
 
 
-def _auto_score(ld: Loaded, es: ExamSession | None, e: str, att: Attempt | None = None, answers: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
-    """The server's score of a submitted attempt of the shown test (pre-test while it is open), with marks got / total."""
+def _auto_score(
+    ld: Loaded, es: ExamSession | None, e: str, att: Attempt | None = None, answers: Mapping[str, Any] | None = None
+) -> dict[str, Any] | None:
+    """The server's score of a submitted attempt of the shown test (pre-test while it is open),
+    with marks got / total."""
     pre = es is not None and es.phase == "pre"
     raw = (ld.state.pre_attempts if pre else ld.state.attempts).get(e)
     if raw is None:
@@ -381,9 +397,7 @@ def view(session: Session, b: Batch, ld: Loaded | None = None) -> dict[str, Any]
     open_att = adb.open_attempts(session, shown.id) if shown else {}
     checkins = {
         str(c.employee_id): c
-        for c in (
-            session.scalars(sa.select(ExamCheckin).where(ExamCheckin.session_id == shown.id)) if shown else []
-        )
+        for c in (session.scalars(sa.select(ExamCheckin).where(ExamCheckin.session_id == shown.id)) if shown else [])
     }
     given = adb.answers_of(session, [a.id for a in open_att.values() if a.status == "Submitted"])
     stations = reads.station_codes(session, [m.station_id for m in ld.members if m.station_id])
@@ -978,7 +992,15 @@ def not_started(session: Session, b: Batch) -> bool:
         return False
     if session.scalar(sa.select(ExamSession.id).where(ExamSession.batch_id == b.id).limit(1)) is not None:
         return False
-    if session.scalar(sa.select(BatchTestScore.id).join(BatchTest, BatchTest.id == BatchTestScore.batch_test_id).where(BatchTest.batch_id == b.id).limit(1)) is not None:
+    if (
+        session.scalar(
+            sa.select(BatchTestScore.id)
+            .join(BatchTest, BatchTest.id == BatchTestScore.batch_test_id)
+            .where(BatchTest.batch_id == b.id)
+            .limit(1)
+        )
+        is not None
+    ):
         return False
     if session.scalar(sa.select(Result.id).where(Result.batch_id == b.id).limit(1)) is not None:
         return False
@@ -1106,7 +1128,9 @@ def set_tests(
         raise conflict("batch-not-editable", "The batch was sent for approval")
     tr = reads.load_training(session, plant_id, b.training_id)
     if tr.rules.no_eval and body["tests"]:
-        raise conflict("no-evaluation", "This training has no evaluation, so it has no tests. Only Teach and attendance.")
+        raise conflict(
+            "no-evaluation", "This training has no evaluation, so it has no tests. Only Teach and attendance."
+        )
     rows = tests_rows(session, b)
     held = {x.test_key: x for x in rows if x.held_at is not None}
     want = [
@@ -1708,7 +1732,10 @@ def decide(
     tr = reads.load_training(session, plant_id, b.training_id)
     role = tr.rules.flow.on_fail.decide_role if tr.rules.flow else None
     m = _member(session, b, employee_id)
-    m.decision_choice, m.decision_role_id = choice, (reads.role_ids(session, plant_id, [role]).get(role) if role else None)
+    m.decision_choice, m.decision_role_id = (
+        choice,
+        (reads.role_ids(session, plant_id, [role]).get(role) if role else None),
+    )
     m.decision_by, m.decision_at = _by(user), now or utcnow()
     if b.status == "Done":
         session.execute(
@@ -1892,7 +1919,7 @@ def form_retrain(session: Session, user: CurrentUser, plant_id: uuid.UUID, body:
     last = session.scalars(
         sa.select(Batch).where(Batch.training_id == tr.rules.id).order_by(Batch.created_at.desc())
     ).first()
-    name = f"{tr.rules.name} · re-training" + (f": {', '.join(plan.focus)}" if plan.focus else "")
+    name = f"{tr.rules.name} Â· re-training" + (f": {', '.join(plan.focus)}" if plan.focus else "")
     return create_batch(
         session,
         user,

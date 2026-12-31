@@ -14,7 +14,9 @@ from tests.approvals.dbutil import Api, _ins, set_single_workflow, step, trainin
 
 
 def _ent_body(api: Api, **content: Any) -> dict[str, Any]:
-    return training_body(api, name="Basic Safety", content={"enterprise": True, "for_all": True, "category_ids": [], **content})
+    return training_body(
+        api, name="Basic Safety", content={"enterprise": True, "for_all": True, "category_ids": [], **content}
+    )
 
 
 def _send(api: Api, who: str, tid: str) -> dict[str, Any]:
@@ -95,10 +97,21 @@ def test_flag_off_closes_copies_and_new_shop_gets_copy(api: Api) -> None:
     from app.modules.trainings import service
 
     src = _live_source(api)
-    shop3 = _ins(api.db, "shop", plant_id=api.w.plant, code="PA-AS3", name="Assembly Shop 3", group_name="Assembly", vertical="Production")
+    shop3 = _ins(
+        api.db,
+        "shop",
+        plant_id=api.w.plant,
+        code="PA-AS3",
+        name="Assembly Shop 3",
+        group_name="Assembly",
+        vertical="Production",
+    )
     api.db.flush()
     assert service.copy_to_new_shop(api.db, api.w.plant, uuid.UUID(str(shop3))) == 1
-    n = api.db.execute(text("SELECT count(*) FROM training WHERE shop_id = :s AND source_training_id = :t"), {"s": shop3, "t": src["id"]}).scalar()
+    n = api.db.execute(
+        text("SELECT count(*) FROM training WHERE shop_id = :s AND source_training_id = :t"),
+        {"s": shop3, "t": src["id"]},
+    ).scalar()
     assert n == 1
     assert _edit(api, "priya", src["id"], enterprise=False).status_code == 200
     assert _send(api, "priya", src["id"])["status"] == "done"
@@ -109,6 +122,17 @@ def test_flag_off_closes_copies_and_new_shop_gets_copy(api: Api) -> None:
 def test_enterprise_flag_puts_training_in_lane_a() -> None:
     from app.modules.pathways.rules import TrainingView, default_lane
 
-    v = TrainingView(id="t", name="n", code="c", hours=1, closed=False, for_all=True, categories=[], source="Shop",
-                     has_stations=False, head_code="x", enterprise=True)
+    v = TrainingView(
+        id="t",
+        name="n",
+        code="c",
+        hours=1,
+        closed=False,
+        for_all=True,
+        categories=[],
+        source="Shop",
+        has_stations=False,
+        head_code="x",
+        enterprise=True,
+    )
     assert default_lane(v) == "A"

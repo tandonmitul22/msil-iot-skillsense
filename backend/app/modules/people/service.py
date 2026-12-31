@@ -93,7 +93,7 @@ def _ask_to_add(
         plant_id,
         shop_id,
         by,
-        tuple(NewEmployee(e.id, e.emp_no, e.name, e.category_id, e.shift) for e in emps),
+        tuple(NewEmployee(e.id, e.emp_no, e.name, e.category_id, e.shift or "") for e in emps),
     )
     request_id = submit(session, sub)
     if request_id is not None:
@@ -683,7 +683,8 @@ def check_import(
 def _import_batches(
     session: Session, plant_id: uuid.UUID, shop_id: uuid.UUID, good: list[ImportRow], errors: list[dict[str, Any]]
 ) -> dict[str, uuid.UUID]:
-    """The intake batch column: each value must be an intake batch of this shop. Adds row errors; returns value -> id."""
+    """The intake batch column: each value must be an intake batch of this shop.
+    Adds row errors; returns value -> id."""
     out: dict[str, uuid.UUID] = {}
     for r in good:
         if not r.intake_batch or r.intake_batch in out:

@@ -144,16 +144,12 @@ def test_otp_sign_in(client: TestClient, w: World, db: Session) -> None:
     )
     code = service.request_otp(db, w.plant.id, "104101")
     assert code is not None and len(code) == 6
-    r = client.post(
-        "/api/v1/auth/employee-login", json={"plant_id": str(w.plant.id), "emp_no": "104101", "otp": code}
-    )
+    r = client.post("/api/v1/auth/employee-login", json={"plant_id": str(w.plant.id), "emp_no": "104101", "otp": code})
     assert r.status_code == 200, r.text
     claims = jwt.decode(r.json()["access_token"], TEST_SECRET, algorithms=["HS256"])
     assert claims["roles"] == ["self"] and claims["emp"] == str(e.id) and claims["sub"] == str(e.id)
     # one use only
-    r = client.post(
-        "/api/v1/auth/employee-login", json={"plant_id": str(w.plant.id), "emp_no": "104101", "otp": code}
-    )
+    r = client.post("/api/v1/auth/employee-login", json={"plant_id": str(w.plant.id), "emp_no": "104101", "otp": code})
     assert r.status_code == 401
     me = client.get("/api/v1/me", headers={"Authorization": f"Bearer {_token(client, w, db)}"})
     body = me.json()
@@ -162,9 +158,7 @@ def test_otp_sign_in(client: TestClient, w: World, db: Session) -> None:
 
 def _token(client: TestClient, w: World, db: Session) -> str:
     code = service.request_otp(db, w.plant.id, "104101")
-    r = client.post(
-        "/api/v1/auth/employee-login", json={"plant_id": str(w.plant.id), "emp_no": "104101", "otp": code}
-    )
+    r = client.post("/api/v1/auth/employee-login", json={"plant_id": str(w.plant.id), "emp_no": "104101", "otp": code})
     token: str = r.json()["access_token"]
     return token
 

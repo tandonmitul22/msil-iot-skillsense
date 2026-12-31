@@ -169,7 +169,8 @@ def set_marks(
 
 @router.post("/plants/{plant_id}/exam-check-ins", response_model=sch.CheckIn)
 def check_in(plant_id: uuid.UUID, body: sch.CheckInInput, session: DB, user: User) -> dict[str, Any]:
-    """Issue 42: the trainee typed their employee ID (phone by code, or the evaluator's desktop). Never marks present."""
+    """Issue 42: the trainee typed their employee ID (phone by code, or the evaluator's desktop).
+    Never marks present."""
     return service.check_in(session, user, plant_id, body.code, body.session_id, body.emp_no)
 
 

@@ -13,8 +13,8 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import CurrentUser, check_plant, require_roles
-from app.core.config import get_settings
 from app.core import fnstate
+from app.core.config import get_settings
 from app.core.db import get_session
 from app.modules.approvals.service import Actor, actor_for
 from app.modules.approvals.shared import forbidden, invalid
@@ -202,9 +202,7 @@ def make_refresher(
     actor = _actor(db, user, plant_id)
     main = service.get_header(db, plant_id, training_id)
     by_role = fnstate.granted() or (bool(set(user.roles) & REFRESHER_ROLES) and not fnstate.denied())
-    if not by_role and not service.holds_evaluator(
-        db, plant_id, uuid.UUID(user.user_id), main
-    ):
+    if not by_role and not service.holds_evaluator(db, plant_id, uuid.UUID(user.user_id), main):
         raise forbidden("role not allowed")
     return _doc(db, plant_id, service.make_refresher(db, plant_id, actor, main), response)
 

@@ -168,7 +168,8 @@ def editors(session: Session, plant_id: uuid.UUID, shop_id: uuid.UUID | None) ->
             JOIN role r ON r.id = ur.role_id AND r.deleted_at IS NULL
             JOIN app_user u ON u.id = ur.user_id AND u.deleted_at IS NULL AND u.is_active
             WHERE ur.plant_id = :p AND ur.deleted_at IS NULL
-              AND (CAST(:s AS uuid) IS NULL OR ur.shop_id = CAST(:s AS uuid) OR r.scope IN ('Plant', 'Enterprise') OR r.code = 'central')
+              AND (CAST(:s AS uuid) IS NULL OR ur.shop_id = CAST(:s AS uuid)
+                   OR r.scope IN ('Plant', 'Enterprise') OR r.code = 'central')
               AND (r.code = 'central' OR EXISTS (SELECT 1 FROM role_permission rp
                    WHERE rp.role_id = r.id AND rp.cap = 'fn:employees.edit'))
             """
@@ -231,8 +232,7 @@ def apply_iot_rows(session: Session, plant_id: uuid.UUID, rows: Iterable[Mapping
     live = {e.emp_no: e for e in every if e.deleted_at is None}
     gone = {e.emp_no for e in every if e.deleted_at is not None} - live.keys()
     profiles = {
-        p.employee_id: p
-        for p in session.scalars(select(EmployeeProfile).where(EmployeeProfile.plant_id == plant_id))
+        p.employee_id: p for p in session.scalars(select(EmployeeProfile).where(EmployeeProfile.plant_id == plant_id))
     }
     now = datetime.now(UTC)
     seen: set[str] = set()
@@ -269,7 +269,8 @@ def apply_iot_rows(session: Session, plant_id: uuid.UUID, rows: Iterable[Mapping
             res.errors.append((i, f"staff_id {emp_no} is repeated"))
             continue
         seen.add(emp_no)
-        shop_id = shops.get(_int(r.get("shop_hr_id")))
+        shop_hr = _int(r.get("shop_hr_id"))
+        shop_id = shops.get(shop_hr) if shop_hr is not None else None
         state = state_of(r, s.hr_status_map)
         if state is None:
             e0 = live.get(emp_no)
@@ -339,7 +340,9 @@ def apply_iot_rows(session: Session, plant_id: uuid.UUID, rows: Iterable[Mapping
             raw_cat = _s(r.get("category_code")) or _s(r.get("category_type"))
             cat_id = cats.get(cat_map.get(raw_cat.lower(), raw_cat.lower())) if raw_cat else None
             if cat_id is None:
-                reviews.add("category", emp_no, f'HR category "{raw_cat or "(blank)"}" is not a category', r, shop_id=shop_id)
+                reviews.add(
+                    "category", emp_no, f'HR category "{raw_cat or "(blank)"}" is not a category', r, shop_id=shop_id
+                )
                 continue
             if joined is None:
                 res.errors.append((i, "joining_date is missing or not a date"))

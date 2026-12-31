@@ -48,7 +48,6 @@ from app.modules.trainings.models import (
     TrainingVersionStation,
 )
 from app.modules.trainings.rules import (
-    DEFAULT_HEADS,
     GroupName,
     Names,
     badge,
@@ -730,7 +729,9 @@ def _is_ent(*cs: dict[str, Any] | None) -> bool:
     return any(bool((c or {}).get("enterprise")) for c in cs)
 
 
-def _need_ent(session: Session, plant_id: uuid.UUID, actor: Actor, shop_id: uuid.UUID, *cs: dict[str, Any] | None) -> None:
+def _need_ent(
+    session: Session, plant_id: uuid.UUID, actor: Actor, shop_id: uuid.UUID, *cs: dict[str, Any] | None
+) -> None:
     """Touching a training with enterprise=true (or turning the flag on or off) needs the switch (403)."""
     if _is_ent(*cs) and not enterprise_holder(session, plant_id, actor, shop_id):
         raise forbidden(ENT_TEXT)
@@ -1468,7 +1469,9 @@ def same_content(a: dict[str, Any] | None, b: dict[str, Any] | None) -> bool:
 def _source_keys(session: Session, src_id: uuid.UUID) -> set[str]:
     """Sub-topic keys the source ever had: a copy's sub-topic with one of them belongs to the source."""
     vids = select(TrainingVersion.id).where(TrainingVersion.training_id == src_id)
-    return set(session.scalars(select(TrainingSubtopic.subtopic_key).where(TrainingSubtopic.training_version_id.in_(vids))))
+    return set(
+        session.scalars(select(TrainingSubtopic.subtopic_key).where(TrainingSubtopic.training_version_id.in_(vids)))
+    )
 
 
 def _ent_head(session: Session, plant_id: uuid.UUID, shop_id: uuid.UUID, actor: Actor) -> MainHead:
@@ -1544,9 +1547,11 @@ def _copy_content(
     """The source's fields over the copy (or, for a new copy, over the source itself), keeping the shop's own
     sub-topics."""
     b = base if base is not None else {**s, "station_codes": [], "main_head_id": head_id}
-    own = [x for x in b.get("subtopics") or [] if x["subtopic_key"] not in src_keys and x["subtopic_key"] not in {
-        y["subtopic_key"] for y in s["subtopics"]
-    }]
+    own = [
+        x
+        for x in b.get("subtopics") or []
+        if x["subtopic_key"] not in src_keys and x["subtopic_key"] not in {y["subtopic_key"] for y in s["subtopics"]}
+    ]
     return normalize(
         {
             **b,
@@ -1602,12 +1607,22 @@ def sync_copies(
         if copy is None:
             head = _ent_head(session, plant_id, sid, actor)
             code = next_code(
-                str(sh["group_name"]), str(sh["name"]), head.code, False,
+                str(sh["group_name"]),
+                str(sh["name"]),
+                head.code,
+                False,
                 [x.t.code for x in shop_trainings(session, plant_id, sid)],
             )
             copy = Training(
-                plant_id=plant_id, shop_id=sid, code=code, version=0, minor=0, draft=None,
-                source_training_id=src.id, result_flow=src.result_flow, paper_workflow_id=src.paper_workflow_id,
+                plant_id=plant_id,
+                shop_id=sid,
+                code=code,
+                version=0,
+                minor=0,
+                draft=None,
+                source_training_id=src.id,
+                result_flow=src.result_flow,
+                paper_workflow_id=src.paper_workflow_id,
                 created_by=actor.user_id,
             )
             session.add(copy)
@@ -1618,15 +1633,27 @@ def sync_copies(
         c = _copy_content(s, live, head_id, src_keys, src_shop, _copy_material(session, src, s, copy, live, actor))
         if live is not None and same(c, live):
             continue
-        what = "Enterprise copy added" if live is None else "Closed with its Enterprise training" if c["closed"] and not live.get("closed") else "Updated from its Enterprise training"
+        what = (
+            "Enterprise copy added"
+            if live is None
+            else "Closed with its Enterprise training"
+            if c["closed"] and not live.get("closed")
+            else "Updated from its Enterprise training"
+        )
         write_version(session, copy, c, "direct", f"{what}: {src.code}", None, actor)
         if copy.draft is not None:
             if c["closed"] and copy.request_id is None:
                 copy.draft = None
             else:
                 d = copy.draft
-                dc = _copy_content(s, d, str(d.get("main_head_id") or head_id), src_keys, src_shop,
-                                   _copy_material(session, src, s, copy, d, actor))
+                dc = _copy_content(
+                    s,
+                    d,
+                    str(d.get("main_head_id") or head_id),
+                    src_keys,
+                    src_shop,
+                    _copy_material(session, src, s, copy, d, actor),
+                )
                 copy.draft = None if same(dc, c) and copy.request_id is None else dc
         add_log(session, copy, what, f"{src.code} · {src_shop}", actor)
         touched.append(sid)
@@ -1672,12 +1699,15 @@ def drop_copies_of_shop(session: Session, shop_id: uuid.UUID) -> None:
     session.flush()
     left = {
         str((x.working or {}).get("main_head_id"))
-        for x in load(session, list(session.scalars(
-            select(Training).where(Training.shop_id == shop_id, Training.deleted_at.is_(None))
-        )))
+        for x in load(
+            session,
+            list(session.scalars(select(Training).where(Training.shop_id == shop_id, Training.deleted_at.is_(None)))),
+        )
     }
     for h in session.scalars(
-        select(MainHead).where(MainHead.shop_id == shop_id, MainHead.code.like("enterprise%"), MainHead.deleted_at.is_(None))
+        select(MainHead).where(
+            MainHead.shop_id == shop_id, MainHead.code.like("enterprise%"), MainHead.deleted_at.is_(None)
+        )
     ):
         if str(h.id) not in left:
             h.deleted_at = now

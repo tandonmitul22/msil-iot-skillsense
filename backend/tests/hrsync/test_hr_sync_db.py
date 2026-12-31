@@ -287,7 +287,13 @@ def test_db_source_filters_plant_and_delta_in_sql(engine: Engine) -> None:
         since = datetime(2026, 12, 28, 4, 0, tzinfo=UTC)  # 09:30 IST
         rows = hr_sync.fetch_rows(url, view, "PA", cmap, since)
         assert rows == [
-            {"plant_code": "PA", "emp_no": "200002", "name": "New", "status": "left", "updated_at": rows[0]["updated_at"]}
+            {
+                "plant_code": "PA",
+                "emp_no": "200002",
+                "name": "New",
+                "status": "left",
+                "updated_at": rows[0]["updated_at"],
+            }
         ]
         assert hr_sync.next_watermark(rows, None) == datetime(2026, 12, 28, 10, 0, tzinfo=IST)
         assert hr_sync.fetch_rows(url, view, "PA' OR '1'='1", cmap) == []  # a parameter, not SQL

@@ -231,7 +231,9 @@ def add_user_role(
     if role.code == TRAINEE:
         raise ProblemError(422, "validation-failed", "The trainee role comes with a tablet sign-in, not the roster")
     if not can_edit_holders(held_in_shop, role.code, role.scope):
-        raise ProblemError(403, "forbidden", "Your role can't give this role to people. An admin can switch it on in Roles.")
+        raise ProblemError(
+            403, "forbidden", "Your role can't give this role to people. An admin can switch it on in Roles."
+        )
     dup = session.scalar(
         select(
             exists().where(
@@ -264,6 +266,8 @@ def remove_user_role(
     if role is None:
         raise not_found("role")
     if not can_edit_holders(held_in_shop, role.code, role.scope):
-        raise ProblemError(403, "forbidden", "Your role can't give this role to people. An admin can switch it on in Roles.")
+        raise ProblemError(
+            403, "forbidden", "Your role can't give this role to people. An admin can switch it on in Roles."
+        )
     ur.deleted_at, ur.deleted_by = _now(), by
     session.flush()

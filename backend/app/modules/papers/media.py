@@ -24,8 +24,15 @@ from app.modules.trainings import upload
 IMAGE_MAX = 5 * 1024 * 1024
 AUDIO_MAX = 10 * 1024 * 1024
 TYPES = {
-    "jpg": "image/jpeg", "png": "image/png", "webp": "image/webp", "gif": "image/gif",
-    "webm": "audio/webm", "ogg": "audio/ogg", "mp3": "audio/mpeg", "wav": "audio/wav", "m4a": "audio/mp4",
+    "jpg": "image/jpeg",
+    "png": "image/png",
+    "webp": "image/webp",
+    "gif": "image/gif",
+    "webm": "audio/webm",
+    "ogg": "audio/ogg",
+    "mp3": "audio/mpeg",
+    "wav": "audio/wav",
+    "m4a": "audio/mp4",
 }
 NAME = re.compile(r"^[0-9a-f]{32}\.(jpg|png|webp|gif|webm|ogg|mp3|wav|m4a)$")
 AUDIO_HINT = re.compile(r"\.(webm|ogg|oga|opus|mp3|wav|m4a|aac|mp4)$", re.I)
@@ -39,7 +46,13 @@ MULTIPART = {
                 "schema": {
                     "type": "object",
                     "required": ["file"],
-                    "properties": {"file": {"type": "string", "format": "binary", "description": "Picture max 5 MB, sound max 10 MB"}},
+                    "properties": {
+                        "file": {
+                            "type": "string",
+                            "format": "binary",
+                            "description": "Picture max 5 MB, sound max 10 MB",
+                        }
+                    },
                 }
             }
         },
@@ -105,7 +118,9 @@ def writable_paper(session: Session, user: CurrentUser, plant_id: uuid.UUID, pap
 async def receive(request: Request, plant_id: uuid.UUID, paper_id: uuid.UUID) -> dict[str, Any]:
     root = Path(get_settings().upload_dir)
     boundary = upload.boundary_of(request.headers.get("content-type"))
-    tmp = await upload.receive_to_temp(request.stream(), root / "tmp", AUDIO_MAX + 1024 * 1024, "the file is larger than 10 MB")
+    tmp = await upload.receive_to_temp(
+        request.stream(), root / "tmp", AUDIO_MAX + 1024 * 1024, "the file is larger than 10 MB"
+    )
     try:
         parts = upload.split_multipart(tmp, boundary)
         part = next((p for p in parts if p.name == "file" and p.filename), None)
@@ -118,7 +133,9 @@ async def receive(request: Request, plant_id: uuid.UUID, paper_id: uuid.UUID) ->
         kind = "audio" if TYPES[ext].startswith("audio/") else "image"
         cap = AUDIO_MAX if kind == "audio" else IMAGE_MAX
         if part.size > cap:
-            raise invalid(f"The {'sound clip' if kind == 'audio' else 'picture'} is larger than {cap // (1024 * 1024)} MB")
+            raise invalid(
+                f"The {'sound clip' if kind == 'audio' else 'picture'} is larger than {cap // (1024 * 1024)} MB"
+            )
         name = f"{uuid.uuid4().hex}.{ext}"
         upload.copy_part(tmp, part, root / "papers" / str(paper_id) / name)
         size = part.size

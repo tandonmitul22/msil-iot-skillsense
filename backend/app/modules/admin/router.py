@@ -174,20 +174,31 @@ def _node(session: Session, plant_id: uuid.UUID, role_id: uuid.UUID) -> dict[str
     return next(r for r in service.roles_out(session, plant_id) if r["id"] == role_id)
 
 
-@router.post("/plants/{plant_id}/roles", response_model=s.RoleNode, status_code=status.HTTP_201_CREATED, operation_id="adminCreateRole")
+@router.post(
+    "/plants/{plant_id}/roles",
+    response_model=s.RoleNode,
+    status_code=status.HTTP_201_CREATED,
+    operation_id="adminCreateRole",
+)
 def create_role(plant_id: uuid.UUID, body: s.RoleCreate, session: DB, admin: Admin) -> dict[str, Any]:
     role = service.create_role(session, admin, plant_id, body.model_dump())
     return _node(session, plant_id, role.id)
 
 
 @router.patch("/plants/{plant_id}/roles/{role_id}", response_model=s.RoleNode, operation_id="adminUpdateRole")
-def update_role(plant_id: uuid.UUID, role_id: uuid.UUID, body: s.RoleChange, session: DB, admin: Admin) -> dict[str, Any]:
+def update_role(
+    plant_id: uuid.UUID, role_id: uuid.UUID, body: s.RoleChange, session: DB, admin: Admin
+) -> dict[str, Any]:
     service.update_role(session, admin, plant_id, role_id, body.model_dump(exclude_unset=True))
     return _node(session, plant_id, role_id)
 
 
-@router.put("/plants/{plant_id}/roles/{role_id}/switches", response_model=s.RoleNode, operation_id="adminSetRoleSwitches")
-def set_role_switches(plant_id: uuid.UUID, role_id: uuid.UUID, body: s.RoleSwitches, session: DB, admin: Admin) -> dict[str, Any]:
+@router.put(
+    "/plants/{plant_id}/roles/{role_id}/switches", response_model=s.RoleNode, operation_id="adminSetRoleSwitches"
+)
+def set_role_switches(
+    plant_id: uuid.UUID, role_id: uuid.UUID, body: s.RoleSwitches, session: DB, admin: Admin
+) -> dict[str, Any]:
     service.set_role_switches(session, admin, plant_id, role_id, body.switches)
     return _node(session, plant_id, role_id)
 
@@ -225,18 +236,27 @@ def create_reward(plant_id: uuid.UUID, body: dict[str, Any], session: DB, admin:
     if kind not in ("Level", "Badge", "Certificate"):
         raise ProblemError(422, "validation", "Pick Level, Badge or Certificate")
     # No "valid for": a reward lasts as long as the training's "Expires in" (issue 2). Stored as 0.
-    return _reward(ms.create_outcome(session, plant_id, None, str(body.get("name") or ""), kind, int(body.get("order") or 0), 0))
+    return _reward(
+        ms.create_outcome(session, plant_id, None, str(body.get("name") or ""), kind, int(body.get("order") or 0), 0)
+    )
 
 
 @router.patch("/plants/{plant_id}/rewards/{reward_id}", operation_id="adminUpdateReward")
-def update_reward(plant_id: uuid.UUID, reward_id: uuid.UUID, body: dict[str, Any], session: DB, admin: Admin) -> dict[str, Any]:
+def update_reward(
+    plant_id: uuid.UUID, reward_id: uuid.UUID, body: dict[str, Any], session: DB, admin: Admin
+) -> dict[str, Any]:
     from app.modules.masters import service as ms
 
-    ch = {k: body[k] for k in ("name", "kind", "order") if k in body}
+    ch: dict[str, Any] = {k: body[k] for k in ("name", "kind", "order") if k in body}
     return _reward(ms.update_outcome(session, plant_id, reward_id, ch))
 
 
-@router.delete("/plants/{plant_id}/rewards/{reward_id}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response, operation_id="adminDeleteReward")
+@router.delete(
+    "/plants/{plant_id}/rewards/{reward_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    operation_id="adminDeleteReward",
+)
 def delete_reward(plant_id: uuid.UUID, reward_id: uuid.UUID, session: DB, admin: Admin) -> Response:
     from app.modules.masters import service as ms
 

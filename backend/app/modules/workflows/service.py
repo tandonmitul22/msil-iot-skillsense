@@ -236,9 +236,8 @@ def save_workflow(
 
 
 def delete_workflow(session: Session, plant_id: uuid.UUID, workflow_id: uuid.UUID, actor: Actor) -> None:
-    from app.modules.trainings.models import Training  # lazy: trainings imports this module
-
     from app.modules.pathways.models import Pathway, PathwayStage, PathwayVersion  # lazy, same reason
+    from app.modules.trainings.models import Training  # lazy: trainings imports this module
 
     w = get_workflow(session, plant_id, workflow_id)
     used = session.scalar(
@@ -265,7 +264,8 @@ def delete_workflow(session: Session, plant_id: uuid.UUID, workflow_id: uuid.UUI
     ids = set(session.scalars(by_results)) | set(session.scalars(by_batch)) | set(session.scalars(by_draft))
     if ids:
         names = sorted(
-            n or k for n, k in session.execute(select(Pathway.unique_name, Pathway.pathway_key).where(Pathway.id.in_(ids)))
+            n or k
+            for n, k in session.execute(select(Pathway.unique_name, Pathway.pathway_key).where(Pathway.id.in_(ids)))
         )
         raise conflict(
             f"Still used for results or batches in: {', '.join(names)}. Pick another workflow there first", "in-use"

@@ -50,7 +50,9 @@ def blocked_text(f: Function) -> str:
     return f"Your role can't do this ({where}). An admin can switch it on in Roles."
 
 
-def caps_here(session: Session, user_id: uuid.UUID, plant_id: uuid.UUID, shop_id: uuid.UUID | None) -> tuple[set[str], set[str]]:
+def caps_here(
+    session: Session, user_id: uuid.UUID, plant_id: uuid.UUID, shop_id: uuid.UUID | None
+) -> tuple[set[str], set[str]]:
     """(role codes that count in shop_id, their caps). Central gets every cap."""
     from app.modules.org.access import CENTRAL, caps_for, role_rows, roles_in
 
@@ -123,7 +125,9 @@ async def function_gate(request: Request, session: Annotated[Session, Depends(ge
     from app.modules.org.access import CENTRAL
 
     held, caps = caps_here(session, uid, pid, _uuid(request.path_params.get("shop_id")))
-    SEES_KEY.set(CENTRAL in held or bool(caps & {"scr:papers", "fn:papers.write", "fn:papers.open", "fn:evaluator.scores"}))
+    SEES_KEY.set(
+        CENTRAL in held or bool(caps & {"scr:papers", "fn:papers.write", "fn:papers.open", "fn:evaluator.scores"})
+    )
     if f is None:
         return
     if CENTRAL not in held and SET_MARK not in caps:

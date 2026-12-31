@@ -244,7 +244,11 @@ def test_media_upload_read_and_save(
     for bad in ("notvalid.png", "0" * 32 + ".exe"):
         assert c.get(f"{url}/{bad}").status_code == 404
     q = {**QS["questions"][0], "input": "Image", "image": img["url"], "option_images": [img["url"], None]}
-    put = c.put(f"{base(world)}/papers/{doc['id']}/draft", json={**QS, "questions": [q]}, headers={"If-Match": doc["meta"]["etag"]})
+    put = c.put(
+        f"{base(world)}/papers/{doc['id']}/draft",
+        json={**QS, "questions": [q]},
+        headers={"If-Match": doc["meta"]["etag"]},
+    )
     assert put.status_code == 200, put.text
     saved = put.json()["draft"]["questions"][0]
     assert saved["image"] == img["url"] and saved["option_images"] == [img["url"], None]

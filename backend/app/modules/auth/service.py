@@ -410,7 +410,8 @@ def _session_by_code(session: Session, plant_id: uuid.UUID, code: str, employee_
     for es in hits:
         if es.batch_id is None or session.scalar(
             select(BatchMember.id).where(
-                BatchMember.batch_id == es.batch_id, BatchMember.employee_id == employee_id,
+                BatchMember.batch_id == es.batch_id,
+                BatchMember.employee_id == employee_id,
                 BatchMember.deleted_at.is_(None),
                 BatchMember.moved_to_batch_id.is_(None),
             )
@@ -464,11 +465,16 @@ def employee_login(
         from app.modules.exam.models import ExamSession
 
         es = session.get(ExamSession, session_id)
-        if es is not None and es.batch_id is not None and not session.scalar(
-            select(BatchMember.id).where(
-                BatchMember.batch_id == es.batch_id, BatchMember.employee_id == emp.id,
-                BatchMember.deleted_at.is_(None),
-                BatchMember.moved_to_batch_id.is_(None),
+        if (
+            es is not None
+            and es.batch_id is not None
+            and not session.scalar(
+                select(BatchMember.id).where(
+                    BatchMember.batch_id == es.batch_id,
+                    BatchMember.employee_id == emp.id,
+                    BatchMember.deleted_at.is_(None),
+                    BatchMember.moved_to_batch_id.is_(None),
+                )
             )
         ):
             raise ProblemError(403, "forbidden", f"Employee {emp.emp_no} is not in this batch. Ask the evaluator.")

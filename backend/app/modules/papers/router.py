@@ -174,7 +174,9 @@ def submit_papers(plant_id: uuid.UUID, body: schemas.PaperSubmissionInput, user:
     operation_id="uploadPaperMedia",
     openapi_extra=media.MULTIPART,
 )
-async def upload_paper_media(plant_id: uuid.UUID, paper_id: uuid.UUID, request: Request, user: Any_, db: DB) -> dict[str, Any]:
+async def upload_paper_media(
+    plant_id: uuid.UUID, paper_id: uuid.UUID, request: Request, user: Any_, db: DB
+) -> dict[str, Any]:
     """Issues 25-27: a picture or sound clip for a question or an answer option. Answers its URL for the draft."""
     paper = await run_in_threadpool(media.writable_paper, db, user, plant_id, paper_id)
     return await media.receive(request, plant_id, paper.id)

@@ -41,7 +41,9 @@ def review_out(r: HrReview) -> dict[str, Any]:
     }
 
 
-def list_reviews(session: Session, plant_id: uuid.UUID, status: str | None, shop_id: uuid.UUID | None) -> list[HrReview]:
+def list_reviews(
+    session: Session, plant_id: uuid.UUID, status: str | None, shop_id: uuid.UUID | None
+) -> list[HrReview]:
     stmt = select(HrReview).where(HrReview.plant_id == plant_id)
     if status:
         stmt = stmt.where(HrReview.status == status)

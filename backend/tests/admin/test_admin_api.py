@@ -15,7 +15,6 @@ from sqlalchemy.orm import Session
 
 from app import cli
 from app.modules.admin import auth as admin_auth
-from app.modules.admin import service
 from app.modules.admin.models import PlatformAdmin
 from tests.auth._db import PASSWORD, TEST_SECRET, World, problem
 
@@ -68,7 +67,13 @@ def _shop(client: TestClient, h: dict[str, str], plant_id: str, code: str = "Z-A
 
 def _roles(client: TestClient, h: dict[str, str], plant_id: str) -> dict[str, str]:
     """A plant starts with no roles (only the hidden 'self'); make the ones these tests use, named by their code."""
-    for name, scope in (("central", "Enterprise"), ("pctl", "Plant"), ("sadmin", "Shop"), ("sup", "Shop"), ("ct", "Shop")):
+    for name, scope in (
+        ("central", "Enterprise"),
+        ("pctl", "Plant"),
+        ("sadmin", "Shop"),
+        ("sup", "Shop"),
+        ("ct", "Shop"),
+    ):
         client.post(f"{A}/plants/{plant_id}/roles", headers=h, json={"name": name, "scope": scope})
     r = client.get(f"{A}/plants/{plant_id}/roles", headers=h)
     assert r.status_code == 200, r.text
@@ -490,5 +495,3 @@ def test_cli_create_admin_reads_password_from_stdin(
     assert short == 1 and "12 to 200" in capsys.readouterr().err
     with pytest.raises(SystemExit):
         cli.main(["create-admin", "--login", "c", "--name", "x", "--password", "p"])
-
-

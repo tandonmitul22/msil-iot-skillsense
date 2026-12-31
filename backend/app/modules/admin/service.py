@@ -27,7 +27,7 @@ from app.modules.auth import service as staff_auth
 from app.modules.auth.models import RefreshToken
 from app.modules.masters.models import CatalogueTraining
 from app.modules.org import service as org_service
-from app.modules.org.functions import SET_MARK, FUNCTIONS, SCREENS, fn_cap, is_switch, screen_cap
+from app.modules.org.functions import FUNCTIONS, SCREENS, SET_MARK, fn_cap, is_switch, screen_cap
 from app.modules.org.models import AppUser, Plant, Role, RolePermission, Shop, UserRole
 from app.modules.people.models import Employee
 from app.modules.people.service import normalise_emp_no
@@ -99,7 +99,8 @@ _FK_SQL = sa.text(
 
 
 _SOFT_SQL = sa.text(
-    "SELECT table_name FROM information_schema.columns WHERE table_schema = current_schema() AND column_name = 'deleted_at'"
+    "SELECT table_name FROM information_schema.columns"
+    " WHERE table_schema = current_schema() AND column_name = 'deleted_at'"
 )
 LOG_TABLES = frozenset({"activity", "refresh_token"})  # a log or old sign-in session never blocks a delete (gap 3)
 
@@ -235,14 +236,18 @@ def _role_or_404(session: Session, plant_id: uuid.UUID, role_id: uuid.UUID) -> R
 def roles_out(session: Session, plant_id: uuid.UUID) -> list[dict[str, Any]]:
     roles = list(
         session.scalars(
-            select(Role).where(Role.plant_id == plant_id, Role.deleted_at.is_(None), Role.code != TRAINEE_CODE).order_by(Role.name)
+            select(Role)
+            .where(Role.plant_id == plant_id, Role.deleted_at.is_(None), Role.code != TRAINEE_CODE)
+            .order_by(Role.name)
         )
     )
     ids = [r.id for r in roles]
     caps: dict[uuid.UUID, list[str]] = {i: [] for i in ids}
     people: dict[uuid.UUID, int] = {}
     if ids:
-        for rid, cap in session.execute(select(RolePermission.role_id, RolePermission.cap).where(RolePermission.role_id.in_(ids))):
+        for rid, cap in session.execute(
+            select(RolePermission.role_id, RolePermission.cap).where(RolePermission.role_id.in_(ids))
+        ):
             if is_switch(cap) and cap != SET_MARK:
                 caps[rid].append(cap)
         people = dict(
@@ -267,7 +272,7 @@ def _check_parent(session: Session, plant_id: uuid.UUID, role: Role | None, pare
     if parent_id is None:
         return
     parent = _role_or_404(session, plant_id, parent_id)
-    seen = parent
+    seen: Role | None = parent
     while seen is not None:  # no loops: the new parent must not sit under this role
         if role is not None and seen.id == role.id:
             raise ProblemError(409, "conflict", "A role can't report to a role below it.")
@@ -292,7 +297,9 @@ def create_role(session: Session, admin: CurrentAdmin, plant_id: uuid.UUID, body
     return role
 
 
-def update_role(session: Session, admin: CurrentAdmin, plant_id: uuid.UUID, role_id: uuid.UUID, ch: Mapping[str, Any]) -> Role:
+def update_role(
+    session: Session, admin: CurrentAdmin, plant_id: uuid.UUID, role_id: uuid.UUID, ch: Mapping[str, Any]
+) -> Role:
     role = _role_or_404(session, plant_id, role_id)
     if "name" in ch and ch["name"] is not None:
         role.name = ch["name"].strip()
@@ -327,7 +334,9 @@ def delete_role(session: Session, admin: CurrentAdmin, plant_id: uuid.UUID, role
     log_admin(session, admin, "deleted", f"role {role.name}")
 
 
-def set_role_switches(session: Session, admin: CurrentAdmin, plant_id: uuid.UUID, role_id: uuid.UUID, wanted: list[str]) -> Role:
+def set_role_switches(
+    session: Session, admin: CurrentAdmin, plant_id: uuid.UUID, role_id: uuid.UUID, wanted: list[str]
+) -> Role:
     role = _role_or_404(session, plant_id, role_id)
     if role.code == "central":
         raise ProblemError(409, "conflict", "Central team always has full access.")
@@ -812,7 +821,13 @@ def _import_hr_iot(session: Session, admin: CurrentAdmin, plant: Plant, rows: li
     res = hr_iot.apply_iot_rows(session, plant.id, mine)
     errors += [{"row": line_of[i], "message": msg} for i, msg in res.errors]
     errors.sort(key=lambda e: int(e["row"]))
-    log_admin(session, admin, "loaded", f"HR file for plant {plant.code}: {res.summary}", f"/admin/plants/{plant.id}/employees")
+    log_admin(
+        session,
+        admin,
+        "loaded",
+        f"HR file for plant {plant.code}: {res.summary}",
+        f"/admin/plants/{plant.id}/employees",
+    )
     return {
         "created": res.added,
         "updated": res.updated,

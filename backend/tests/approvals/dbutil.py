@@ -223,9 +223,15 @@ def heads(api: Api, shop: uuid.UUID | None = None) -> dict[str, str]:
     from app.modules.trainings.rules import DEFAULT_HEADS
 
     sid = shop or api.w.shop
-    if not api.db.execute(text("SELECT 1 FROM main_head WHERE shop_id = :s AND deleted_at IS NULL"), {"s": sid}).first():
+    if not api.db.execute(
+        text("SELECT 1 FROM main_head WHERE shop_id = :s AND deleted_at IS NULL"), {"s": sid}
+    ).first():
         for i, (code, name) in enumerate(DEFAULT_HEADS):
-            api.db.add(MainHead(plant_id=api.w.plant, shop_id=sid, code=code, name=name, station_based=False, is_system=True, seq=i))
+            api.db.add(
+                MainHead(
+                    plant_id=api.w.plant, shop_id=sid, code=code, name=name, station_based=False, is_system=True, seq=i
+                )
+            )
         api.db.flush()
     r = api.get(f"/shops/{shop or api.w.shop}/main-heads")
     assert r.status_code == 200, r.text

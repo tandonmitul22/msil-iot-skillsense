@@ -81,7 +81,11 @@ def normalize_item(i: dict[str, Any]) -> dict[str, Any]:
     return {
         "training_id": str(i["training_id"]),
         "lane": i.get("lane") if i.get("lane") in LANE_LABEL else "C",
-        "req": "Optional" if i.get("req") == "Conditional" else i.get("req") if i.get("req") in ("Mandatory", "Optional") else "Mandatory",
+        "req": "Optional"
+        if i.get("req") == "Conditional"
+        else i.get("req")
+        if i.get("req") in ("Mandatory", "Optional")
+        else "Mandatory",
         "condition": i.get("condition") or None,
         "weightage": float(w) if w is not None else None,
         "duration_unit": unit,
@@ -350,11 +354,7 @@ def pathway_issues(
 
 
 def _item_desc(i: dict[str, Any]) -> list[tuple[str, str]]:
-    req = (
-        "Compulsory"
-        if i["req"] == "Mandatory"
-        else i["req"]
-    )
+    req = "Compulsory" if i["req"] == "Mandatory" else i["req"]
     w = "None" if i.get("weightage") is None else f"{float(i['weightage']):g}%"
     return [("Lane", f"{i['lane']} · {LANE_LABEL[i['lane']]}"), ("Requirement", req), ("Weightage", w)]
 

@@ -81,9 +81,7 @@ FEED_COLUMNS = (
     "mobile_last4",
     "updated_at",
 )
-LOGICAL_COLUMNS = (
-    FEED_COLUMNS + tuple(f for f in PROFILE_FIELDS if f not in FEED_COLUMNS) + hr_iot.IOT_COLUMNS
-)
+LOGICAL_COLUMNS = FEED_COLUMNS + tuple(f for f in PROFILE_FIELDS if f not in FEED_COLUMNS) + hr_iot.IOT_COLUMNS
 STATUSES = ("active", "inactive", "left")
 SHIFTS = ("A", "B", "C")  # employee.shift CHECK (0001_initial)
 # Hyphens are allowed inside a name (the HR table iot-smm-staff-details-temp); names are always quoted.
@@ -241,7 +239,9 @@ def read_csv(
     return out
 
 
-def load_rows(s: Settings, plant_code: str | int, cmap: Mapping[str, str], since: datetime | None) -> list[dict[str, Any]]:
+def load_rows(
+    s: Settings, plant_code: str | int, cmap: Mapping[str, str], since: datetime | None
+) -> list[dict[str, Any]]:
     if s.hr_source == "csv":
         if s.environment != "dev":
             raise ProblemError(503, "not-ready", "the csv HR source holds fake people and is for dev only")
@@ -480,7 +480,9 @@ def apply_rows_detailed(
 def open_reviews(session: Session, plant_id: uuid.UUID) -> int:
     from app.modules.people.models import HrReview
 
-    return len(session.scalars(select(HrReview.id).where(HrReview.plant_id == plant_id, HrReview.status == "open")).all())
+    return len(
+        session.scalars(select(HrReview.id).where(HrReview.plant_id == plant_id, HrReview.status == "open")).all()
+    )
 
 
 def sync_plant(session: Session, plant_id: uuid.UUID, mode: Mode = "delta") -> JobOutcome:

@@ -221,7 +221,10 @@ def marks_range(content: Mapping[str, Any]) -> tuple[float, float]:
     """Lowest and highest marks one trainee's paper can come to (content.ts `marksRange`).
     Fixed paper: every question. Question bank: per topic, the n lowest / n highest marks."""
     qs = list(content.get("questions") or [])
-    mark = lambda q: float(q.get("marks", 1) or 0)  # noqa: E731
+
+    def mark(q: Mapping[str, Any]) -> float:
+        return float(q.get("marks", 1) or 0)
+
     draw = Draw.from_dict(content.get("draw"))
     if not (draw and draw.on):
         m = r2(sum(mark(q) for q in qs))

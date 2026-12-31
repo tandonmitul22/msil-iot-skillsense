@@ -43,7 +43,9 @@ def _reviews(db: Session, w: World, kind: str) -> list[HrReview]:
 def test_preset_map_and_view_name() -> None:
     cmap = hr_sync.column_map(preset="iot_smm")
     assert cmap["emp_no"] == "staff_id" and cmap["status"] == "empl_status_hcv" and "updated_at" not in cmap
-    assert hr_sync.VIEW_RE.match("iot-smm-staff-details-temp") and hr_sync.VIEW_RE.match("hr.iot-smm-staff-details-temp")
+    assert hr_sync.VIEW_RE.match("iot-smm-staff-details-temp") and hr_sync.VIEW_RE.match(
+        "hr.iot-smm-staff-details-temp"
+    )
     assert not hr_sync.VIEW_RE.match("x; drop table y")
     assert hr_iot.state_of({"status": "Relieved"}, {}) == "left"
     assert hr_iot.state_of({"status": "Absconding"}, {}) is None
